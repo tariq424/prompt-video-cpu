@@ -1078,6 +1078,11 @@ def _splice(job, k, outp, a, e, seg, log, keep_old=None):
         for p in (vcopy, newv): Path(p).unlink(missing_ok=True)
         shutil.rmtree(parts, ignore_errors=True)
     if how == "copied": log("  (the video was open elsewhere: written over it in place)")
+    try:   # owner, 2026-11-24: every finished render goes to the main channel; edits within 10 min make one drop
+        from . import youtube_main
+        youtube_main.queue(job, delay=600)
+    except Exception:
+        pass
 
 def _apply_short(job, bid, sd, lay, cfg, log, hd=None):
     return _apply_timeline(job, "short", bid, sd, lay, cfg, log, hd)

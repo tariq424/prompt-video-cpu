@@ -1,4 +1,5 @@
-"""owner, 2026-11-12: every successfully finished video goes to the main channel, Private; its Short links to it."""
+"""owner, 2026-11-12: every successfully finished video goes to the main channel; its Short links to it.
+owner, 2026-11-24: as numbered DROPS - every changed render goes up again (not a published record), newest two kept."""
 import json
 import sys
 from pathlib import Path
@@ -22,9 +23,12 @@ def job(tmp_path, status="finished", long=True, short=True, title="Mr. Clinton S
 @pytest.fixture
 def pub(monkeypatch):
     calls, records = [], []
+    drops = []   # what the publisher holds as drop records for the job
     def http(cfg, path, data=None, form=None, timeout=60):
         calls.append((path, data, form))
         if path == "/api/published": return records
+        if path.startswith("/api/drops?"): return drops
+        if path == "/drops/prune": return {"deleted": [], "kept": [], "errors": []}
         if path.startswith("/api/defaults/"):
             kind = path.split("/")[4]
             return {"data": dict(kind=kind, title="very long file name", visibility="Public", thumbnail="", link_target="")}
@@ -64,15 +68,6 @@ def test_only_successful_new_videos_are_saved(tmp_path, pub):
     assert ym.process({}, d, log=None) and not any(c[0].startswith("/publish") for c in calls)   # already there: no copy
 
 
-def test_a_missing_short_goes_up_linked_to_the_saved_video(tmp_path, pub):
-    calls, records = pub
-    d = job(tmp_path)
-    records.append(dict(channel="tariqhasnain", job=d.name, kind="long", video_id="LONGID", url="https://www.youtube.com/watch?v=LONGID"))
-    assert ym.process({}, d, log=None)
-    one = [c for c in calls if c[0] == "/publish"]
-    assert len(one) == 1 and one[0][1]["kind"] == "short" and one[0][1]["link_target"] == "LONGID"
-
-
 def test_a_busy_publisher_is_retried_not_failed(tmp_path, pub, monkeypatch):
     calls, _ = pub
     real = ym._http
@@ -99,17 +94,47 @@ def test_an_interview_job_brings_its_own_title_chapters_credits_and_ai_flag(tmp_
     assert m["altered_content"] is True and "AI-generated" in m["description"]
 
 
-def test_a_short_whose_link_failed_gets_only_its_link_retried(tmp_path, pub):
-    """YouTube offers a new long video as Related video only some time after its upload: the retry reopens the Short and
-    sets the link, it never uploads anything again."""
+def test_every_changed_render_is_a_new_drop_and_the_newest_two_stay(tmp_path, pub):
+    """owner, 2026-11-24: any video that completes goes to the main channel regardless, not recorded as published; an
+    edited render is dropped again (drop 2, 3, ...) and the publisher is asked to keep only the newest two."""
+    import os
+    calls, _ = pub
+    d = job(tmp_path)
+    assert ym.process({}, d, log=None)
+    pair = [c for c in calls if c[0] == "/publish/pair"]
+    assert len(pair) == 1 and pair[0][1]["long"]["drop"] == pair[0][1]["short"]["drop"] == 1
+    assert [c[1] for c in calls if c[0] == "/drops/prune"] == [{"channel": "tariqhasnain", "job": d.name, "keep": 2}]
+    calls.clear()
+    assert ym.process({}, d, log=None) and not any(c[0].startswith("/publish") for c in calls)   # same render: nothing
+    out = d / "output" / "output.mp4"; out.write_bytes(b"edited"); os.utime(out, (2e9, 2e9))      # an editor apply
+    assert ym.process({}, d, log=None)
+    pair = [c for c in calls if c[0] == "/publish/pair"]
+    assert len(pair) == 1 and pair[0][1]["long"]["drop"] == 2
+    led = json.loads((d / "output" / "youtube_main.json").read_text())
+    assert [x["n"] for x in led["drops"]] == [1, 2] and "pending_drop" not in led
+
+
+def test_a_job_saved_before_the_drop_rule_is_not_uploaded_again(tmp_path, pub):
     calls, records = pub
     d = job(tmp_path)
-    records += [dict(channel="tariqhasnain", job=d.name, kind="long", video_id="LONGID", url="u"),
-                dict(channel="tariqhasnain", job=d.name, kind="short", video_id="S1", url="x", related_video_id=None,
-                     metadata=dict(kind="short", title="t #shorts", confirm_replace=True))]
-    assert ym.process({}, d, log=None)                                      # the fake publisher reports the link set
-    pubs = [c for c in calls if c[0] in ("/publish", "/publish/pair")]
-    assert len(pubs) == 1 and pubs[0][1]["mode"] == "resume" and pubs[0][1]["link_target"] == "LONGID"
-    assert "confirm_replace" not in pubs[0][1]
-    records[1]["related_video_id"] = "LONGID"; calls.clear()
-    assert ym.process({}, d, log=None) and not any(c[0].startswith("/publish") for c in calls)   # linked: nothing to do
+    records.append(dict(channel="tariqhasnain", job=d.name, kind="long", video_id="OLD", url="u"))
+    assert ym.process({}, d, log=None) and not any(c[0].startswith("/publish") for c in calls)
+    led = json.loads((d / "output" / "youtube_main.json").read_text())
+    assert led["drops"][0]["legacy"] is True                                   # its files are the baseline
+
+
+def test_a_failed_upload_resumes_under_the_same_drop_number(tmp_path, pub, monkeypatch):
+    calls, _ = pub
+    real = ym._http
+    state = {"fail": True}
+    def flaky(cfg, path, **kw):
+        if path.startswith("/publish/status/") and state["fail"]:
+            return {"status": "error", "error": "Studio hiccup"}
+        return real(cfg, path, **kw)
+    monkeypatch.setattr(ym, "_http", flaky)
+    d = job(tmp_path)
+    assert ym.process({}, d, log=None) is False
+    state["fail"] = False
+    assert ym.process({}, d, log=None)
+    nums = [c[1]["long"]["drop"] for c in calls if c[0] == "/publish/pair"]
+    assert nums == [1, 1]                                                       # retried as drop 1, not a new copy

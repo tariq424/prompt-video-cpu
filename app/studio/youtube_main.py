@@ -6,6 +6,15 @@ it never holds up or fails a job; a busy or stopped publisher is retried later, 
 
 Only new videos: a job that already has a record on the main channel is skipped (an editor re-assemble is not re-uploaded).
 Settings: youtube_main_on (true), youtube_main_channel ("tariqhasnain"), publisher_url ("http://127.0.0.1:42030").
+
+DROPS (owner, 2026-11-24, replaces "only new videos"): "Any video that completes goes to the Tariq Hasnain channel regardless.
+It need not be recorded as published. Only the last two videos of the same render stay in the channel." Every time a job's
+finished video changes (the first finish, every editor apply / undo, any re-render) it is uploaded again as a numbered DROP
+(the publisher's drop_<n>: Unlisted, never Public, NOT a published record, so the job stays ready to publish), the Short
+linked to its explainer as before; then the publisher deletes that job's older drops so only the newest two (per kind)
+stay (/drops/prune). A change is seen by the videos' size + modification time (output/youtube_main.json "drops").
+Jobs saved before the rule (a published record, no drops) take their current files as the baseline: no re-upload.
+Setting youtube_main_keep (2).
 """
 import json, threading, time, urllib.error, urllib.parse, urllib.request
 from pathlib import Path
@@ -128,6 +137,23 @@ def manifest_meta(job_dir, kind):
     return dict(title=title, description="\n\n".join(x for x in desc if x), chapters=chapters, altered_content=ai)
 
 
+def _sig(vids):
+    """What the finished videos are right now: {kind: "size:mtime"}. A different value = a new render to drop."""
+    out = {}
+    for k, pth in vids.items():
+        try:
+            st = Path(pth).stat(); out[k] = f"{st.st_size}:{int(st.st_mtime)}"
+        except OSError:
+            pass
+    return out
+
+
+def _ledger(job_dir):
+    pth = Path(job_dir) / "output" / LEDGER
+    try: return pth, json.loads(pth.read_text(encoding="utf-8"))
+    except (OSError, ValueError): return pth, {}
+
+
 def _draft(cfg, job, kind, channel, title, length, job_dir=None, published=()):
     """The publisher's defaults for this job, filled in: metadata already checked on another channel for this same video
     wins; else an interview job's own manifest; else the job's title (the default falls back to the file name). A frame
@@ -167,7 +193,8 @@ def _draft(cfg, job, kind, channel, title, length, job_dir=None, published=()):
 
 
 def process(cfg, job_dir, log=None):
-    """Save this job's videos to the main channel. -> True when done (or nothing to do), False to retry later."""
+    """Drop this job's current videos on the main channel when they changed since the last drop, then keep only the newest
+    two drops. -> True when done (or nothing to do), False to retry later."""
     say = _log_to(job_dir, log)
     if not cfg.get("youtube_main_on", True): return True
     vids = dict(outputs(job_dir))
@@ -175,44 +202,42 @@ def process(cfg, job_dir, log=None):
         if vids: say("only a Short was made; nothing saved (a Short needs its video to link to)")
         return True
     job, channel = Path(job_dir).name, str(cfg.get("youtube_main_channel") or "tariqhasnain")
-    try: published = _http(cfg, "/api/published")
+    sig = _sig(vids)
+    lp, led = _ledger(job_dir)
+    drops = led.get("drops") or []
+    if drops and drops[-1].get("sig") == sig:
+        return True   # this render is already on the channel
+    try:
+        published = _http(cfg, "/api/published")
+        on_channel = _http(cfg, "/api/drops?" + urllib.parse.urlencode({"channel": channel, "job": job}))
     except Exception as e:
         say(f"YouTube Publisher not reachable ({str(e)[:120]}); retrying in {RETRY // 60} min"); return False
-    mine = {r.get("kind"): r for r in published if r.get("channel") == channel and r.get("job") == job and not r.get("deleted")}
-    if "long" in mine and "short" in mine and mine["short"].get("related_video_id") != mine["long"].get("video_id"):
-        # owner, 2026-11-18: a "Short" over 3:00 is filed by YouTube as a regular video - Studio has no Related-video field for
-        # it, so retrying can never succeed (it retried every 10 min). The description's "Full breakdown" link stands.
-        try:
-            from . import media
-            sd = media.dur(vids["short"]) if vids.get("short") else 0
-        except Exception: sd = 0
-        if sd > 180.5:
-            say(f"Short is {sd:.0f}s, over 3:00: YouTube treats it as a regular video, so it has no Related-video link; "
-                "its description links the explainer instead. Not retrying.")
-            return True
-        return _link_only(cfg, mine, say)   # both up, the Short's Related video not set yet (see _link_only)
-    if "long" in mine and ("short" not in vids or "short" in mine):
-        return True   # already saved: only new videos are uploaded
+    legacy = any(r.get("channel") == channel and r.get("job") == job and not r.get("deleted") for r in published)
+    if not drops and not on_channel and legacy:   # saved before the drop rule: these files are already up, as a published record
+        led["drops"] = [dict(n=0, sig=sig, at=time.time(), legacy=True)]
+        lp.write_text(json.dumps(led, indent=1), encoding="utf-8")
+        return True
+    n = max([int(r.get("drop") or 0) for r in on_channel] + [int(d.get("n") or 0) for d in drops] + [0]) + 1
+    pending = led.get("pending_drop")
+    if pending and pending.get("sig") == sig:
+        n = pending["n"]   # an interrupted try of this same render: resume it under its number (no duplicate upload)
+    led["pending_drop"] = dict(n=n, sig=sig); lp.write_text(json.dumps(led, indent=1), encoding="utf-8")
     s = _state(job_dir)
     title = str(s.get("title") or "").strip()
     try:
         from . import media
-        long_d = _draft(cfg, job, "long", channel, title, media.dur(vids["long"]), job_dir, published)
+        long_d = dict(_draft(cfg, job, "long", channel, title, media.dur(vids["long"]), job_dir, published), drop=n)
         if "short" in vids:
-            short_d = _draft(cfg, job, "short", channel, title, media.dur(vids["short"]), job_dir, published)
-            if "long" in mine:   # the video is up, its Short is not: the Short alone, linked to it
-                short_d.update(link_target=mine["long"]["video_id"], long_url=mine["long"]["url"])
-                ids = {"short_task": _publish(cfg, short_d)}
-            else:
-                ids = _http(cfg, "/publish/pair", data={"long": long_d, "short": short_d})
+            short_d = dict(_draft(cfg, job, "short", channel, title, media.dur(vids["short"]), job_dir, published), drop=n)
+            ids = _http(cfg, "/publish/pair", data={"long": long_d, "short": short_d})
         else:
             ids = {"long_task": _publish(cfg, long_d)}
     except Exception as e:
         msg = str(e)[:200]
         busy = "in progress" in msg or "shared Chrome profile" in msg
-        say(("publisher busy" if busy else f"not saved ({msg})") + f"; retrying in {RETRY // 60} min")
+        say(("publisher busy" if busy else f"not dropped ({msg})") + f"; retrying in {RETRY // 60} min")
         return False
-    say(f"saving {cfg.get('youtube_main_visibility') or 'Unlisted'} to {channel}: " + ", ".join(sorted(k.replace('_task', '') for k in ids)))
+    say(f"drop {n}: uploading {long_d.get('visibility')} to {channel}: " + ", ".join(sorted(k.replace('_task', '') for k in ids)))
     last = ids.get("short_task") or ids.get("long_task")
     deadline = time.time() + 3 * 3600
     while time.time() < deadline:
@@ -225,19 +250,25 @@ def process(cfg, job_dir, log=None):
         try: t = _http(cfg, f"/publish/status/{tid}")
         except Exception as e: t = {"status": "unknown", "error": str(e)[:120]}
         r = t.get("result") or {}
-        rows[k.replace("_task", "")] = dict(status=t.get("status"), error=t.get("error"), url=r.get("url"),
+        rows[k.replace("_task", "")] = dict(status=t.get("status"), error=t.get("error"), url=r.get("url"), video_id=r.get("video_id"),
                                             related=r.get("related_video_id"), link_error=r.get("link_error"))
-        say(f"{k.replace('_task', '')}: {t.get('status')} {r.get('url') or t.get('error') or ''}"
+        say(f"drop {n} {k.replace('_task', '')}: {t.get('status')} {r.get('url') or t.get('error') or ''}"
             + (f" (link: {r.get('link_error')})" if r.get("link_error") else ""))
-    try:
-        p = Path(job_dir) / "output" / LEDGER
-        led = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
-        led[time.strftime("%Y-%m-%dT%H:%M:%S")] = dict(channel=channel, **rows)
-        p.write_text(json.dumps(led, indent=1), encoding="utf-8")
-    except (OSError, ValueError): pass
-    # a Short whose Related video couldn't be set yet counts as not done: the retry sets only the link (_link_only)
-    return all(v["status"] == "complete" for v in rows.values()) and not any(v.get("link_error") for v in rows.values())
-
+    if not all(v["status"] == "complete" for v in rows.values()):
+        return False   # retried later under the same drop number (resume)
+    lp, led = _ledger(job_dir)
+    led.setdefault("drops", []).append(dict(n=n, sig=sig, at=time.time(), channel=channel, **rows))
+    led.pop("pending_drop", None)
+    lp.write_text(json.dumps(led, indent=1), encoding="utf-8")
+    keep = int(cfg.get("youtube_main_keep") or 2)
+    try:   # owner: "only last two videos of the same render stay in the channel"
+        pr = _http(cfg, "/drops/prune", data={"channel": channel, "job": job, "keep": keep}, timeout=1800)
+        if pr.get("deleted") or pr.get("errors"):
+            say(f"kept the newest {keep}; deleted older drops {', '.join(pr.get('deleted') or []) or 'none'}"
+                + (f"; not deleted: {'; '.join(pr['errors'])}" if pr.get("errors") else ""))
+    except Exception as e:   # the next drop prunes again; a missed delete is never a failed drop
+        say(f"older drops not pruned yet ({str(e)[:120]})")
+    return True
 
 def _publish(cfg, body):
     """/publish -> task id. An earlier try that stopped part-way left its upload as a Studio draft: the publisher then refuses

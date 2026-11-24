@@ -88,7 +88,7 @@ def _backup(j, log):
     try:   # owner, 2026-11-12: every successfully finished video is also saved Private on his main YouTube channel
         from . import youtube_main
         youtube_main.queue(j.dir, delay=60)
-        log("Saving to the main YouTube channel (Private) in the background (output/youtube_main.json, backup.log)")
+        log("Dropping on the main YouTube channel (Unlisted, newest two kept) in the background (output/youtube_main.json, backup.log)")
     except Exception as e:
         log(f"Main channel save not queued ({type(e).__name__}: {str(e)[:120]})")
 
