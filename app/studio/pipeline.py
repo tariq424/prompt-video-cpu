@@ -166,6 +166,9 @@ class Studio:
         threading.Thread(target=self._editor_wait_watcher, daemon=True).start()
         threading.Thread(target=self._slow_job_watcher, daemon=True).start()
         threading.Thread(target=self._worker, daemon=True).start()
+        if self.live:   # owner, 2026-11-25: a spinning or hung job is stopped with a written cause, the queue moves on
+            from . import stall_guard
+            self.guard = stall_guard.Guard(self)
 
     def jobs_dir(self): d = Path(config.load()["jobs_dir"]); d.mkdir(parents=True, exist_ok=True); return d
     def job(self, jid): return Job(self.jobs_dir() / jid)
@@ -744,7 +747,10 @@ class Studio:
                         source_visuals.apply_long(j.dir, plan, cfg, log); j.save_plan(plan)
                     if cfg.get("long_broll", True):
                         from . import footage
-                        footage.long_broll(j.dir, plan, cfg, log, stop); j.save_plan(plan)
+                        def safe():   # between slots: Abort ends now; Stop video / Pause now stop here (Resume continues)
+                            if stop(): raise RuntimeError("cancelled")
+                            dbg.manual("broll")
+                        footage.long_broll(j.dir, plan, cfg, log, stop, safe); j.save_plan(plan)
                 elif st == "motion":
                     if any(v["type"] == "motion" and not v.get("stock") for x in plan["sections"] for v in x["visuals"]): _want_wangp(wg, cfg, log)
                     render.do_motion(j.dir, plan, cfg, wg, log, stop); j.save_plan(plan)

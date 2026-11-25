@@ -854,12 +854,13 @@ Reply with ONLY JSON: {{"shot_id": {{"q": ["phrase", "phrase"]}}, ...}}
 
 {shots}"""
 
-def long_broll(job, plan, cfg, log, stop):
+def long_broll(job, plan, cfg, log, stop, safe=None):
     """Give every AI still/motion visual a stock clip where a good one exists (v['stock'] = clip path); the rest stay AI-rendered."""
     from . import clips
     if clips.enabled(cfg): clips.for_long(job, plan, cfg, log, stop)   # your own footage first: those slots are never searched
     from . import source_visuals
-    source_visuals.apply_long(job, plan, cfg, log)
+    source_visuals.apply_long(job, plan, cfg, log, safe)
+    if safe: safe()
     vis = [(s, v) for s in plan["sections"] for v in s["visuals"] if v["type"] in ("still", "motion") and not v.get("stock") and not v.get("no_stock")]
     if not vis: log("B-roll: nothing to do"); return
     d = job / "broll"; d.mkdir(exist_ok=True)
@@ -906,6 +907,7 @@ def long_broll(job, plan, cfg, log, stop):
         phases = coherence.beat_phases(plan["sections"])
         for s, v in miss:
             if stop(): raise RuntimeError("cancelled")
+            if safe: safe()
             if cfg.get("ladder_v2"):   # v2 has no real-photo rung: the shot goes down the stills ladder (Gemini image -> Flow -> ...)
                 v["type"] = "still"; v["v2"] = "image ladder"; continue
             i = k.get(s["id"], 0); k[s["id"]] = i + 1

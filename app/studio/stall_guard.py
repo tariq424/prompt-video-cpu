@@ -1,0 +1,147 @@
+"""Stall guard (owner, 2026-11-25): "If there is failure, you should proactively resolve it, instead of spinning your
+wheels. ... If it cannot be fixed, then terminate the job and free up the queue. Give reason for failure and while the
+next job is running, summarize possible cause in the terminated job. Later in downtime debug and ask for approval."
+
+Every CHECK_S seconds the running job's log is read. A job is STALLED when:
+  * spinning   the same failure line (slot ids, times and numbers ignored) came back >= stall_spin_count (6) times over
+               >= stall_spin_minutes (20) - quick skips that repeat within seconds are not spinning
+  * hung       the log has not grown for stall_quiet_minutes (90)
+  * too long   one stage has run for stall_stage_hours (6)
+A stalled job gets stall_report.md (the reason, the repeated failures, the last log lines - the summary for later
+debugging), a STALL GUARD line in its log, and is stopped at its next safe point (Stop video, resumable); if it is still
+running stall_kill_minutes (10) later it is hard-stopped. The job is marked with the reason and the queue moves on.
+Off: settings stall_guard false. A stalled job is never resumed automatically: the owner decides after the debugging.
+"""
+import json
+import re
+import threading
+import time
+from collections import defaultdict
+from pathlib import Path
+
+CHECK_S = 60
+FAIL = re.compile(r"unavailable|failed|failure|error|could not|couldn't|timed out|timeout|refused|not reachable|retrying|"
+                  r"no usable|gave up|skipped", re.I)
+TS = re.compile(r"^\[(\d\d):(\d\d):(\d\d)\]\s*")
+
+
+def norm(line):
+    """A failure line without its time, slot ids and numbers, so repeats of the same failure group together."""
+    t = TS.sub("", line)
+    t = re.sub(r"\bs\d+_\d+\b|\bB\d+\b|\bbeat \d+\b", "#", t)
+    t = re.sub(r"\d+(\.\d+)?", "N", t)
+    return " ".join(t.split())[:200]
+
+
+def _secs(line, day):
+    m = TS.match(line)
+    return day + int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3]) if m else None
+
+
+def spinning(lines, count=6, minutes=20):
+    """-> (normalized failure, n, minutes spanned) of the worst repeat that counts as spinning, else None."""
+    seen, day, last = defaultdict(list), 0, None
+    for ln in lines:
+        t = _secs(ln, day)
+        if t is not None and last is not None and t < last - 3600:   # past midnight
+            day += 86400; t += 86400
+        if t is not None:
+            last = t
+        if t is not None and FAIL.search(ln):
+            seen[norm(ln)].append(t)
+    worst = None
+    for k, ts in seen.items():
+        span = (max(ts) - min(ts)) / 60
+        if len(ts) >= count and span >= minutes and (worst is None or len(ts) > worst[1]):
+            worst = (k, len(ts), round(span))
+    return worst
+
+
+def check(job_dir, state, cfg, offset, stage_since, now=None):
+    """-> a reason string when this running job is stalled, else None. Only this run counts: the log from `offset` (its
+    size when the guard started watching), so failures from before a resume are never held against it."""
+    now = now or time.time()
+    log = Path(job_dir) / "log.txt"
+    try:
+        size_mtime = log.stat().st_mtime
+        with open(log, "rb") as fh:
+            fh.seek(offset); since = fh.read().decode("utf-8", errors="replace").splitlines()[-4000:]
+    except OSError:
+        return None
+    spin = spinning(since, int(cfg.get("stall_spin_count", 6)), float(cfg.get("stall_spin_minutes", 20)))
+    if spin:
+        return f"spinning: the same failure came back {spin[1]} times over {spin[2]} min in '{state.get('stage')}': {spin[0][:160]}"
+    quiet = (now - size_mtime) / 60
+    if quiet >= float(cfg.get("stall_quiet_minutes", 90)):
+        return f"hung: no log output for {quiet:.0f} min in '{state.get('stage')}'"
+    if (now - stage_since) / 3600 >= float(cfg.get("stall_stage_hours", 6)):
+        return f"too long: '{state.get('stage')}' has run {(now - stage_since) / 3600:.1f} h"
+    return None
+
+
+def report(job_dir, state, reason):
+    """stall_report.md: what the guard saw, for debugging in downtime."""
+    log = Path(job_dir) / "log.txt"
+    try: lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError: lines = []
+    groups = defaultdict(int)
+    for ln in lines[-4000:]:
+        if FAIL.search(ln): groups[norm(ln)] += 1
+    top = sorted(groups.items(), key=lambda kv: -kv[1])[:8]
+    md = [f"# Stalled: {state.get('title') or Path(job_dir).name}", "",
+          f"- Job: {Path(job_dir).name}", f"- When: {time.strftime('%Y-%m-%d %H:%M:%S')}",
+          f"- Stage: {state.get('stage')}", f"- Reason: {reason}", "",
+          "## Most repeated failures (count, line with numbers as N)", ""]
+    md += [f"- {n} x {k}" for k, n in top] or ["- none"]
+    md += ["", "## Last 40 log lines", "", "```"] + lines[-40:] + ["```", "",
+           "Possible cause and fix: to be debugged in downtime; the job is not resumed automatically."]
+    (Path(job_dir) / "stall_report.md").write_text("\n".join(md), encoding="utf-8")
+
+
+class Guard:
+    def __init__(self, studio):
+        self.studio = studio
+        self.watch = {}     # jid -> {"offset": log size when watching began, "stage": ..., "since": time the stage was first seen}
+        self.flagged = {}   # jid -> time the guard asked it to stop
+        threading.Thread(target=self._loop, name="stall-guard", daemon=True).start()
+
+    def _loop(self):
+        from . import config
+        while True:
+            time.sleep(CHECK_S)
+            try:
+                self.tick(config.load())
+            except Exception as e:   # the guard must never take the studio down
+                print(f"stall guard: {type(e).__name__}: {str(e)[:200]}", flush=True)
+
+    def tick(self, cfg, now=None):
+        now = now or time.time()
+        if not cfg.get("stall_guard", True):
+            return
+        jid = self.studio.current
+        if not jid:
+            return
+        j = self.studio.job(jid); s = j.state
+        if s.get("status") != "running":
+            return
+        w = self.watch.get(jid)
+        if w is None:
+            try: size = (j.dir / "log.txt").stat().st_size
+            except OSError: size = 0
+            w = self.watch[jid] = {"offset": size, "stage": s.get("stage"), "since": now}
+        if w["stage"] != s.get("stage"):
+            w.update(stage=s.get("stage"), since=now)
+        if jid in self.flagged:   # asked to stop: hard stop if the safe point never came
+            if now - self.flagged[jid] >= float(cfg.get("stall_kill_minutes", 10)) * 60:
+                j.log("STALL GUARD: no safe point reached; hard stop")
+                self.studio.stop(jid)
+                self.flagged[jid] = now + 10 ** 9   # once
+            return
+        reason = check(j.dir, s, cfg, w["offset"], w["since"], now)
+        if not reason:
+            return
+        report(j.dir, s, reason)
+        j.log(f"STALL GUARD: {reason}. Stopping this job (stall_report.md has the details); the queue moves on.")
+        j.save(stall=dict(reason=reason, at=now), error=f"Stopped by the stall guard: {reason[:300]}")
+        self.flagged[jid] = now
+        self.studio.cancel_job(jid)

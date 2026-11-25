@@ -357,7 +357,7 @@ def make(cfg, job, workspace, sec, log):
         return None
 
 
-def apply_long(job, plan, cfg, log):
+def apply_long(job, plan, cfg, log, safe=None):
     """Explainer: at most one source clip per section, never the same excerpt twice. The clip becomes the visual's
     footage (v['stock']), so it plays full frame like a stock clip, with a SOURCE tag."""
     job = Path(job); used = set()
@@ -373,6 +373,7 @@ def apply_long(job, plan, cfg, log):
             if full:
                 log("  source clips: budget of 2 per video reached; the other sections use the rest of the ladder")
                 return
+            if safe: safe()   # Abort / Stop video / Pause now between slots (owner, 2026-11-25: a stuck job ignored Stop)
             try:
                 item = make(cfg, job, job / "build", {**sec, "id": visual["id"], "source_visual": visual.get("source_visual")}, log)
             except Exception as error:   # never stops the job
