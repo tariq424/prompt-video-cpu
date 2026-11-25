@@ -154,9 +154,9 @@ html.popup #detail > :not(video):not(#scrub):not(#edbar):not(#edp):not(#scr_rung
    <textarea id="dbgbps" data-testid="debug-breakpoints" aria-label="Breakpoints" rows="3" placeholder="stock_found == 0&#10;beat == 3&#10;treatment == stock|photo|still|animate|parallax|3d|card&#10;escalated_past == stock&#10;narration contains &quot;word&quot;"></textarea></details>
   <div class="row" style="margin-top:12px"><button data-testid="make-video" id="makebtn" aria-label="Make video" onclick="createJob()">Make video</button><button class="sec" id="stopbtn" data-testid="stop-video" aria-label="Stop video" style="display:none;border-color:var(--bad);color:var(--bad)" onclick="stopVideo()">Stop video</button><span id="jobrun" data-testid="job-running" style="font-weight:600"></span><span id="cmsg" data-testid="make-message" class="mut"></span></div>
  </div>
- <div class="card"><h2>Jobs</h2><div class="row" id="openrow" style="margin-bottom:6px"><input type="text" id="openid" data-testid="open-job-id" placeholder="Open a job by ID (e.g. 20261011_192216)" style="flex:1" onkeydown="if(event.key=='Enter')openJob()"><button class="sec" data-testid="open-job" onclick="openJob()">Open</button></div><div id="jobs" class="mut">No jobs yet.</div><div id="jarch" hidden style="margin-top:10px;border-top:1px solid var(--line);padding-top:8px"><div class="mut" style="font-size:12px;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px">Archived <span id="jarchn"></span></div><div class="row" style="margin-bottom:6px"><input type="search" id="jarchq" placeholder="Search archived jobs (title, ID, status)" style="flex:1" onkeydown="if(event.key=='Enter')jArchSearch()"><button class="sec" onclick="jArchSearch()">Search</button><button class="sec" onclick="$('jarchq').value='';jArchSearch()">Clear</button></div><div id="jarchbody"></div></div></div>
+ <div class="card"><h2>Jobs</h2><div class="row" id="openrow" style="margin-bottom:6px"><input type="text" id="openid" data-testid="open-job-id" placeholder="Open a job by ID (e.g. 20261011_192216)" style="flex:1" onkeydown="if(event.key=='Enter')openJob()"><button class="sec" data-testid="open-job" onclick="openJob()">Open</button></div><div class="row" style="margin-bottom:6px"><input type="search" id="jq" placeholder="Search jobs (title, ID, status, stage)" style="flex:1" onkeydown="if(event.key=='Enter')jSearch()" data-testid="jobs-search"><button class="sec" onclick="jSearch()">Search</button><button class="sec" onclick="$('jq').value='';jSearch()">Clear</button></div><div id="jobs" class="mut">No jobs yet.</div></div>
 </section>
-<section><div class="card" id="detail"><span class="mut">Select a job to see progress.</span></div></section>
+<section><div class="card" id="detail"><span class="mut">Select a job to see progress.</span></div><div class="card" id="jarch" hidden><h2>Archived jobs <span id="jarchn" class="mut" style="font-size:14px;font-weight:400"></span></h2><div class="row" style="margin-bottom:6px"><input type="search" id="jarchq" placeholder="Search archived jobs (title, ID, status)" style="flex:1" onkeydown="if(event.key=='Enter')jArchSearch()"><button class="sec" onclick="jArchSearch()">Search</button><button class="sec" onclick="$('jarchq').value='';jArchSearch()">Clear</button></div><div id="jarchbody"></div></div></section>
 </main>
 <script>
 function lenUi(){const a=$('minauto').checked;$('min').disabled=a;$('minn').disabled=a;$('minflex').disabled=a;const m=Math.max(1,+$('minn').value||15);mv.textContent=a?'Auto (~15 min)':(m+' minutes'+($('minflex').checked?' or more if essential':' exactly'))}
@@ -207,7 +207,13 @@ const RECENT=10;
 // Jobs (owner, 2026-11-22): the 10 newest (plus anything running) as a list; older jobs in an Archived ROTATOR, one card at a
 // time, Prev/Next wrap, with a search that keeps only the matching jobs in the rotator.
 let JARCH={all:[],q:'',idx:0};
-function jobRow(x){return `<div class="job ${x.id==sel?'sel':''}" onclick="selectJob('${x.id}')"><b>${esc(x.title||x.url||x.id)}</b><div class="mut" style="font-size:12px">${x.id} · ${x.cancelled&&x.status=='stopped'?'cancelled':x.status} · ${x.stage}</div></div>`}
+// owner, 2026-11-25: every job shows its time - a running total while it works, the total once it is done
+const LIVE_ST=['running','queued','paused','awaiting_visuals','awaiting_review'];
+function dur(sec){sec=Math.max(0,Math.round(sec));const h=Math.floor(sec/3600),m=Math.floor(sec%3600/60),s=sec%60;return h?`${h} h ${m} min`:m?`${m} min ${s} s`:`${s} s`}
+function elapsed(x){if(!x.created)return '';const live=LIVE_ST.includes(x.status);
+ const end=live?Date.now()/1000:(x.finished_at||x.updated||x.created);return (live?'⏱ ':'took ')+dur(end-x.created)}
+function jobRow(x){const t=elapsed(x);return `<div class="job ${x.id==sel?'sel':''}" onclick="selectJob('${x.id}')"><b>${esc(x.title||x.url||x.id)}</b><div class="mut" style="font-size:12px">${x.id} · ${x.cancelled&&x.status=='stopped'?'cancelled':x.status} · ${x.stage}${t?` · <span data-elapsed="${x.id}">${t}</span>`:''}</div></div>`}
+let JQ='';function jSearch(){JQ=($('jq').value||'').trim().toLowerCase();loadJobs()}
 function jArchSearch(){JARCH.q=($('jarchq').value||'').trim().toLowerCase();JARCH.idx=0;jArchPaint()}
 function jArchStep(d){JARCH.idx+=d;jArchPaint()}
 function jArchPaint(){const q=JARCH.q,all=JARCH.all;
@@ -216,13 +222,15 @@ function jArchPaint(){const q=JARCH.q,all=JARCH.all;
  if(!list.length){$('jarchbody').innerHTML=`<div class="mut">No archived job matches “${esc(q)}”.</div>`;return}
  JARCH.idx=((JARCH.idx%list.length)+list.length)%list.length;
  $('jarchbody').innerHTML=`<div class="row" style="justify-content:space-between;margin-bottom:6px"><button class="sec" onclick="jArchStep(-1)">‹ Prev</button><span class="mut">${JARCH.idx+1} of ${list.length}${q?' matching':''}</span><button class="sec" onclick="jArchStep(1)">Next ›</button></div>`+jobRow(list[JARCH.idx])}
-async function loadJobs(){const js=await j('/api/jobs');runUI(js);
+async function loadJobs(){const js=await j('/api/jobs');JOBS_LAST=js;runUI(js);
  if(!js.length){$('jobs').innerHTML='No jobs yet.';JARCH.all=[];jArchPaint();if(sel)loadDetail();return}
  const live=x=>!['finished','error','stopped','cancelled'].includes(x.status),top=(x,i)=>i<RECENT||live(x);
- $('jobs').innerHTML=js.filter(top).map(jobRow).join('');
+ const shown=js.filter(top),hit=x=>[x.title,x.url,x.id,x.status,x.stage].join(' ').toLowerCase().includes(JQ);
+ $('jobs').innerHTML=JQ?(shown.filter(hit).map(jobRow).join('')||`<div class="mut">No job in this list matches “${esc(JQ)}” (older jobs: Archived).</div>`):shown.map(jobRow).join('');
  JARCH.all=js.filter((x,i)=>!top(x,i));jArchPaint();
  if(sel)loadDetail()}
 function esc(s){return String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+let JOBS_LAST=[];setInterval(()=>{for(const x of JOBS_LAST){if(!LIVE_ST.includes(x.status))continue;const e=document.querySelectorAll(`[data-elapsed="${x.id}"]`);e.forEach(n=>n.textContent=elapsed(x))}},1000);
 let lastKey='';
 // one status line per output (Short / Explainer): finished (with file), working (stage, beat n of N), or waiting
 const STAGE_NAME={transcript:'transcript',script:'script',short_script:'script',review:'script review',short_stock:'stock footage',short_voice:'narration',

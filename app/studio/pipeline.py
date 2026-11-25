@@ -124,6 +124,7 @@ class Job:
     def save(self, **kw):
         with _state_lock(self.dir):
             s = self.state; s.update(kw); s["updated"] = time.time()
+            if kw.get("status") == "finished": s["finished_at"] = s["updated"]   # the job list shows how long it took (owner, 2026-11-25)
             p = self.dir / "state.json"; tmp = p.with_name(f"state.{threading.get_ident()}.tmp")
             tmp.write_text(json.dumps(s, indent=1), encoding="utf-8")
             for i in range(20):   # atomic swap (Windows refuses while a reader has the file open: retry)

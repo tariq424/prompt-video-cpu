@@ -309,8 +309,23 @@ def make(cfg, job, workspace, sec, log):
         if other:
             log(f"  {bid}: its matching source excerpt is already used by {other}; continuing visual ladder")
             return None
+        # owner, 2026-11-25: a job sat 5 h in broll because one unusable source moment (no well-framed face near the cue)
+        # was re-checked from scratch, ~3.5 min each time, for every slot whose narration matched it (39 x the cue at
+        # 90.0 s). A moment that failed is remembered for the job: later slots skip it at once.
+        failed_path = directory / "failed.json"
+        try: failed = json.loads(failed_path.read_text(encoding="utf-8")) if failed_path.exists() else {}
+        except (OSError, ValueError): failed = {}
+        if key in failed:
+            log(f"  {bid}: source moment at {req['start']:.1f}s was already found unusable ({failed[key][:80]}); continuing visual ladder")
+            return None
         if not dest.exists():
-            _extract(job, req, dest, meta, log)
+            try:
+                _extract(job, req, dest, meta, log)
+            except Exception as error:
+                failed[key] = " ".join(str(error).split())[:300]
+                try: failed_path.write_text(json.dumps(failed, indent=1), encoding="utf-8")
+                except OSError: pass
+                raise
         elif req["kind"] == "clip":
             inspect_video(dest)
         else:
