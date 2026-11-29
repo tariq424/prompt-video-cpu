@@ -30,7 +30,8 @@ def test_the_real_stuck_job_would_have_been_caught():
     before = sg.spinning(lines[:cut])
     assert before and "no well-framed moment" in before[0] and before[1] >= 6
     after = sg.spinning(lines[cut + 1:])   # with the fix: one check, then instant skips
-    assert after is None or after[2] < 20
+    # the job's log keeps growing (later broll lines repeat normally): what must never come back is THIS spin
+    assert after is None or "no well-framed moment" not in after[0] or after[2] < 20
 
 
 def test_only_this_run_counts_and_hung_and_too_long(tmp_path):
