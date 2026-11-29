@@ -138,3 +138,19 @@ def test_a_failed_upload_resumes_under_the_same_drop_number(tmp_path, pub, monke
     assert ym.process({}, d, log=None)
     nums = [c[1]["long"]["drop"] for c in calls if c[0] == "/publish/pair"]
     assert nums == [1, 1]                                                       # retried as drop 1, not a new copy
+
+
+def test_sweep_uses_the_real_finish_time_not_the_state_file_mtime(tmp_path, monkeypatch):
+    import json as _json, os
+    queued = []
+    monkeypatch.setattr(ym, "queue", lambda d, log=None, delay=0: queued.append(Path(d).name))
+    old, new = tmp_path / "20261019_000000", tmp_path / "20261126_000000"
+    for d, fin in ((old, ym.SINCE - 86400 * 30), (new, ym.SINCE + 86400)):
+        (d / "output").mkdir(parents=True)
+        (d / "output" / "x_explainer_1080p.mp4").write_bytes(b"v")
+        (d / "state.json").write_text(_json.dumps({"status": "finished", "finished_at": fin}))
+    monkeypatch.setattr(ym, "outputs", lambda d: [("long", Path(d) / "output" / "x_explainer_1080p.mp4")])
+    assert ym.sweep(tmp_path) == 1 and queued == [new.name]   # the old job's state.json was just rewritten: still old
+    os.remove(old / "state.json"); (old / "state.json").write_text("{}")   # no finished_at: the video's own time
+    t = ym.SINCE - 86400; os.utime(old / "output" / "x_explainer_1080p.mp4", (t, t))
+    queued.clear(); assert ym.sweep(tmp_path) == 1 and queued == [new.name]

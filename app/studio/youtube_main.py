@@ -329,11 +329,24 @@ def _worker():
         else: _log_to(jd, log)(f"gave up after {TRIES} tries; retried at the next Video Studio start")
 
 
+def finished_time(job_dir):
+    """When the job really finished: state.json "finished_at", else its newest finished video. Never the state file's own
+    mtime (2026-11-29: a one-off rewrite of every state.json on 11-25 made 107 October jobs look new, and the start-up
+    sweep began uploading them as drops)."""
+    try:
+        t = json.loads((Path(job_dir) / "state.json").read_text(encoding="utf-8")).get("finished_at")
+        if t:
+            return float(t)
+    except (OSError, ValueError, TypeError):
+        pass
+    times = [Path(p).stat().st_mtime for p in dict(outputs(job_dir)).values() if Path(p).is_file()]
+    return max(times) if times else 0.0
+
+
 def sweep(jobs_dir):
-    """Server start: queue every job finished since SINCE (its state saved since then) that may not be on the main channel."""
+    """Server start: queue every job FINISHED since SINCE that may not be on the main channel."""
     n = 0
     for d in sorted(Path(jobs_dir).iterdir()) if Path(jobs_dir).is_dir() else []:
-        st = d / "state.json"
-        if st.is_file() and st.stat().st_mtime >= SINCE and outputs(d):
+        if (d / "state.json").is_file() and outputs(d) and finished_time(d) >= SINCE:
             queue(d, delay=180 + 60 * n); n += 1
     return n
