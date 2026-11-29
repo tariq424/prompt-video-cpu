@@ -208,7 +208,7 @@ def _extract(job, req, dest, meta, log):
                  "-c:v", "libx264", "-crf", 20, "-pix_fmt", "yuv420p", dest, timeout=120)
         total = inspect_video(local)["duration"] if source == local else float(inspect_video(source).get("duration") or 0)
         start0 = start
-        try: start = _best_framed(source, start, duration, dest, total, req, log)
+        try: start = _best_own_frame(source, start, duration, dest, total, req, log) if own(job) else _best_framed(source, start, duration, dest, total, req, log)
         except ValueError:
             if source != local: source.unlink(missing_ok=True)
             raise
@@ -277,12 +277,15 @@ def max_uses(cfg, key="source_visual_max_uses", default=6):
 
 def make(cfg, job, workspace, sec, log):
     """-> full-frame video (or screenshot image) item {"type", "path", ...}, or None so the usual ladder continues."""
+    if sec.get("director") and not sec["director"].get("source_allowed"):
+        log(f"  {sec.get('id')}: source skipped by per-beat Director; full ladder remains available")
+        return None
     if not cfg.get("source_visuals", True):
         return None
     if own(job) and not cfg.get("_own_footage"): cfg = dict(cfg, _own_footage=True)
     req = _request(sec, max_s=clip_secs(cfg))
     if not req and cfg.get("source_clips_auto", True):
-        req = auto_request(job, sec, secs=clip_secs(cfg))
+        req = auto_request(job, sec, min_overlap=2 if own(job) else 3, secs=clip_secs(cfg))
         if req:
             log(f"  {sec.get('id', 'beat')}: source clip rung: cue at {req['start']:.1f}s matches the narration ({req['match']} shared words)")
     if not req:
@@ -341,10 +344,25 @@ def make(cfg, job, workspace, sec, log):
             # Full-frame video, the same item type as stock and Flow clips (copied into the render's public dir and
             # played by <Vid>). It used to be a small picture-in-picture inside a graphic, shown for at most 3 s and
             # then replaced by a synthetic graphic, so on screen it looked like the beat fell through to graphics.
+            # Own landscape screen recordings stay whole. Remotion fit=frame draws the full rendition
+            # over a blurred copy of itself. Cropping the pane out of the recording cuts the picture.
+            framing = {}
+            try:
+                import cv2
+                _cap = cv2.VideoCapture(str(dest))
+                _w = float(_cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0); _h = float(_cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
+                _cap.release()
+                aspect = _w / _h if _h else 0.0
+            except Exception:
+                aspect = 0.0
+            if own(job) and aspect > 1.2:
+                framing = {"fit": "frame", "framing": "fit-frame"}
+                log(f"  {bid}: landscape source shown whole on a filled background (fit=frame)")
             secs = round(float(inspect_video(dest).get("duration") or req["duration"]), 2)
-            log(f"  {bid}: source clip ready: {dest.name} ({secs:.1f}s at {req['start']:.1f}s of the source), shown full frame")
+            log(f"  {bid}: source clip ready: {dest.name} ({secs:.1f}s at {req['start']:.1f}s of the source), shown full frame"
+                + (f" [{framing.get('framing')}]" if framing else ""))
             return {"type": "video", "path": str(dest), "secs": secs, "rate": 1.0, "freeze": True, "tag": tag,
-                    "rung": "source", "credit": credit[:100], "timestamp": req["start"]}
+                    "rung": "source", "credit": credit[:100], "timestamp": req["start"], **framing}
         return {"type": "image", "path": str(dest), "tag": tag, "rung": "source", "credit": credit[:100], "short_credit": credit[:40],
                 "timestamp": req["start"]}
     except Exception as error:
@@ -441,3 +459,73 @@ def snapshot(cfg, job, workspace, sec, log, source_item=None):
         return None
     log(f"  {bid}: source screenshot for the image generators: {origin}")
     return {"path": str(still), "from": origin}
+
+def _frame_content_score(img_path):
+    """Prefer frames with a photo/rendition on screen; reject mostly-text chat and bare desktop/wallpaper."""
+    from PIL import Image, ImageStat
+    from . import reframe
+    with Image.open(img_path) as im:
+        rgb = im.convert("RGB").resize((160, 90))
+        hsv = rgb.convert("HSV")
+        px = list(rgb.getdata())
+        wf = sum(1 for r, g, b in px if r > 225 and g > 225 and b > 225) / max(1, len(px))
+        sat = ImageStat.Stat(hsv).mean[1] / 255.0
+        var = sum(ImageStat.Stat(rgb).stddev) / (3.0 * 128.0)
+        score = (sat * 1.4) + (var * 0.8) - (wf * 1.3)
+    try:
+        import cv2
+        bgr = cv2.imread(str(img_path), cv2.IMREAD_COLOR)
+        if bgr is not None:
+            box = reframe.rendition_box(bgr)
+            if box:
+                x0, y0, x1, y1 = box
+                score += 1.6 + 1.2 * ((x1 - x0) * (y1 - y0))   # a found picture pane is the point
+            else:
+                # no photo pane: likely wallpaper / chat text / desktop chrome
+                score -= 1.8
+            if reframe.faces(bgr):
+                score += 0.6
+    except Exception:
+        pass
+    return score
+def _best_own_frame(local, start, duration, dest, total, req, log):
+    import tempfile
+    best_t, best_s = start, -9.0
+    with tempfile.TemporaryDirectory(prefix="gvs_own_") as td:
+        for off in (0.0, 1.5, 3.0, -1.5, 4.5):
+            t = max(0.0, min(max(0.0, total - duration), start + off))
+            f = Path(td) / ("f_" + str(int(t * 10)) + ".jpg")
+            try:
+                media.ff("-ss", t + 0.4, "-i", local, "-frames:v", 1, "-q:v", 5, "-an", f, timeout=30)
+                sc = _frame_content_score(f)
+                if sc > best_s: best_s, best_t = sc, t
+            except Exception: pass
+    if abs(best_t - start) >= 0.4:
+        media.ff("-ss", best_t, "-i", local, "-t", duration, "-an", "-vf", "fps=30,scale=960:-2", "-c:v", "libx264", "-crf", "20", "-pix_fmt", "yuv420p", dest, timeout=120)
+        log(f"  own_footage frame-score: nudged {start:.1f}s -> {best_t:.1f}s (score={best_s:.2f})")
+    return best_t
+def make_many(cfg, job, sd, beat, log, count=3, used_starts=None):
+    used = list(used_starts or [])
+    out = []
+    if not own(job) or count <= 0: return out
+    cues_f = job / "src" / "source_cues.json"
+    cues = json.loads(cues_f.read_text(encoding="utf-8")) if cues_f.exists() else []
+    vo_words = set(re.findall(r"[a-z0-9]{4,}", (beat.get("vo") or "").lower()))
+    scored = []
+    for c in cues:
+        st = float(c.get("start") or 0)
+        cw = set(re.findall(r"[a-z0-9]{4,}", (c.get("text") or "").lower()))
+        scored.append((len(vo_words & cw), st, c.get("text") or ""))
+    scored.sort(key=lambda x: (-x[0], x[1]))
+    bid = beat.get("id", "b")
+    for _, st, txt in scored:
+        if len(out) >= count: break
+        if any(abs(st - u) < 3.5 for u in used): continue
+        b2 = dict(beat)
+        b2["id"] = bid + "_s" + str(len(out) + 2)
+        b2["source_visual"] = {"kind": "clip", "start": st, "duration": 2.5, "purpose": txt[:90]}
+        try:
+            it = make(cfg, job, sd, b2, log)
+            if it: out.append(it); used.append(float(it.get("timestamp") or st))
+        except Exception as e: log(f"  own_footage extra slot at {st:.1f}s skipped: {str(e)[:80]}")
+    return out

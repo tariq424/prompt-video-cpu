@@ -1,3 +1,4 @@
+from . import rungs
 """Vertical YouTube Short (2-3 min): script -> stock footage (Pexels, auto-vetted) -> narration -> Remotion render.
 Almost no GPU: only the narration (WanGP TTS) and the clip vetting (small vision model) touch the GPU."""
 import base64, io, json, math, os, re, shutil, subprocess, time
@@ -280,8 +281,7 @@ def write_short(cfg, meta, transcript, secs, mode, long_title, log, stop, srcdir
                               people=(meta.get("description") or "")[:1200] or "(see notes)",
                               cta_rule=("\nNever mention, promise or point to a longer / full video, a full breakdown, a link below or "
                                         "'part two': the video never promises a link (the publisher adds the real one when it exists)."))
-        from . import source_visuals
-        prompt += source_visuals.prompt(srcdir)
+        # The writer supplies narration; the Director selects source evidence afterwards.
         if audience_key(cfg) == 'beginner':
             prompt += '\nBEGINNER PRIORITY: depth over breadth. Explain one core technical idea per beat instead of listing many features. Keep the technical names of the chosen idea, and explain what they mean immediately. Omit secondary features that would introduce more terms than you have room to explain.'
             if smoke:
@@ -347,6 +347,9 @@ def write_short(cfg, meta, transcript, secs, mode, long_title, log, stop, srcdir
             s["avoid"] = [] if s.get("subject") else avoid
             nl += bool(s.get("subject"))
         if nl: log(f"  {nl} beat(s) locked to a story subject")
+    from .writer import place_commentary_before_the_joke
+    moved = place_commentary_before_the_joke(plan)
+    if moved: log(f"  commentary before the beat, joke after ({moved} beat(s))")
     plan = verify_quotes(plan, transcript, log)
     w3 = budget(cfg, SHORT_MAX, len(plan["sections"]), wpm)[0]   # every narration word that still fits in 3:00, jokes included
     if not smoke and fit3(cfg, mode)[0]:   # the fact-check can lengthen the script: cut again (only when fitting 3:00 is on)
@@ -372,8 +375,25 @@ def write_short(cfg, meta, transcript, secs, mode, long_title, log, stop, srcdir
     # viewers leave there). owner, 2026-11-18: no "summarized from <source>" on the end card either - the source is credited in
     # the description only.
     cta_vo = "Follow for more."
-    cta = {"kind": "cta", "badge": "", "title": "", "line": "Follow for more", "play": False, "arrow": False}
+    # CB-011: end card needs a title (Remotion draws the card only when title/thumb/play is set)
+    cta = {"kind": "cta", "badge": str(plan.get("tag") or "")[:24], "title": str(plan.get("title") or "")[:80],
+           "line": "Follow for more", "play": False, "arrow": True}
     plan["sections"].append({"id": f"b{len(plan['sections'])}", "title": "Call to action", "vo": cta_vo, "queries": [], "cta": cta, "visuals": []})
+    # CB-011: opening beat gets a hook graphic under the cold-open line when the script left visuals empty
+    opener = next((x for x in plan["sections"] if not x.get("cta")), None)
+    if opener and not any(isinstance(v.get("chart"), dict) and v["chart"].get("kind") == "hook" for v in opener.get("visuals") or []):
+        first = re.split(r"[.!?]", opener.get("vo") or "", 1)[0].strip()
+        words = [w for w in re.findall(r"[A-Za-z0-9']+", first) if w]
+        lines, buf = [], []
+        for w_ in words[:12]:
+            buf.append(w_.upper())
+            if len(buf) >= 3:
+                lines.append(" ".join(buf)); buf = []
+            if len(lines) >= 3: break
+        if buf and len(lines) < 3: lines.append(" ".join(buf))
+        if lines:
+            opener.setdefault("visuals", []).insert(0, {"type": "chart", "chart": {"kind": "hook", "lines": lines[:4], "accent": min(1, len(lines) - 1)}, "at": None})
+            log(f"  {opener['id']}: hook graphic added under the opening line")
     w = sum(len(s["vo"].split()) for s in plan["sections"])
     for x in plan["sections"]:   # did the fact-check / jargon passes keep the voice?
         if x.get("cta"): continue
@@ -383,6 +403,44 @@ def write_short(cfg, meta, transcript, secs, mode, long_title, log, stop, srcdir
     return plan
 
 # ---------------------------------------------------------------- stock footage
+_COMMENTARY_RE = re.compile(
+    r"\b(what is actually happening|searches? some database|pulled from a database|"
+    r"looking things up|looking up a reference|which tools? did the right|"
+    r"fancy autocomplete|memory with a filter|coincidence stops being|leaves the verdict|"
+    r"imagining from the text|truly imagining|secretly looking up|"
+    r"honestly, that is the quiet scandal|faking it by grabbing)\b", re.I)
+_TOOL_TEST_RE = re.compile(
+    r"\b(grok|bing(?:\.com)?|chatgpt|chat gpt|copilot|gemini|google flow|\bflow\b)\b.{0,80}"
+    r"\b(refused|likeness|drew|produced|test|description|stranger|amazing)\b|"
+    r"\b(refused|likeness|drew|produced|test)\b.{0,80}"
+    r"\b(grok|bing(?:\.com)?|chatgpt|chat gpt|copilot|gemini|google flow|\bflow\b)\b", re.I)
+
+
+def is_commentary(sec):
+    """CB-011: analysis/verdict beats (not a tool test or result) may use the shared ladder + Unreal.
+
+    Only clear commentary markers count. A beat that narrates a named tool's test/result stays own-footage,
+    even when it also has a `take` line — the old take-fallback wrongly classified every beat as commentary."""
+    if sec.get("cta"):
+        return False
+    if sec.get("director"):
+        return sec["director"]["role"] not in ("evidence", "reaction")
+    vo = str(sec.get("vo") or "")
+    purpose = str((sec.get("source_visual") or {}).get("purpose") or "")
+    blob = f"{vo}\n{purpose}"
+    # commentary markers win even when the beat still points at a tool result on screen
+    if _COMMENTARY_RE.search(vo):
+        return True
+    if _TOOL_TEST_RE.search(blob):
+        return False
+    return False
+
+
+def commentary_holds_unreal(sec, items):
+    """A commentary beat that has an Unreal render stops there. three.js and the rungs after Unreal do not run."""
+    return bool(is_commentary(sec) and any((it or {}).get("rung") == "unreal" for it in (items or [])))
+
+
 def do_stock(job, plan, cfg, log, stop):
     """Pexels + Pixabay (+ NASA for space beats): ranked by meaning, checked by the vision model, cut at high quality."""
     from . import footage
@@ -400,6 +458,14 @@ def do_stock(job, plan, cfg, log, stop):
             need[s["id"]] = 1
         elif s.get("subject"):
             continue   # locked to a specific subject: stock libraries don't have it; real photos / reconstruction come in short_fallback
+        elif is_commentary(s):
+            # commentary: outside stills/video allowed; drop UI-avoid lists that zero the stock search
+            secs = len(s["vo"].split()) / tts.wpm(cfg) * 60 + GAP
+            qs = [q for q in (s.get("queries") or []) if isinstance(q, str)][:3] or [
+                "abstract data network visualization", "server room lights bokeh", "silhouette thinking at window"]
+            slots.append({"id": s["id"], "text": s["vo"], "queries": qs, "subject": None, "avoid": [], "commentary": True})
+            need[s["id"]] = max(2, min(3, math.ceil(secs / 6.0)))
+            log(f"  {s['id']}: commentary beat — stock ladder open (UI avoids cleared)")
         else:
             secs = len(s["vo"].split()) / tts.wpm(cfg) * 60 + GAP
             slots.append({"id": s["id"], "text": s["vo"], "queries": s["queries"], "subject": s.get("subject"), "avoid": s.get("avoid") or []})
@@ -476,6 +542,9 @@ def do_fallback(job, plan, cfg, wg, log, stop, full=False, dbg=None):
     Also writes short/fallback/chains.json (every beat's decision chain: stock found, what was tried and why it failed, what is used)
     for the debugger and the trace. dbg (debug.Debugger): safe points for 'Pause now'; with breakpoints on, beats run one at a time
     and each is checked after its visuals are decided (normal runs keep the batched GPU order)."""
+    if plan.get("director_version") or cfg.get("own_source"):
+        from . import director
+        return director.short_fallback(job, plan, cfg, wg, log, stop, dbg=dbg)
     from . import flow as _flow, imagegen as _imagegen; _flow.reset(); _imagegen.reset()   # job-wide skips start clear for every run
     from . import depth, coherence, photos, ladder, cloudgen, illustrate, physics
     v2 = bool(cfg.get("ladder_v2"))   # visual ladder v2 (graphics / physics / CapCut); off = the ladder below, unchanged
@@ -513,6 +582,15 @@ def do_fallback(job, plan, cfg, wg, log, stop, full=False, dbg=None):
                 demoted[bid] = pick[bid]; pick[bid] = []
         if demoted: (sd / "stock" / "pick.json").write_text(json.dumps(pick, indent=1), encoding="utf-8")
     allneeds = base_needs = _needs(plan, tm, pick, sd, cfg)
+    from . import flight_path as _flight_path
+    for s in plan["sections"]:
+        if s.get("cta") or s["id"] not in tm or not _flight_path.for_narration(s.get("vo") or ""): continue
+        base_needs[s["id"]] = max(int(base_needs.get(s["id"], 0) or 0), 1)
+        if pick.get(s["id"]):
+            log(f"  {s['id']}: stock set aside; this beat is the published descent on T_DataWall")
+            pick[s["id"]] = []
+    if any(_flight_path.for_narration(s.get("vo") or "") for s in plan["sections"]):
+        (sd / "stock" / "pick.json").write_text(json.dumps(pick, indent=1), encoding="utf-8")
     if full:   # Review every beat: every beat gets the whole menu, also the ones stock footage already covers (one slot)
         allneeds = {s["id"]: allneeds.get(s["id"], 1) for s in plan["sections"] if not s.get("cta") and s["id"] in tm}
     needs = {k: v for k, v in allneeds.items() if k not in out}
@@ -547,8 +625,15 @@ def do_fallback(job, plan, cfg, wg, log, stop, full=False, dbg=None):
     def prepare(s):
         n = needs[s["id"]]; items = []; rej = []
         from . import source_visuals
-        raw_source = _safe(log, f"{s['id']} source clip", lambda: source_visuals.make(cfg, job, sd, s, log))
-        if raw_source and raw_source.get("type") == "video" and cfg.get("skip_faceless_source", True):
+        commentary = is_commentary(s)
+        raw_source = None
+        # CB-011: commentary/analysis/verdict beats use the shared ladder (stock → stills → Unreal), not own-footage fill.
+        # Tool test/result beats stay own-footage only.
+        if commentary:
+            log(f"  {s['id']}: commentary beat — skipping own-footage fill; ladder (stock/stills/Unreal) first")
+        else:
+            raw_source = _safe(log, f"{s['id']} source clip", lambda: source_visuals.make(cfg, job, sd, s, log))
+        if raw_source and raw_source.get("type") == "video" and (cfg.get("skip_faceless_source", True) and not source_visuals.own(job)):
             # owner, 2026-11-17: a source clip of hands and torsos with no face in it (a tight two-shot) is a hand on black in a
             # tall frame; the beat gets a picture from the next rung instead (or its stock back)
             from . import reframe
@@ -559,7 +644,13 @@ def do_fallback(job, plan, cfg, wg, log, stop, full=False, dbg=None):
         if raw_source:
             source = dict(raw_source); source["src"] = _rel_sd(source.pop("path"), sd)
             items.append(source)
-        elif s["id"] in demoted:   # the source clip failed: the beat gets back the stock set aside for it
+            if source_visuals.own(job) and len(items) < n and not commentary:
+                used_ts = [float(source.get("timestamp") or 0.0)]
+                sid = s["id"]
+                extras = _safe(log, sid + " own_footage extra slots", lambda: source_visuals.make_many(cfg, job, sd, s, log, count=n-len(items), used_starts=used_ts), []) or []
+                for ex in extras:
+                    ex2 = dict(ex); ex2["src"] = _rel_sd(ex2.pop("path"), sd); items.append(ex2)
+        elif s["id"] in demoted and not commentary:   # the source clip failed: the beat gets back the stock set aside for it
             pick[s["id"]] = demoted.pop(s["id"])
             (sd / "stock" / "pick.json").write_text(json.dumps(pick, indent=1), encoding="utf-8")
             log(f"  {s['id']}: source clip failed; the stock set aside for it is back ({len(pick[s['id']])} clip(s))")
@@ -615,13 +706,50 @@ def do_fallback(job, plan, cfg, wg, log, stop, full=False, dbg=None):
                                   "rung": "imagegen", "site": imagegen.last_site(), "described": bool(snap), "variant": k})
                 else:
                     items.append({"type": "image", "src": _rel_sd(img, sd), "tag": imagegen.tag(), "rung": "imagegen", "site": imagegen.last_site(), "variant": k})
-        if v2 and cfg.get("blender_on", True) and s.get("subject") and not items:   # rung 3b: Blender scene for a subject-locked beat (complete scenes only)
+        # Unreal: v2 ladder order, and CB-011 commentary beats (even when ladder_v2 is off) before the terminal floor
+        route = bool(_flight_path.for_narration(s.get("vo") or ""))
+        if cfg.get("unreal_on", True) and len(items) < n and (v2 or commentary or route) \
+                and rungs.SHARED_RUNG_NAMES.index("unreal") < rungs.SHARED_RUNG_NAMES.index("blender"):
+            from . import flight_path, unreal_mrq
+            if commentary and not v2:
+                log(f"  {s['id']}: commentary — trying Unreal rung (ladder_v2 off)")
+            _vo = s.get("vo") or ""
+            _uspec = {"template": unreal_mrq.template_for_text(_vo), "title": _vo[:40], "subtitle": s.get("id", ""),
+                      "vo": _vo, "width": 1080, "height": 1920, "fps": 30, "duration_s": 2.5}
+            _path = flight_path.for_narration(_vo)
+            if _path:
+                _uspec["path"] = _path
+                _uspec["template"] = "T_DataWall"
+                log(f"  {s['id']}: route/plan descent path on T_DataWall ({len(_path)} published points)")
+            clip = _safe(log, "unreal", lambda: unreal_mrq.render_beat(_uspec, sd / "unreal" / (s["id"] + "_mrq.mp4"), cfg=cfg, log=log))
+            if clip:
+                items.append({"type": "video", "src": _rel_sd(clip, sd), "secs": round(media.dur(clip), 2), "rate": 1.0, "freeze": True,
+                              "tag": "GENERATED · UNREAL", "rung": "unreal"})
+                if commentary:
+                    log(f"  {s['id']}: commentary rung fired: unreal — stop (no three.js)")
+            elif commentary:
+                log(f"  {s['id']}: commentary Unreal produced nothing; not continuing to three.js")
+        # Commentary with no earlier shot ends at Unreal. A later rung, including three.js, must not replace that render.
+        has_unreal = any((it or {}).get("rung") == "unreal" for it in items)
+        stop_after_unreal = commentary_holds_unreal(s, items) or (route and has_unreal) or (commentary and not items and not pick.get(s["id"]))
+        if stop_after_unreal and commentary_holds_unreal(s, items):
+            n = len(items)
+        if v2 and not stop_after_unreal and cfg.get("blender_on", True) and len(items) < n:   # rung 3b: Blender scene for a subject-locked beat (complete scenes only)
             from . import mediaroutes
             clip = _safe(log, "blender", lambda: mediaroutes.blender_rung(cfg, sd, s, f"{s['id']}_blender", log, aspect="9:16"))
+            if not clip and cfg.get("stage_on", True):   # owner, 2026-11-28: a STAGE scene made for this beat, not a static template
+                from . import stage_rung
+                clip = stage_rung.render(cfg, s.get("prompt") or s.get("vo") or "", s.get("vo") or "", sd / "blender" / (s["id"] + "_stage.mp4"),
+                                         1080, 1920, max(3.0, float(s.get("secs") or s.get("dur") or 4.0)), log, s.get("id", "beat"), sd)
+            if not clip:
+                from . import blender_templates as _bt
+                _tspec = {"template": "T_DataWall", "title": (s.get("vo") or "")[:40], "subtitle": s.get("id", ""), "width": 540, "height": 960, "fps": 24, "duration_s": 2.5}
+                clip = _safe(log, "blender_templates", lambda: _bt.render_beat(_tspec, sd / "blender" / (s["id"] + "_tpl.mp4"), cfg=cfg, log=log))
+            if not clip: log("  " + s["id"] + ": blender rung skipped (no scene or template output)")
             if clip:
                 items.append({"type": "video", "src": _rel_sd(clip, sd), "secs": round(media.dur(clip), 2), "rate": 1.0, "freeze": True,
                               "tag": "GENERATED · BLENDER", "rung": "blender"})
-        if v2 and (cfg.get("meta_video_on", True) or cfg.get("flow_on", True)) and not items:   # rung 5: Meta video (free) -> Flow (paid): only a beat nothing else could fill
+        if v2 and not stop_after_unreal and (cfg.get("meta_video_on", True) or cfg.get("flow_on", True)) and len(items) < n:   # rung 5: Meta video (free) -> Flow (paid): only a beat nothing else could fill
             from . import mediaroutes
             clip, vtag, vrung = _safe(log, "AI video", lambda: mediaroutes.video_rung(cfg, sd, s, f"{s['id']}_flow", log, aspect="9:16")) or (None, None, None)
             if clip:
@@ -630,7 +758,7 @@ def do_fallback(job, plan, cfg, wg, log, stop, full=False, dbg=None):
         bd = s.get("backdrop") or {"kind": "headline", "kicker": "", "text": s["vo"][:60], "sub": ""}
         # owner, 2026-11-12: the script's route map is a drawing - in the v2 ladder it waits until every picture rung failed
         # (_v2_rungs, before the templates); the old ladder keeps it here
-        if bd.get("kind") == "map" and len(items) < n and not v2:
+        if bd.get("kind") == "map" and len(items) < n and not v2 and not stop_after_unreal:
             if map_useful(bd): items.append({"type": "graphic", "g": bd, "rung": "map"})
             else: log(f"  {s['id']}: map skipped: its places are too close together to show on a map (they would sit on one dot)")
         have = len(pick.get(s["id"], []))
@@ -638,7 +766,7 @@ def do_fallback(job, plan, cfg, wg, log, stop, full=False, dbg=None):
         if s["id"] not in base_needs: why1 = ""   # stock covers this beat; the other treatments are made for the review menu
         act = physics.action(s)[0] if v2 else ""   # v2: a beat describing an action is animated (physics / graphics / illustration), never a still
         if s.get("subject") and act: why1 = f"action beat ({act}): a still photo can't show it"
-        elif s.get("subject") and len(items) < n and not source and not v2:   # (v2 has no real-photo rung) a beat with its source clip needs no photo search
+        elif not stop_after_unreal and s.get("subject") and len(items) < n and not source and not v2:   # (v2 has no real-photo rung) a beat with its source clip needs no photo search
             inside = s["subject"].get("interior") or re.search(r"\b(cockpit|flight deck|pilots?|captain)\b", " ".join(s["queries"]), re.I)
             bp = phases.get(s["id"], ""); pics = []
             if inside: why1 = "inside the aircraft: no real photo of it"
@@ -673,7 +801,9 @@ def do_fallback(job, plan, cfg, wg, log, stop, full=False, dbg=None):
         # Flow) never loads WanGP for its extra slots: they go on to physics / graphics / headline, or the picture holds.
         if v2 and not wan_why and (items or pick.get(s["id"])):
             wan_why = "an earlier rung already gave this beat a picture (WanGP is the last resort)"
-        for k in range(n - len(items)):
+        if stop_after_unreal:
+            log(f"  {s['id']}: commentary beat stops at unreal")
+        for k in ([] if stop_after_unreal else range(n - len(items))):
             slots.append({"key": f"{s['id']}_{k}", "beat": s["id"], "vo": s["vo"], "still_prompt": s.get("still_prompt", ""),
                           "motion": s.get("motion", ""), "subject": s.get("subject"), "rotate": rot,
                           "person": cloudgen.has_person(s["vo"], ents), "wan": not wan_why, "wan_why": wan_why})
@@ -696,6 +826,8 @@ def do_fallback(job, plan, cfg, wg, log, stop, full=False, dbg=None):
                 lines.append("Meta video clip")
             elif item.get("rung") == "meta chain":
                 lines.append("snapshot described, Meta image animated")
+            elif item.get("rung") == "unreal":
+                lines.append("Unreal MRQ")
             elif item.get("rung") == "blender":
                 lines.append("Blender scene (MCP)")
         vb = {"g": False, "hard": False, "p": False, "pok": False, "capcut": "", "f": False}   # v2, once per beat: graphics tried / hard-failed, physics tried / fitted
@@ -757,6 +889,9 @@ def do_fallback(job, plan, cfg, wg, log, stop, full=False, dbg=None):
                 elif s.get("subject"):
                     chain.append("reconstruction")
                     items.append({"type": "graphic", "g": coherence.recon(s["subject"], ents, s["vo"], k5, cap if k5 == 0 else "", moment=phases.get(s["id"], "")), "rung": "reconstruction"}); k5 += 1
+                elif is_commentary(s):
+                    chain.append("headline"); why.append("commentary stops at unreal; three.js not used")
+                    items.append({"type": "graphic", "g": bd if bd.get("kind") == "headline" else {"kind": "headline", "kicker": "", "text": s["vo"][:70], "sub": ""}, "rung": "headline"})
                 elif (t3 := _threejs_item(cfg, sd, s, sl, chain, why, failed, log)):   # our own 3D diorama before the card (2026-11-21)
                     items.append(t3)
                 else:
@@ -947,8 +1082,11 @@ def _v2_rungs(cfg, sd, s, sl, r, ents, phases, bd, vb, chain, why, failed, kill,
                 vb["capcut"] = "pending"; chain.append("capcut (pending: one CapCut session after the render)")
         else: vb["capcut"] = "off"
     # 8-10: the beat's visual for the render (provisional when CapCut is pending)
-    t3 = _threejs_item(cfg, sd, s, sl, chain, why, failed, log)   # 8b. our own 3D diorama (2026-11-21)
-    if t3: return t3
+    if not is_commentary(s):
+        t3 = _threejs_item(cfg, sd, s, sl, chain, why, failed, log)   # 8b. our own 3D diorama (2026-11-21)
+        if t3: return t3
+    else:
+        why.append("commentary stops at unreal; three.js not used"); failed.append("threejs")
     chain.append("headline")   # 9. headline card (the illustration rung was removed 2026-10-21)
     return {"type": "graphic", "g": bd if bd.get("kind") == "headline" else {"kind": "headline", "kicker": "", "text": s["vo"][:70], "sub": ""}, "rung": "headline"}
 
@@ -967,6 +1105,7 @@ def rotate_still(src, deg, nose, dst):
 
 def _threejs_item(cfg, sd, s, sl, chain, why, failed, log):
     """owner, 2026-11-21: our own Three.js diorama, tried just before the headline card (60 s cap). -> item | None"""
+    if is_commentary(s): return None
     if not cfg.get("threejs_on", True): return None
     from . import threejs_beat
     clip, w = _safe(log, "threejs", lambda: threejs_beat.make(cfg, s["vo"], FB_SECS, 1080, 1920, sd / "fallback", log, key=f"t3d_{sl['key']}")) or (None, "crashed (see log)")
@@ -1003,7 +1142,15 @@ def _do_voice_inner(job, plan, cfg, wg, log, stop):
     between beats, using whisper word timings on the batch audio. Writes voice/<beat>.wav and timings.json."""
     import unicodedata
     from . import captions
+    from .writer import place_commentary_before_the_joke
     sd = job / "short"; vd = sd / "voice"; vd.mkdir(parents=True, exist_ok=True)
+    moved = place_commentary_before_the_joke(plan)
+    if moved:
+        log(f"  research narration, then the beat, then the joke ({moved} beat(s))")
+        (sd / "plan.json").write_text(json.dumps(plan, indent=1), encoding="utf-8")
+        tf0 = sd / "timings.json"
+        if tf0.exists(): tf0.unlink()
+        for wav in vd.glob("*.wav"): wav.unlink()
     tf = sd / "timings.json"
     t = json.loads(tf.read_text(encoding="utf-8")) if tf.exists() else {}
     todo = [s for s in plan["sections"] if s["id"] not in t]
@@ -1200,6 +1347,9 @@ def build(job, plan, cfg, log):
                 if c.get("rate"): bg["rate"] = c["rate"]   # v2 GRAPHICS clips play at real speed and hold their last frame
                 if c.get("freeze"): bg["freezeAt"] = max(0.1, round(c.get("secs", FB_SECS) - 0.1, 2))
                 if c.get("textbg"): bg["textbg"] = True
+                # CB-011: own-footage landscape clips carry fit/pos from the rendition framer
+                if c.get("fit"): bg["fit"] = c["fit"]
+                if c.get("pos") is not None: bg["pos"] = c["pos"]
             elif c["type"] == "layers":
                 srcs = []
                 for lp in c["layers"]:
@@ -1250,8 +1400,8 @@ def _npx():
     raise RuntimeError("Node.js (npx) not found. Run Install in Pinokio again.")
 
 def _gl(cfg):
-    """WebGL backend for Remotion (3D reconstructions): the GPU via ANGLE on Windows, software elsewhere."""
-    return cfg.get("remotion_gl") or ("angle" if os.name == "nt" else "swangle")
+    """ANGLE passed the Windows smoke render (20261128_185230); allow explicit backend selection."""
+    return cfg.get("remotion_gl") or "angle"
 
 def _ensure_remotion(log):
     rdir = config.ROOT / "remotion"
@@ -1269,14 +1419,16 @@ def render_recon(g, out, secs, size, cfg, log, stop):
     rdir = _ensure_remotion(log); out.parent.mkdir(parents=True, exist_ok=True)
     pf = out.with_suffix(".json"); pf.write_text(json.dumps({"g": g, "secs": secs, "w": size[0], "h": size[1]}), encoding="utf-8")
     tmp = out.with_name(out.stem + "_tmp.mp4")
-    cmd = [_npx(), "remotion", "render", "src/Root.tsx", "Recon", str(tmp), f"--props={pf}", f"--gl={_gl(cfg)}",
-           *render_flags(cfg), "--jpeg-quality=92", "--crf=18", "--log=error"]
-    for attempt in range(3):
-        p = subprocess.run(cmd, cwd=rdir, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800)
-        if p.returncode == 0 or BROWSER_FLAKE not in (p.stdout + p.stderr) or attempt == 2: break
-        time.sleep(10)
+    cmd = command_with_browser(
+        [_npx(), "remotion", "render", "src/Root.tsx", "Recon", str(tmp), f"--props={pf}", f"--gl={_gl(cfg)}",
+         *render_flags(cfg), "--jpeg-quality=92", "--crf=18", "--log=error"],
+        render_browser_args(cfg, log))
+    p = subprocess.run(cmd, cwd=rdir, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800)
     if p.returncode != 0 or not tmp.exists():
-        raise RuntimeError(" / ".join((p.stdout + p.stderr).strip().splitlines()[-4:])[:300])
+        tail = (p.stdout + p.stderr).strip().splitlines()
+        why = chrome_failure_reason(tail, p.returncode)
+        log(f"  Remotion browser failed: {why}")
+        raise RuntimeError("Remotion render failed: " + why)
     if out.exists(): out.unlink()
     tmp.rename(out); log(f"  reconstruction {out.stem}: {g.get('scene')} ({g.get('name') or ''})")
     return out
@@ -1308,30 +1460,170 @@ def headless_shell(log=print):
     return find()
 
 
+def _installed_chrome_candidates():
+    """Windows Chrome, then a Linux/macOS binary on PATH. Drive-letter paths are not split."""
+    env = os.environ.get("CHROME_PATH") or os.environ.get("REMOTION_BROWSER_EXECUTABLE") or ""
+    cands = [Path(env)] if env else []
+    if os.name == "nt":
+        pf = os.environ.get("ProgramFiles", r"C:\Program Files")
+        pf86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+        local = os.environ.get("LOCALAPPDATA", "")
+        cands += [Path(pf) / "Google/Chrome/Application/chrome.exe",
+                  Path(pf86) / "Google/Chrome/Application/chrome.exe",
+                  Path(local) / "Google/Chrome/Application/chrome.exe"]
+    else:
+        for name in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "chrome"):
+            found = shutil.which(name)
+            if found: cands.append(Path(found))
+        cands += [Path("/usr/bin/google-chrome"), Path("/usr/bin/google-chrome-stable"), Path("/usr/bin/chromium")]
+    seen = []
+    for path in cands:
+        try:
+            if path.is_file() and path not in seen: seen.append(path)
+        except OSError:
+            continue
+    return seen
+
+
+def _flags_for_browser(path):
+    """Installed Chrome needs chrome-for-testing to use --headless=new.
+    Keep GL selection in _gl; browser selection must not force a software backend.
+    """
+    flags = [f"--browser-executable={path}"]
+    if "chrome-headless-shell" in Path(path).name.lower():
+        flags += ["--chrome-mode=headless-shell", "--timeout=120000"]
+    else:
+        flags.append("--chrome-mode=chrome-for-testing")
+    return flags
+
+
+def command_with_browser(cmd, browser_args):
+    """Merge browser flags, replacing conflicting executable, mode, GL, and timeout arguments."""
+    if not browser_args:
+        return list(cmd)
+    drop = ("--browser-executable=", "--chrome-mode=")
+    if any(a.startswith("--gl=") for a in browser_args):
+        drop += ("--gl=",)
+    if any(a.startswith("--timeout=") for a in browser_args):
+        drop += ("--timeout=",)
+    return [a for a in cmd if not a.startswith(drop)] + list(browser_args)
+
+
+def chrome_failure_reason(tail, returncode=None):
+    """Why headless Chrome exited. The BrowserRunner.js source line is not the reason."""
+    lines = [re.sub(r"\x1b\[[0-9;]*m", "", l).strip() for l in (tail or []) if l and str(l).strip()]
+    noise = re.compile(r"reject\(new |throw new Error|at Timeout\.onTimeout|at listOnTimeout|node:internal/timers")
+    picked = []
+    for line in lines:
+        if noise.search(line):
+            continue
+        if re.search(r"TimeoutError:|Timed out after \d+ ms while trying to connect|Failed to launch the browser|Target closed|Protocol error|GPU process|Aw, Snap|Chrome logged the following", line, re.I):
+            picked.append(line)
+    rendered = None
+    for line in lines:
+        m = re.search(r"Rendered\s+(\d+)\s*/\s*(\d+)", line)
+        if m:
+            rendered = f"frame {m.group(1)}/{m.group(2)}"
+    bits = []
+    if picked:
+        bits.append(picked[-1][:240])
+    elif rendered and returncode not in (None, 0):
+        bits.append(f"browser quit at {rendered}")
+    if returncode not in (None, 0):
+        code = f"exit {returncode}"
+        if code not in " ".join(bits):
+            bits.append(code)
+        if rendered and rendered not in " ".join(bits):
+            bits.append(rendered)
+    return "; ".join(bits) if bits else "no Chrome log"
+
+
+def browser_unresolved(tail, returncode=None):
+    """The browser never stayed up. Retrying the same launch does not fix it."""
+    blob = "\n".join(tail or [])
+    if re.search(r"Timed out after \d+ ms while trying to connect|Failed to launch the browser|Target closed|GPU process exited|Aw, Snap", blob, re.I):
+        return True
+    if returncode not in (None, 0) and re.search(r"Rendered\s+\d+\s*/", blob) and not re.search(r"compositor|OffthreadVideo|delayRender", blob, re.I):
+        return True
+    return False
+
+
+def assert_short_mp4(out, narration_secs, fps=30, log=print):
+    """The job fails when the Short MP4 is missing, or its length is not the narration."""
+    path = Path(out)
+    if not path.is_file() or path.stat().st_size < 1024:
+        raise RuntimeError(f"Short render failed: MP4 is missing ({path})")
+    narration_secs = float(narration_secs or 0)
+    if narration_secs <= 0:
+        raise RuntimeError(f"Short render failed: no narration length to check against {path.name}")
+    got = media.dur(path)
+    frames = _video_frames(path, fps)
+    expected = max(1, math.ceil(narration_secs * fps))
+    dur_slack = max(1.0, narration_secs * 0.04)
+    frame_slack = max(4, int(expected * 0.04))
+    if abs(got - narration_secs) > dur_slack or abs(frames - expected) > frame_slack:
+        raise RuntimeError(
+            f"Short render failed: {path.name} is {got:.2f}s / {frames} frames, narration is {narration_secs:.2f}s / {expected} frames")
+    log(f"  Short check: {path.name} {path.stat().st_size} bytes, {got:.2f}s, {frames} frames (narration {narration_secs:.2f}s / {expected} frames)")
+    return path
+
+
+def _video_frames(path, fps=30):
+    probe = subprocess.run([media._bin("ffprobe"), "-v", "error", "-select_streams", "v:0",
+                            "-show_entries", "stream=nb_frames,duration", "-of", "json", str(path)],
+                           capture_output=True, text=True, timeout=60)
+    try:
+        stream = (json.loads(probe.stdout or "{}").get("streams") or [{}])[0]
+    except json.JSONDecodeError:
+        stream = {}
+    nb = str(stream.get("nb_frames") or "")
+    if nb.isdigit() and int(nb) > 0:
+        return int(nb)
+    try:
+        return int(round(float(stream.get("duration") or media.dur(path)) * fps))
+    except (TypeError, ValueError):
+        return int(round(media.dur(path) * fps))
+
+
 def chrome_browser_args(cfg):
     """The installed Chrome (the fallback, and what renders when the headless shell is off or missing)."""
-    candidates = [
-        Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Google/Chrome/Application/chrome.exe",
-        Path(os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)")) / "Google/Chrome/Application/chrome.exe",
-        Path(os.environ.get("LOCALAPPDATA", "")) / "Google/Chrome/Application/chrome.exe"] if os.name == "nt" else []
-    for path in candidates:
-        if path.is_file(): return [f"--browser-executable={path}"]
-    return []
+    explicit = (cfg or {}).get("remotion_browser_executable")
+    if explicit:
+        path = Path(explicit)
+        if path.is_file() and "chrome-headless-shell" not in path.name.lower():
+            return _flags_for_browser(path)
+    found = _installed_chrome_candidates()
+    return _flags_for_browser(found[0]) if found else []
+
+
+def pin_installed_chrome(cmd, cfg):
+    """Select installed Chrome with the configured backend, defaulting to ANGLE."""
+    flags = chrome_browser_args(cfg)
+    if not flags: return list(cmd)
+    cmd = [a for a in cmd if not a.startswith(("--browser-executable=", "--chrome-mode=", "--gl="))]
+    return cmd + [f"--gl={_gl(cfg)}"] + flags
+
+
+def _chrome_died(tail):
+    """The browser connected and then quit (G051: frame 57 of 792) rather than failing before the first frame."""
+    blob = "\n".join(tail)
+    if re.search(r"Rendered\s+\d+\s*/", blob): return True
+    return bool(re.search(r"Target closed|Protocol error|browser has disconnected|GPU process|Aw, Snap", blob, re.I))
 
 
 def render_browser_args(cfg, log=print):
-    """An explicit override, else Remotion's headless shell (fast), else the installed Chrome."""
+    """Prefer installed Chrome, validated with ANGLE by smoke job 20261128_185230."""
     explicit = cfg.get("remotion_browser_executable")
-    if not explicit and cfg.get("remotion_headless_shell", True):
+    if explicit:
+        path = Path(explicit)
+        if not path.is_file(): raise RuntimeError(f"Configured Remotion browser not found: {explicit}")
+        return _flags_for_browser(path)
+    chrome = chrome_browser_args(cfg)
+    if chrome:
+        return chrome
+    if cfg.get("remotion_headless_shell", True):
         hs = headless_shell(log)
-        if hs: return [f"--browser-executable={hs}"]
-    candidates = [Path(explicit)] if explicit else [
-        Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Google/Chrome/Application/chrome.exe",
-        Path(os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)")) / "Google/Chrome/Application/chrome.exe",
-        Path(os.environ.get("LOCALAPPDATA", "")) / "Google/Chrome/Application/chrome.exe"] if os.name == "nt" else []
-    for path in candidates:
-        if path.is_file(): return [f"--browser-executable={path}"]
-    if explicit: raise RuntimeError(f"Configured Remotion browser not found: {explicit}")
+        if hs: return _flags_for_browser(hs)
     return []
 
 
@@ -1385,9 +1677,8 @@ def do_render(job, plan, cfg, meta, log, stop):
     cmd = [_npx(), "remotion", "render", "src/Root.tsx", "Teaser", str(tmp), f"--public-dir={job / 'short' / 'public'}",
            *flags, "--jpeg-quality=95", "--crf=16", "--log=info", f"--gl={_gl(cfg)}"]
     browser_args = render_browser_args(cfg, log)
-    cmd.extend(browser_args)
-    on_shell = any("chrome-headless-shell" in a for a in browser_args)
-    log(f"  Render browser: {browser_args[0].split('=', 1)[1] if browser_args else 'Remotion default'}")
+    cmd = command_with_browser(cmd, browser_args)
+    log(f"  Render browser: {next((a.split('=', 1)[1] for a in browser_args if a.startswith('--browser-executable=')), 'Remotion default')}")
     log(f"Rendering the Short with Remotion ({total:.0f}s of video; concurrency {conc})...")
     # If the native compositor rejects a valid video, try browser decoding first.
     # Card recovery is per asset and retries are bounded, including browser startup.
@@ -1395,7 +1686,7 @@ def do_render(job, plan, cfg, meta, log, stop):
     timeline = job / "short" / "public" / "teaser.json"
     data = json.loads(timeline.read_text(encoding="utf-8"))
     videos = {b.get("src") for beat in data["beats"] for b in beat.get("bgs", []) if b.get("type") == "video"}
-    browser_retries, shell_retried = 0, False
+    browser_retries = 0
     from . import camera_moves
     for attempt in range(2 * len(videos) + 3):
         if camera_moves.mode(cfg) == "framed":   # framed camera moves: the stills pre-rendered, passed as props (teaser.json unchanged)
@@ -1411,30 +1702,26 @@ def do_render(job, plan, cfg, meta, log, stop):
                 if not errline and re.search(r"\b\w*Error\b|error:", line) and "│" not in line and not line.lstrip().startswith("at "): errline = line[:300]
             if time.time() - t0 > 30 and last: log("  " + last[:160]); t0 = time.time()
             if stop(): p.kill(); raise RuntimeError("cancelled")
-        if p.wait() == 0: break
-        if on_shell:   # the headless shell failed: the installed Chrome (it decoded px7989667 when Remotion's default didn't) first,
-            # before any clip is swapped for a card. A failure that isn't about video (Nov 8: bundling died at 6% while RAM was
-            # short) gets one more try in the fast headless shell first; switching browsers can't fix it and halves the speed.
-            why = re.sub(r"\x1b\[[0-9;]*m", "", errline or (tail[-1] if tail else "no output"))[:200]
-            media_err = any(re.search(r"VS-MEDIA-ERROR|extract|decod|compositor|OffthreadVideo|frame", l, re.I) for l in tail)
-            if not media_err and not shell_retried:
-                shell_retried = True
-                log(f"  the render failed in Remotion's headless Chrome ({why}); trying it once more"); time.sleep(10); continue
-            on_shell = False
-            ch = chrome_browser_args(cfg)
-            if ch:
-                cmd = [a for a in cmd if not a.startswith("--browser-executable=")] + ch
-                log(f"  the render failed in Remotion's headless Chrome ({why}); trying again with the installed Chrome"); continue
-        if browser_retries < 2 and any(BROWSER_FLAKE in l for l in tail):
-            # headless Chrome sometimes starts slowly (busy GPU/disk); Remotion gives it 25 s - just start again
+        code = p.wait()
+        if code == 0: break
+        why = chrome_failure_reason(tail, code)
+        log(f"  Remotion browser failed: {why}")
+        if browser_unresolved(tail, code):
+            for l in tail[-12:]: log("  | " + re.sub(r"\x1b\[[0-9;]*m", "", l)[:220])
+            raise RuntimeError("Remotion render failed: " + why)
+        flake = any(BROWSER_FLAKE in l for l in tail)
+        if browser_retries < 2 and flake and "chrome-headless-shell" not in " ".join(browser_args):
             browser_retries += 1
             log(f"  Remotion couldn't connect to its browser in time; retrying the render ({browser_retries + 1} of 3)"); time.sleep(10); continue
         if fallback_failed_video(timeline, job / "short" / "public", errline + "\n" + "\n".join(tail), log):
             continue
         for l in tail[-15:]: log("  | " + l[:200])
-        raise RuntimeError("Remotion render failed: " + (re.sub(r"\x1b\[[0-9;]*m", "", errline) or " / ".join(x for x in tail[-6:] if x)[:400]))
+        raise RuntimeError("Remotion render failed: " + why)
+    if not tmp.exists():
+        raise RuntimeError(f"Short render failed: MP4 is missing ({tmp})")
     if out.exists(): out.unlink()
     tmp.rename(out)
+    assert_short_mp4(out, total, log=log)
     try:   # keyframes on beat boundaries, so a beat can be replaced later without re-encoding the whole Short
         from . import edit
         from .pipeline import Job

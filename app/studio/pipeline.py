@@ -170,7 +170,7 @@ class Studio:
             from . import stall_guard
             self.guard = stall_guard.Guard(self)
 
-    def jobs_dir(self): d = Path(config.load()["jobs_dir"]); d.mkdir(parents=True, exist_ok=True); return d
+    def jobs_dir(self): d = config.disk_path(config.load()["jobs_dir"]); d.mkdir(parents=True, exist_ok=True); return d
     def job(self, jid): return Job(self.jobs_dir() / jid)
     def list(self):
         out = []
@@ -638,7 +638,10 @@ class Studio:
                 text = (j.dir / "src" / "transcript.txt").read_text(encoding="utf-8")
                 _pick_voice(j, cfg, meta, text, log)
                 plan = writer.write_plan(cfg, meta, text, s["minutes"], log, stop, j.dir / "src")
-                plan = short.verify_quotes(plan, text, log); j.save_plan(plan)
+                plan = short.verify_quotes(plan, text, log)
+                from . import director
+                director.route_plan(j.dir, plan, cfg, log, stop, kind="long")
+                j.save_plan(plan)
             elif st == "short_script":
                 if s.get("provider"): cfg["script_provider"] = s["provider"]
                 meta = json.loads((j.dir / "src" / "meta.json").read_text(encoding="utf-8"))
@@ -647,6 +650,8 @@ class Studio:
                 lp = j.plan()
                 sp = short.write_short(cfg, meta, text, s.get("short_secs", 165), mode, lp["title"] if lp else "", log, stop, j.dir / "src",
                                        smoke=bool(s.get("smoke")))
+                from . import director
+                director.route_plan(j.dir, sp, cfg, log, stop, split=True)
                 j.save_short_plan(sp)
                 if not lp: j.save(title=sp["title"])
             elif st == "short_review":
@@ -696,6 +701,8 @@ class Studio:
                     from . import talkinghead
                     if s.get("presenter") and talkinghead.enabled(cfg):   # talking head over the hook (Hugging Face; optional, never fails the job)
                         out = talkinghead.overlay_short(j.dir, sp, cfg, out, log)
+                    teaser = json.loads((j.dir / "short" / "public" / "teaser.json").read_text(encoding="utf-8"))
+                    short.assert_short_mp4(out, teaser.get("total") or 0, log=log)
                     j.save(short_output=str(out))
                     from . import capcut
                     if capcut.enabled(cfg) and capcut.pending(j.dir):   # ladder v2 rung 7: one CapCut session per video (off by default)
@@ -742,10 +749,14 @@ class Studio:
                                 "the explainer continues without it")
                             s["presenter"] = False; j.save(presenter=False)
                 elif st == "broll":
-                    if not cfg.get("long_broll", True):
+                    if plan.get("director_version") or cfg.get("own_source"):
+                        from . import director
+                        director.long_assets(j.dir, plan, cfg, wg, log, stop)
+                        j.save_plan(plan)
+                    elif not cfg.get("long_broll", True):
                         from . import source_visuals
                         source_visuals.apply_long(j.dir, plan, cfg, log); j.save_plan(plan)
-                    if cfg.get("long_broll", True):
+                    elif cfg.get("long_broll", True):
                         from . import footage
                         def safe():   # between slots: Abort ends now; Stop video / Pause now stop here (Resume continues)
                             if stop(): raise RuntimeError("cancelled")

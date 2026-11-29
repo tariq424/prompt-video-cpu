@@ -377,7 +377,7 @@ def _vis_source(v):
 
 RUNG_NAMES = {"own": "Your footage", "stock": "Stock footage", "photo": "Real photo", "source": "Source clip", "imagegen": "AI image",
               "meta chain": "Meta image → video (from a snapshot)", "meta video": "Meta video", "flow": "Google Flow video",
-              "blender": "Blender scene", "studio3d": "3D studio render", "still": "WanGP still", "animate": "WanGP animation", "parallax": "AI still + parallax",
+              "unreal": "Unreal MRQ", "blender": "Blender scene", "studio3d": "3D studio render", "still": "WanGP still", "animate": "WanGP animation", "parallax": "AI still + parallax",
               "simulation": "Physics simulation", "graphics": "Remotion graphics", "hyperframes": "HyperFrames motion graphic", "headline": "Headline card", "map": "Map",
               "cloud": "Cloud still", "reconstruction": "3D reconstruction", "illustration": "Illustration", "silhouette": "Silhouette"}
 SITES = {"cloudflare": "Cloudflare", "hf": "Hugging Face", "chatgpt": "ChatGPT", "bing": "Bing", "meta": "Meta", "gemini": "Gemini"}
@@ -395,6 +395,7 @@ def rung_label(it):
     if rung == "meta chain" or "chain/" in src or re.search(r"_chain\.mp4$", name): return "Meta image → video (from a snapshot)"
     if rung == "imagegen" and it.get("site"): return f"{SITES.get(it['site'], it['site'])} image" + (" + parallax" if it.get("type") == "layers" else "")
     if rung == "source" or tag.startswith("SOURCE") or "source_excerpts/" in src: return "Source clip"
+    if rung == "unreal" or "UNREAL" in tag: return "Unreal MRQ"
     if rung == "blender" or "BLENDER" in tag: return "Blender scene"
     if rung == "studio3d" or tag in ("3D RENDER", "GENERATED · 3D") or "studio3d" in src: return "3D studio render"
     if rung == "flow" or "FLOW" in tag: return "Google Flow video"
@@ -519,7 +520,12 @@ def ladder(job, bid, k=None, visual=None):
         if not m: continue
         sl = slots.setdefault(m.group(1), {"slot": m.group(1), "used": None, "failed": []})
         msg = _clean(m.group(2))
-        if _FAILWORD.search(msg): sl["failed"].append(["", msg])
+        named = re.match(r"^([A-Za-z][\w_]*): (failed|skipped|fired): (.*)$", msg)
+        if named:
+            rung, status, why = named.group(1), named.group(2), named.group(3)
+            if status == "fired": sl["used"] = _clean(f"{rung}: {why}", 90)
+            else: sl["failed"].append([rung, _clean(f"{status}: {why}")])
+        elif _FAILWORD.search(msg): sl["failed"].append(["", msg])
         else: sl["used"] = _clean(msg, 90)
     # owner, 2026-11-19: every picture says where it came from, even when no rung ran for it (a planned chart, a source or
     # stock match) - "No ladder record" left the viewer guessing whether everything had failed
@@ -816,14 +822,21 @@ def _render(job, comp, props, out, cfg, log, frames=None, scale=1.0, audio=True)
     rdir, bundle = review._bundle(log); out = Path(out); out.parent.mkdir(parents=True, exist_ok=True)
     pf = out.with_name(out.stem + "_props.json"); pf.write_text(json.dumps(props), encoding="utf-8")
     cmd = [short._npx(), "remotion", "render", str(bundle), comp, str(out), f"--props={pf}", f"--gl={short._gl(cfg)}", f"--scale={scale}",
-           "--log=error", *short.render_flags(cfg), "--crf=12" if scale >= 1 else "--crf=24"]
+           "--log=error", *short.render_flags(cfg), "--crf=12" if scale >= 1 else "--crf=24", *short.render_browser_args(cfg, log)]
     if frames: cmd.append(f"--frames={frames[0]}-{frames[1]}")
     if not audio: cmd.append("--muted")
     p = None
-    for attempt in range(3):
+    switched = False
+    for attempt in range(4):
         p = subprocess.run(cmd, cwd=rdir, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800)
+        blob = p.stdout + p.stderr
         if p.returncode == 0 and out.exists(): break
-        if short.BROWSER_FLAKE not in (p.stdout + p.stderr): break
+        if not switched and any("chrome-headless-shell" in a for a in cmd):
+            switched = True
+            cmd = short.pin_installed_chrome(cmd, cfg)
+            log("  the render failed in Remotion's headless Chrome; trying again with the installed Chrome")
+            continue
+        if short.BROWSER_FLAKE not in blob: break
         time.sleep(5)
     pf.unlink(missing_ok=True)
     if p.returncode != 0 or not out.exists():

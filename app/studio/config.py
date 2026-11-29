@@ -1,5 +1,5 @@
 """Settings stored in <studio>/settings.json (local only)."""
-import json
+import json, os, re
 from pathlib import Path
 APP = Path(__file__).resolve().parent.parent
 ROOT = APP.parent
@@ -54,6 +54,8 @@ DEFAULTS = {
     "meta_video_max_per_video": 3,    # Meta video clips per output
     "meta_video_on": True,            # rung 5a: meta.ai video (free) for a beat nothing above filled, before Flow
     "flow_via_routes": True,          # rung 5b: Flow through the proven route (flow.google.com) instead of flow.py (old labs.google URL)
+    "unreal_on": True,                # rung immediately ahead of Blender: UE 5.8 Movie Render Queue (shared RUNGS registry)
+    "ue_install_roots": "",           # extra editor search roots (';'-separated). Env UE_INSTALL_ROOTS is read too. D:\Epic Games is built in.
     "blender_on": True,               # rung 3b: Blender scene (MCP) for a subject-locked beat the image services missed; complete scenes only
     "blender_quality": "preview",
     "imagegen_rotate": False,
@@ -278,6 +280,21 @@ def _migrate():
 def migrate_secrets():
     """Safe local entry point for moving plaintext secrets into the OS vault."""
     return _migrate()
+
+def disk_path(raw):
+    """A Windows drive path is absolute. Never join it onto the process cwd.
+
+    On Windows, F:\\videos\\video_studio\\jobs stays that path. On any other OS the
+    drive letter is the first directory (/F/videos/video_studio/jobs), so the same
+    setting does not land inside the app folder.
+    """
+    text = str(raw or "").strip().strip('"')
+    m = re.match(r"^([A-Za-z]):[\\/](.*)$", text)
+    if not m or os.name == "nt":
+        return Path(text)
+    rest = m.group(2).replace("\\", "/").lstrip("/")
+    return Path("/") / m.group(1).upper() / rest
+
 
 def load():
     d = dict(DEFAULTS)

@@ -82,12 +82,13 @@ def create():
                                                        str(b.get("interview_my_voice", "0")).lower() in ("1", "true", "on")))
         except ValueError as e: return jsonify(error=str(e)[:300]), 400
     sp = (b.get("src_path") or "").strip().strip('"')
+    sp_disk = config.disk_path(sp) if sp else None
     if sp and not (f and f.filename):   # a file on this PC by path (the /make page can't put a file into an upload field)
-        if not Path(sp).is_file(): return jsonify(error=f"File not found on this PC: {sp}"), 400
-        if not kind_of(Path(sp).name): return jsonify(error="Unsupported file type. Use video (.mp4 .mov ...), audio (.mp3 .m4a .wav ...) or .txt .md .pdf .docx"), 400
+        if not sp_disk.is_file(): return jsonify(error=f"File not found on this PC: {sp}"), 400
+        if not kind_of(sp_disk.name): return jsonify(error="Unsupported file type. Use video (.mp4 .mov ...), audio (.mp3 .m4a .wav ...) or .txt .md .pdf .docx"), 400
         class _F:   # looks like an uploaded file to Studio.create
-            filename = Path(sp).name
-            def save(self, dst): import shutil; shutil.copy2(sp, dst)
+            filename = sp_disk.name
+            def save(self, dst): import shutil; shutil.copy2(sp_disk, dst)
         f = _F()
     if f is not None and f.filename and not kind_of(f.filename): return jsonify(error="Unsupported file type. Use video (.mp4 .mov ...), audio (.mp3 .m4a .wav ...) or .txt .md .pdf .docx"), 400
     if b.get("mode") == "smoke" and not b.get("url") and not b.get("transcript") and not (f and f.filename):   # no source: the standard smoke video
@@ -742,7 +743,7 @@ if __name__ == "__main__":
     # VS_RELOAD=1: restart automatically when a .py file changes (development only - it also stops a running render;
     # the job is then marked stopped and Resume continues it)
     reload = os.environ.get("VS_RELOAD") == "1"
-    if not reload or os.environ.get("WERKZEUG_RUN_MAIN"):   # owner, 2026-11-09: finished videos not yet in Google Photos go up now
+    if port == 42020 and (not reload or os.environ.get("WERKZEUG_RUN_MAIN")):   # owner, 2026-11-09: finished videos not yet in Google Photos go up now
         try:
             from studio import cloud_backup
             n = cloud_backup.sweep(config.load()["jobs_dir"])
