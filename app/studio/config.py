@@ -76,6 +76,7 @@ DEFAULTS = {
     "deepseek_api_key": "",
     "deepseek_base_url": "https://api.deepseek.com/anthropic",
     "deepseek_model": "deepseek-v4-pro",
+    "deepseek_web_model": "deepseek-v4-flash",   # web search: DeepSeek allows its server-side search tools only on flash
     "ollama_url": "http://127.0.0.1:11434",
     "ollama_model": "qwen3:14b",
     "script_model": "claude-opus-5-5",

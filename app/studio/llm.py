@@ -65,7 +65,9 @@ class LLM:
         for attempt in range(4):
             try: return self._chat(system, user, max_tokens, web)
             except Exception as e:
-                if attempt == 3: raise
+                # a request the API rejects as invalid fails the same way every time: no retries (2026-11-29: a web search
+                # on deepseek-v4-pro was retried 48 times in 21 minutes until the stall guard stopped the job)
+                if attempt == 3 or "invalid_request_error" in str(e): raise
                 self.log(f"  model call failed ({str(e)[:120]}), retrying"); time.sleep(10 * (attempt + 1))
 
     def _chat(self, system, user, max_tokens, web=False):
@@ -101,7 +103,9 @@ class LLM:
         import anthropic, datetime
         c = anthropic.Anthropic(api_key=self.cfg["deepseek_api_key"], base_url=self.cfg["deepseek_base_url"])
         sysp = f"Today is {datetime.date.today().isoformat()}. Search the web before answering. " + (system or "")
-        m = c.messages.create(model=self.cfg["deepseek_model"], max_tokens=max(max_tokens, 1500), system=sysp,
+        # DeepSeek's server-side search runs only on its flash model ("unavailable for model deepseek-v4-pro. Please use
+        # deepseek-flash instead"), whatever model writes the narration
+        m = c.messages.create(model=self.cfg.get("deepseek_web_model") or "deepseek-v4-flash", max_tokens=max(max_tokens, 1500), system=sysp,
                               messages=[{"role": "user", "content": user}], thinking={"type": "disabled"},
                               tools=[{"type": "deepseek_web_search", "name": "deepseek_web_search"}])
         try: self.tokens_in += m.usage.input_tokens; self.tokens_out += m.usage.output_tokens
