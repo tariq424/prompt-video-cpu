@@ -248,10 +248,17 @@ def climb_explainer(cfg, job, v, section_vo, log, wg=None, stop=lambda: False):
     ctx = {
         "cfg": cfg, "job": job, "visual": v, "prompt": prompt, "section_vo": section_vo or "",
         "log": log, "wg": wg, "stop": stop, "ents": _ents(job), "slot_id": v.get("id"), "work": work,
-        "render_unreal": _climb_unreal,
+        "render_unreal": _climb_unreal, "src_mp4": _source_video(job),
         "render_illustration": lambda c, item: _paint_illustration(cfg, job, v, item, log),
     }
     return climb(v["id"], prompt, section_vo or "", lambda name: production_attempt(name, ctx), log, stop=stop)
+
+
+def _source_video(job):
+    """The job's own source video (for the Meta chain snapshot and the own-frame rung), or None."""
+    src = Path(job) / "src"
+    vids = sorted((p for p in src.glob("*") if p.suffix.lower() in (".mp4", ".mkv", ".webm", ".mov")), key=lambda p: -p.stat().st_size) if src.is_dir() else []
+    return str(vids[0]) if vids else None
 
 
 def _climb_unreal(ctx):
@@ -381,11 +388,10 @@ def _do_motion_inner(job, plan, cfg, wg, log, stop):
             if v["type"] != "motion" or v.get("stock") or v.get("g") or v.get("v2"): continue   # g / v2: drawn live or decided in B-roll
             seed += 1; out = d / f"{v['id']}.mp4"
             if media.ok(out): continue
-            if not cfg.get("ladder_v2"):
-                # Named walk: stock through the card, Unreal before motion on a flight-path slot.
-                # Cloud and illustration are rungs inside that walk, not a shortcut in front of it.
-                climb_explainer(cfg, job, v, s.get("vo") or "", log, wg=wg, stop=stop)
-                continue
+            # Named walk (always, owner 2026-11-29): stock through the card, Unreal before motion on a flight-path slot.
+            # Cloud and illustration are rungs inside that walk, not a shortcut in front of it.
+            climb_explainer(cfg, job, v, s.get("vo") or "", log, wg=wg, stop=stop)
+            continue
             if (job / "stills" / f"{v['id']}.jpg").exists() or cloud_still(cfg, job, v, s.get("vo", ""), log):   # cloud still
                 v["type"] = "still"; log(f"Motion {v['id']}: cloud still instead of WanGP motion"); continue
             if cfg.get("ladder_v2"):   # v2: WanGP motion only for atmospheric beats; everything else goes down the v2 ladder
@@ -409,99 +415,14 @@ def _do_motion_inner(job, plan, cfg, wg, log, stop):
 def do_stills(job, plan, cfg, wg, log, stop):
     d = job / "stills"; d.mkdir(exist_ok=True); seed = 1000; n = 0
     todo = [(v, vo_slice(plan, s, v) if cfg.get("ladder_v2") else s.get("vo", "")) for s in plan["sections"] for v in s["visuals"] if v["type"] == "still" and not v.get("stock") and not v.get("director_rung")]
-    sec_of = {v["id"]: s for s in plan["sections"] for v in s["visuals"]}
-    snap_cache = {}
-    def section_snapshot(sec):
-        """A frame of this section's source clip, for the image generators to describe (rung 3)."""
-        if sec["id"] in snap_cache: return snap_cache[sec["id"]]
-        res = None
-        sv = next((x for x in sec["visuals"] if x.get("stock_src") == "source" and x.get("stock")), None)
-        if sv:
-            from . import source_visuals
-            clip = job / sv["stock"]
-            item = {"type": "video" if clip.suffix == ".mp4" else "image", "path": str(clip), "secs": media.dur(clip) if clip.suffix == ".mp4" else 0}
-            try: res = source_visuals.snapshot(cfg, job, _ws(job), {"id": sec["id"]}, log, source_item=item)
-            except Exception as e: log(f"  {sec['id']}: source screenshot failed ({str(e)[:100]})")
-        snap_cache[sec["id"]] = res
-        return res
     from .pipeline import progress
     for i, (v, vo) in enumerate(todo):
         progress(job, i + 1, len(todo))
         seed += 1; out = d / f"{v['id']}.jpg"
         if out.exists(): continue
         if stop(): raise RuntimeError("cancelled")
-        if cfg.get("ladder_v2") and cfg.get("meta_chain_on", True):   # rung 3a: snapshot -> Copilot describes -> Meta image -> Meta video
-            from . import mediaroutes
-            snap = section_snapshot(sec_of[v["id"]]) if v["id"] in sec_of else None
-            if snap and snap.get("path"):
-                try: ch = mediaroutes.chain_rung(cfg, _ws(job), {"id": v["id"], "vo": vo, "subject": v.get("subject")}, "L_" + v["id"], log,
-                                                 snap["path"], aspect="16:9", ents=_ents(job))
-                except Exception as e:
-                    if str(e) == "cancelled": raise
-                    log(f"  {v['id']}: describe -> Meta chain failed ({str(e)[:100]}); next rung"); ch = None
-                if ch and not ch.get("video") and ch.get("image"):   # the animation lost the sketch style: the drawn still
-                    shutil.copy(ch["image"], out); v["tag"] = "GENERATED · META"
-                    log(f"  {v['id']}: snapshot described, Meta sketch used as a still"); n += 1; continue
-                if ch:
-                    md = job / "motion"; md.mkdir(exist_ok=True)
-                    shutil.copy(ch["video"], md / f"{v['id']}.mp4"); v["type"] = "motion"; v["tag"] = "GENERATED · META"; v.pop("g", None)
-                    if ch.get("image"): shutil.copy(ch["image"], out)   # the still Meta animated, for thumbnails / the editor
-                    log(f"  {v['id']}: snapshot described, Meta image animated"); n += 1; continue
-        if cfg.get("ladder_v2") and cfg.get("imagegen_on", True):   # rung 3: free image generators, rung 4: rembg parallax
-            from . import imagegen, depth
-            snap = section_snapshot(sec_of[v["id"]]) if v["id"] in sec_of else None
-            beat = {"id": v["id"], "vo": vo, "still_prompt": v.get("prompt", ""), "queries": v.get("queries") or []}
-            try: img, site, _p = imagegen.generate(cfg, _ws(job), beat, "L_" + v["id"], log, aspect="16:9", image=(snap or {}).get("path"))
-            except Exception as e:
-                if str(e) == "cancelled": raise
-                log(f"  {v['id']}: image generators failed ({str(e)[:100]}); next rung"); img = None
-            if img:
-                shutil.copy(img, out); v["tag"] = imagegen.tag(site); v.pop("g", None)
-                try:
-                    lay = depth.cutout_layers(out, d / f"{v['id']}_px", log, size=(1920, 1080))
-                    v["layers"] = [str(Path(x).relative_to(job)).replace("\\", "/") for x in lay]
-                except Exception as e: log(f"  {v['id']}: parallax failed ({str(e)[:100]}); the image is shown as a still")
-                log(f"  {v['id']}: new image from {site}" + (" (described from the source)" if snap else "")); n += 1; continue
-        beat5 = {"id": v["id"], "vo": vo, "still_prompt": v.get("prompt", ""), "queries": v.get("queries") or []}
-        if cfg.get("ladder_v2") and cfg.get("blender_on", True) and (v.get("subject") or v.get("v2") == "image ladder"):
-            from . import mediaroutes   # rung 3b: a Blender scene for a subject-locked shot the image services missed (complete scenes only)
-            try: clip = mediaroutes.blender_rung(cfg, _ws(job), beat5, "L_" + v["id"], log, aspect="16:9")
-            except Exception as e:
-                if str(e) == "cancelled": raise
-                log(f"  {v['id']}: Blender failed ({str(e)[:100]}); next rung"); clip = None
-            if clip:
-                md = job / "motion"; md.mkdir(exist_ok=True)
-                shutil.copy(clip, md / f"{v['id']}.mp4"); v["type"] = "motion"; v["tag"] = "GENERATED · BLENDER"; v.pop("g", None)
-                log(f"  {v['id']}: Blender scene"); n += 1; continue
-        if cfg.get("ladder_v2") and (cfg.get("meta_video_on", True) or cfg.get("flow_on", True)):   # rung 5: Meta video (free) -> Flow (paid)
-            from . import mediaroutes
-            try: clip, vtag, vrung = mediaroutes.video_rung(cfg, _ws(job), beat5, "L_" + v["id"], log, aspect="16:9")
-            except Exception as e:
-                if str(e) == "cancelled": raise
-                log(f"  {v['id']}: AI video failed ({str(e)[:100]}); next rung"); clip = None
-            if clip:
-                md = job / "motion"; md.mkdir(exist_ok=True)
-                shutil.copy(clip, md / f"{v['id']}.mp4"); v["type"] = "motion"; v["tag"] = vtag; v.pop("g", None)
-                log(f"  {v['id']}: {vrung} clip"); n += 1; continue
-        if cfg.get("ladder_v2") and cloud_still(cfg, job, v, vo, log): continue   # v2 cloud still; the named walk tries cloud in order
-        if cfg.get("ladder_v2"):   # v2: WanGP still for atmospheric beats, then graphics -> physics -> illustration -> headline
-            from . import illustrate
-            lock = illustrate.wangp_lock({"id": v["id"], "vo": vo, "still_prompt": v.get("prompt", "")}, _ents(job))
-            from . import physics
-            if not lock and physics.action({"vo": vo, "subject": v.get("subject")})[0]: lock = "action"   # animate an action, no still
-            try: alive = (not lock) and wg.alive()
-            except Exception: alive = False
-            try: made = alive and _still(cfg, wg, log, v["prompt"], out, seed, stop, f"still {v['id']}")
-            except Exception as e:
-                if str(e) == "cancelled": raise
-                log(f"  still {v['id']} failed ({str(e)[:120]}); next rung"); made = False
-            if not made:
-                try: v2_after_wangp(cfg, job, v, vo, log)
-                except Exception as e:   # a rung must never stop the job: the headline card is the floor
-                    if str(e) == "cancelled": raise
-                    log(f"  {v['id']}: ladder failed ({type(e).__name__}: {str(e)[:120]}); headline card")
-                    v["type"] = "motion"; v["g"] = {"kind": "headline", "kicker": "", "text": " ".join(vo.split()[:12]), "sub": ""}
-            n += 1; continue
+        # owner, 2026-11-29: one shared ladder for explainers and Shorts - every rung by name in SHARED_RUNG_NAMES order
+        # (rung_walk), the drawn floor only after every picture rung failed
         climb_explainer(cfg, job, v, vo, log, wg=wg, stop=stop)
         n += 1
         if n % 10 == 0: log(f"Stills: {i+1}/{len(todo)}")

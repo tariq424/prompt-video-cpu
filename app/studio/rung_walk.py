@@ -187,7 +187,7 @@ def _repair_ctx(ctx):
     return {
         "cfg": ctx.get("cfg") or {}, "log": ctx.get("log") or (lambda _m: None),
         "vo": ctx.get("prompt") or "", "job": ctx.get("job") or work, "work": work,
-        "mp4": work / "none.mp4", "vert": ctx.get("height", 1080) > ctx.get("width", 1920), "W": ctx.get("width", 1920), "H": ctx.get("height", 1080),
+        "mp4": Path(ctx["src_mp4"]) if ctx.get("src_mp4") else work / "none.mp4", "vert": ctx.get("height", 1080) > ctx.get("width", 1920), "W": ctx.get("width", 1920), "H": ctx.get("height", 1080),
         "a": 0.0, "b": 6.0, "need": 6.0, "key": str(ctx.get("slot_id") or "slot"),
         "images": ctx.setdefault("images", []),
     }

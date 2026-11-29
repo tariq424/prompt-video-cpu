@@ -1032,6 +1032,17 @@ def _v2_rungs(cfg, sd, s, sl, r, ents, phases, bd, vb, chain, why, failed, kill,
                 return {"type": "layers", "layers": [_rel_sd(p_, sd) for p_ in lay], "tag": imagegen.tag(site), "rung": "imagegen", "site": site}
             return {"type": "image", "src": _rel_sd(img, sd), "tag": imagegen.tag(site), "rung": "imagegen", "site": site}
         why.append(f"AI image: {imagegen.tries_text() or 'no service made one'}"); failed.append("imagegen")
+    if not vb.get("shared"):   # owner, 2026-11-29: every shared picture rung the Short didn't try runs before any drawing
+        vb["shared"] = True
+        from . import rungs as _rungs
+        got = _safe(log, "shared picture rungs", lambda: _rungs.picture_walk(
+            cfg, s.get("vo", ""), sd / "shared" / sl["key"], sd.parent, 1080, 1920, FB_SECS, log,
+            skip=("meta_chain", "ai_image", "unreal", "blender", "video", "wangp"), key=sl["key"])) or (None, "", "crashed (see log)")
+        if got[0]:
+            chain.append(f"shared {got[1]}")
+            return {"type": "video", "src": _rel_sd(got[0], sd), "secs": round(media.dur(got[0]), 2), "rate": 1.0, "freeze": True,
+                    "tag": "GENERATED · " + got[1].upper().replace("_", " "), "rung": got[1]}
+        why.append(f"shared picture rungs: {got[2][:200]}"); failed.append("shared picture rungs")
     if cfg.get("studio3d_on", True) and not vb.get("s3"):   # owner, 2026-11-13: a real 3D model in the studio, ahead of the drawings
         vb["s3"] = True
         from . import studio3d

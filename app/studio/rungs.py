@@ -10,3 +10,31 @@ def build_registry(handlers: dict):
 def short_order(own_footage: bool = False):
     base = [n for n in SHARED_RUNG_NAMES if n != "card"]
     return (["source"] + base + ["card"]) if own_footage else (base + ["card"])
+
+
+# Owner, 2026-11-29: "we should NEVER fail all rungs and land on motion-clip ... all rungs must have a shared resource for both
+# short and explainers". The picture rungs before the drawn floor, as the shared handlers (qc_repair.RUNGS) run them.
+DRAWN_FLOOR = ("studio3d", "physics", "motion", "hyperframes", "threejs", "card")
+PICTURE_RUNGS = tuple(n for n in SHARED_RUNG_NAMES if n not in DRAWN_FLOOR and n != "stock")
+
+
+def picture_walk(cfg, text, work, job_dir, width, height, secs, log, skip=(), src_mp4=None, key="slot"):
+    """Walk the shared picture rungs (PICTURE_RUNGS minus `skip`, which the caller already tried) for one slot, before any
+    drawing. -> (clip, rung name, why) or (None, "", reasons). Every rung is isolated: a failure moves to the next one."""
+    from pathlib import Path
+    from . import qc_repair
+    work = Path(work); work.mkdir(parents=True, exist_ok=True)
+    ctx = {"cfg": cfg, "log": log, "mp4": Path(src_mp4) if src_mp4 else work / "none.mp4", "job": Path(job_dir),
+           "vert": height > width, "W": width, "H": height, "a": -1e9, "b": -1e9, "need": float(secs), "key": key,
+           "work": work, "images": [], "vo": text}
+    handlers = dict(qc_repair.RUNGS); tried = []
+    for name in PICTURE_RUNGS:
+        if name in skip or name not in handlers: continue
+        try: clip, _img, why = handlers[name](ctx)
+        except Exception as e:
+            if str(e) == "cancelled" or type(e).__name__ == "Paused": raise
+            clip, why = None, f"error: {type(e).__name__}: {str(e)[:120]}"
+        log(f"    shared {name}: {'fired' if clip else 'failed'}: {why}")
+        if clip: return clip, name, why
+        tried.append(f"{name}: {why}")
+    return None, "", "; ".join(tried)
