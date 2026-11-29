@@ -103,3 +103,19 @@ def test_stop_between_broll_slots_is_not_swallowed(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="cancelled"):
         sv.apply_long(tmp_path, plan, {}, lambda m: None, safe)
     assert len(calls) == 2
+
+
+def test_a_ladder_that_keeps_firing_is_not_spinning():
+    """Owner, 2026-11-29: each beat logs the same stock miss and then fires a picture - that is progress, not a stall."""
+    from studio import stall_guard as g
+    lines = []
+    for k in range(30):
+        mm, ss = divmod(k * 60, 60)
+        t = f"[14:{mm:02d}:{ss:02d}]"
+        lines += [f"{t}   s3_{k}: stock: failed: TypeError: fill() missing 2 arguments",
+                  f"{t}   s3_{k}: chatgpt_chain: skipped: ai_image already fired",
+                  f"{t}   s3_{k}: ai_image: fired: AI image (cloudflare) -> image-to-video",
+                  f"{t} PROVENANCE long s3_{k}: role=context; rung=ai_image"]
+    assert g.spinning(lines) is None
+    stuck = [f"[14:{k:02d}:00]   model call failed (Error code: 400), retrying" for k in range(30)]
+    assert g.spinning(stuck)

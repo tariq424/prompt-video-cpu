@@ -23,6 +23,10 @@ CHECK_S = 60
 FAIL = re.compile(r"unavailable|failed|failure|error|could not|couldn't|timed out|timeout|refused|not reachable|retrying|"
                   r"no usable|gave up|skipped", re.I)
 TS = re.compile(r"^\[(\d\d):(\d\d):(\d\d)\]\s*")
+# A rung that fired (or a beat recorded) is progress: the repeats before it are the ladder doing its job, not spinning
+# (owner's Bait-ul-Maqdis run, 2026-11-29: 27 beats each logged the same stock miss, then fired a picture)
+PROGRESS = re.compile(r": fired: |\bPROVENANCE\b")
+NOT_FAIL = re.compile(r"already fired", re.I)
 
 
 def norm(line):
@@ -47,7 +51,9 @@ def spinning(lines, count=6, minutes=20):
             day += 86400; t += 86400
         if t is not None:
             last = t
-        if t is not None and FAIL.search(ln):
+        if PROGRESS.search(TS.sub("", ln)):
+            seen.clear(); continue
+        if t is not None and FAIL.search(ln) and not NOT_FAIL.search(ln):
             seen[norm(ln)].append(t)
     worst = None
     for k, ts in seen.items():

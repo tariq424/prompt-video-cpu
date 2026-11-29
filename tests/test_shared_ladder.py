@@ -50,3 +50,12 @@ def test_explainer_stills_always_take_the_shared_walk():
 def test_short_floor_runs_the_shared_picture_rungs_before_any_drawing():
     src = inspect.getsource(short._v2_rungs)
     assert src.index("picture_walk(") < src.index("studio3d.clip(") < src.index("physics.provide(")
+
+
+def test_director_stock_rung_calls_fill_with_every_argument_and_gets_the_source():
+    from studio import director, footage
+    src = inspect.getsource(director.long_assets)
+    need = [n for n, p in inspect.signature(footage.fill).parameters.items() if p.default is inspect.Parameter.empty]
+    call = src[src.index("footage.fill("):src.index("fallback=True)")]
+    assert "want_long_side=" in call and "state_file=" in call and len(need) == 10
+    assert '"src_mp4": render._source_video(job)' in src

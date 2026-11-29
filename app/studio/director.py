@@ -271,7 +271,8 @@ def long_assets(job, plan, cfg, wg, log, stop):
             work.mkdir(parents=True, exist_ok=True)
             vo = visual["director"]["vo"]
             ctx = {"cfg": cfg, "job": job, "visual": visual, "prompt": vo, "section_vo": vo,
-                   "slot_id": bid, "log": log, "wg": wg, "stop": stop, "work": work, "director": True}
+                   "slot_id": bid, "log": log, "wg": wg, "stop": stop, "work": work, "director": True,
+                   "src_mp4": render._source_video(job)}
             ctx["render_unreal"] = lambda c: template_clip(c, "unreal")
             def attempt(name):
                 if name == "source":
@@ -290,7 +291,8 @@ def long_assets(job, plan, cfg, wg, log, stop):
                     d = work / "stock"
                     found = footage.fill(cfg, [{"id": bid, "text": vo, "queries": [visual.get("prompt") or vo],
                                                 "subject": visual.get("subject"), "avoid": []}],
-                                         "landscape", {bid: 1}, d, log, stop, max_secs=6.0, fallback=True)
+                                         "landscape", {bid: 1}, d, log, stop, want_long_side=1920, max_secs=6.0,
+                                         state_file=d / "footage.json", fallback=True)
                     for clip in found.get(bid, []):
                         src = d / "clips" / f"{clip['id']}.mp4"
                         if media.ok(src):
