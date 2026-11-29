@@ -16,6 +16,36 @@ GPU_STAGES = {"charts", "voice", "captions", "presenter", "motion", "stills", "a
               "short_stock", "short_voice", "short_fallback", "short_review", "short_render"}   # every render stage (Claude: the draft left out short_render/assemble/charts)
 
 
+
+YT_ID = re.compile(r"(?:youtu\.be/|youtube\.com/(?:watch\?(?:.*&)?v=|shorts/|live/|embed/))([A-Za-z0-9_-]{11})")
+
+
+def provisional_title(url="", src_title="", upload_name=""):
+    """A readable job title from the moment the job exists, so a job that fails before its transcript never shows a bare URL
+    (owner, 2026-11-29). The real title replaces it once the source is read."""
+    if (src_title or "").strip(): return src_title.strip()
+    if upload_name: return Path(upload_name).stem.replace("_", " ")[:80]
+    if not url: return ""
+    m = YT_ID.search(url)
+    if m: return f"YouTube video {m.group(1)}"
+    from urllib.parse import urlparse
+    host = urlparse(url if "//" in url else "//" + url).netloc
+    return f"Video from {host}" if host else "Untitled video"
+
+
+def _fetch_title_later(j, url):
+    """Swap the placeholder for the video's real title (YouTube oEmbed: no key, no yt-dlp), off the request thread."""
+    if not YT_ID.search(url): return
+    placeholder = j.state.get("title", "")
+    def run():
+        try:
+            import requests
+            r = requests.get("https://www.youtube.com/oembed", params={"url": url, "format": "json"}, timeout=8)
+            t = (r.json().get("title") or "").strip() if r.ok else ""
+            if t and j.state.get("title", "") == placeholder: j.save(title=t)
+        except Exception: pass
+    threading.Thread(target=run, daemon=True).start()
+
 class _StudioQueue:
     """Priority queue: editor-owned work, then Newsroom jobs, then hand jobs.
 
@@ -289,9 +319,10 @@ class Studio:
             (j.dir / "src" / ("transcript_manual.txt" if url else "pasted.txt")).write_text(transcript_text, encoding="utf-8")
         j.save(url=url, minutes=float(minutes), presenter=bool(presenter), captions=bool(captions), auto_approve=bool(auto_approve), provider=provider or "",
                mode=mode if mode in ("long", "short", "both") else "both", short_secs=SMOKE_SECS if smoke else max(120.0, min(176.0, float(short_secs))), smoke=smoke,
-               upload=up, src_title=src_title, src_credit=src_credit, visual_review=visual_review if visual_review in ("auto", "every", "never") else "auto", status="queued", stage="transcript", done=[], title="", created=time.time(),
+               upload=up, src_title=src_title, src_credit=src_credit, visual_review=visual_review if visual_review in ("auto", "every", "never") else "auto", status="queued", stage="transcript", done=[], title=provisional_title(url, src_title, upload_name), created=time.time(),
                newsroom=bool(newsroom), priority=("newsroom" if newsroom else "normal"),
                debug={"on": bool(dbg_on), "bps": list(bps or []), "bps_off": False, "checked": [], "chat": []}, trace=bool(dbg_on))
+        if url and not src_title: _fetch_title_later(j, url)
         if dbg_on: debug.trace(j.dir, {"ev": "debug on", "at": "job start", "breakpoints": "; ".join(bps or []) or "none"})
         if own_clips:   # your footage + where it goes (clips.py places it after the script is written)
             from . import clips
@@ -628,7 +659,7 @@ class Studio:
                     except Exception as e:
                         if str(e) == "cancelled": raise
                         log(f"  YouTube analysis failed ({str(e)[:120]}); the script uses the transcript only")
-                j.save(title=meta.get("title", ""))
+                j.save(title=meta.get("title", "") or j.state.get("title", ""))   # never blank a readable title
             elif st == "script":
                 if s.get("provider"): cfg["script_provider"] = s["provider"]
                 prov = cfg.get("script_provider", "claude")
