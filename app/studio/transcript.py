@@ -86,7 +86,10 @@ def meta_only(url, outdir):
     meta["chapters"] = [{"title": c.get("title"), "start": c.get("start_time")} for c in (info.get("chapters") or [])]
     return meta
 
-def fetch(url, outdir, log):
+def fetch(url, outdir, log, captions=True):
+    """-> (meta, text). Captions first; when YouTube refuses the caption file (429 on timedtext, owner 2026-11-29) or
+    `captions` is False (a recent refusal), the audio is downloaded and transcribed here instead. meta["captions_blocked"] is
+    True when this call was refused, so the caller can stop asking for caption files for a while."""
     import yt_dlp
     outdir = Path(outdir); outdir.mkdir(parents=True, exist_ok=True)
     try:
@@ -100,8 +103,17 @@ def fetch(url, outdir, log):
     (outdir / "meta.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
     text = ""
     turl, lang = _pick_track(info)
-    if turl:
-        d = _fetch_caption(turl, log)
+    blocked = False
+    if turl and not captions:
+        log("  YouTube refused caption files recently: making the transcript here from the audio instead")
+    if turl and captions:
+        try:
+            d = _fetch_caption(turl, log)
+        except RuntimeError as e:
+            if "blocking or rate-limiting" not in str(e): raise
+            log(f"  YouTube refused the caption file ({str(e).split('(')[1].split(')')[0] if '(' in str(e) else 'rate limit'}); "
+                "making the transcript here from the audio instead")
+            d, blocked = None, True
         if d:
             cues = [{"start": e.get("tStartMs", 0) / 1000,
                      "text": "".join(s.get("utf8", "") for s in e.get("segs", [])).strip()}
@@ -112,4 +124,4 @@ def fetch(url, outdir, log):
         text = _whisper(url, outdir, log)
     (outdir / "transcript.txt").write_text(text, encoding="utf-8")
     log(f"Transcript: {len(text.split())} words from '{meta['title']}' ({(meta['duration'] or 0)//60} min)")
-    return meta, text
+    return (dict(meta, captions_blocked=True) if blocked else meta), text
