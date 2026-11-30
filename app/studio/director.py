@@ -364,7 +364,9 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                 rung = rung_walk.climb(bid, vo, vo, attempt, log, stop, names=names, guard=rung_guard.for_job(job))
             _finish_long(job, visual, bid, rung, log, save, plan)
     if pending:
-        flow_pics = flow_batch.run(cfg, job, [{"id": v["id"], "prompt": (v.get("prompt") or vo) + story_facts.prompt_tail(cfg), "narration": vo}
+        # the facts go ONCE at the top of the Flow message (flow_batch.run), not on every scene: 20 x the facts made a 33,000-
+        # character message and Flow made nothing (seaweed job, 2026-11-30); each scene gets its short written shot
+        flow_pics = flow_batch.run(cfg, job, [{"id": v["id"], "prompt": story_facts.shot_prompt(cfg, vo, log) or v.get("prompt") or vo, "narration": vo}
                                               for v, vo, *_ in pending], log, stop)
         for visual, vo, attempt, rest, ctx in pending:
             bid = visual["id"]

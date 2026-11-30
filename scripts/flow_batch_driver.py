@@ -41,7 +41,9 @@ def main():
         pw, ctx, page = fa.attach_or_launch(onscreen=False, lock_desc="Video Studio flow batch")
         res["project"] = tv._new_project(page)
         tv.log(f"Flow project: {res['project']}")
-        msg = tv.SCENE_PREAMBLE + "\n\n" + tv._scene_lines(rows)
+        ctx_line = str(data.get("context") or "").strip()   # the story facts, once for the whole message
+        msg = tv.SCENE_PREAMBLE + (f"\nEvery scene stays true to these story facts: {ctx_line}" if ctx_line else "") \
+            + "\n\n" + tv._scene_lines(rows)
         before = {x["key"] for x in tv._tiles(page)}
         tv.log(f"Flow message: {len(rows)} scene(s) in one Agent message")
         tv._send(page, msg)
