@@ -2,7 +2,7 @@
 1) one English caption track, fetched directly (avoids yt-dlp's multi-track requests that trigger HTTP 429)
 2) fallback when the video has no captions: download the audio only and transcribe locally with faster-whisper.
 If YouTube blocks or rate-limits us, stop at once with a clear error (no retries, no audio download)."""
-import json, re, time, glob
+import json, os, re, time, glob
 from pathlib import Path
 import requests
 
@@ -39,6 +39,18 @@ def _fetch_caption(url, log):
     if r.status_code in (429, 403, 503): raise RuntimeError(BLOCKED.format(why=f"HTTP {r.status_code} on captions"))
     return None
 
+def _cuda_dlls():
+    """Windows: make the pip-installed CUDA 12 libraries (nvidia/*/bin) loadable by CTranslate2."""
+    if os.name != "nt": return
+    import importlib.util
+    spec = importlib.util.find_spec("nvidia")
+    for root in (spec.submodule_search_locations or []) if spec else []:
+        for b in Path(root).glob("*/bin"):
+            try: os.add_dll_directory(str(b))
+            except OSError: pass
+            os.environ["PATH"] = str(b) + os.pathsep + os.environ.get("PATH", "")
+
+
 def _whisper(url, outdir, log):
     import yt_dlp
     log("  falling back to local speech-to-text (downloading audio only)...")
@@ -53,8 +65,8 @@ def _whisper(url, outdir, log):
         from faster_whisper import WhisperModel
     except ImportError:
         raise RuntimeError("Captions were blocked and local transcription isn't installed. Paste the transcript into the job, or run Reinstall in Pinokio.")
-    def run(m):
-        segs, _ = m.transcribe(audio, language="en", vad_filter=True)
+    def run(m, lang="en"):
+        segs, _ = m.transcribe(audio, language=lang, vad_filter=True)
         text = []; cues = []; t0 = time.time()
         for s in segs:
             text.append(s.text.strip())
@@ -63,11 +75,13 @@ def _whisper(url, outdir, log):
         (outdir / "source_cues.json").write_text(json.dumps(cues, ensure_ascii=False), encoding="utf-8")
         return _clean(" ".join(text))
     try:
-        return run(WhisperModel("large-v3-turbo", device="cuda", compute_type="float16"))
+        _cuda_dlls()
+        return run(WhisperModel("large-v3-turbo", device="cuda", compute_type="float16"), None)   # multilingual: detects the language
     except Exception as e:
-        # Windows PC verified 2026-11-28: cublas64_12.dll is missing; retain CPU int8 fallback.
+        # 2026-11-30: the CUDA 12 libraries come from the nvidia-cublas-cu12 / nvidia-cudnn-cu12 wheels (install.js);
+        # without them the CPU fallback took ~20 min per video.
         log(f"  GPU transcription unavailable ({str(e)[:80]}); using CPU (slower)")
-        return run(WhisperModel("small.en", device="cpu", compute_type="int8"))
+        return run(WhisperModel("small.en", device="cpu", compute_type="int8"), "en")
 
 def fetch_video(url, outdir, log, max_h=720, max_secs=7200, duration=None):
     """The source video itself (<= max_h, mp4) as outdir/source.mp4, for the rungs that work from its frames (Meta snapshot,

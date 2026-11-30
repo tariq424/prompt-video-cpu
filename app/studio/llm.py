@@ -154,10 +154,17 @@ def _jpeg_b64(path):
 def qa_available(cfg):
     p = cfg.get("qa_provider", "claude")
     if not cfg.get("image_qa") or p == "off": return False
+    if p == "local": return True   # the Ollama vision model that already checks stock clips
     return bool(cfg.get({"claude": "anthropic_api_key", "zai": "zai_api_key", "deepseek": "deepseek_api_key"}.get(p, "-")))
 
 def vision(cfg, image_path, text):
     p = cfg.get("qa_provider", "claude"); b64 = _jpeg_b64(image_path)
+    if p == "local":
+        r = requests.post(cfg.get("ollama_url", "http://127.0.0.1:11434").rstrip("/") + "/api/chat", timeout=300, json={
+            "model": cfg.get("vet_model", "qwen2.5vl:7b"), "stream": False, "keep_alive": "5m",
+            "messages": [{"role": "user", "content": text, "images": [b64]}], "options": {"temperature": 0.1, "num_predict": 200}})
+        if r.status_code != 200: raise RuntimeError(f"Ollama vision error {r.status_code}: {r.text[:200]}")
+        return r.json()["message"]["content"]
     if p == "zai":
         r = requests.post(cfg["zai_openai_url"].rstrip("/") + "/chat/completions", timeout=180,
             headers={"Authorization": "Bearer " + cfg["zai_api_key"], "Content-Type": "application/json"},

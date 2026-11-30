@@ -206,9 +206,14 @@ def _repair_ctx(ctx):
 def _qa_image(ctx, img):
     from . import qa
     from .llm import qa_available
-    if not img or not qa_available(ctx.get("cfg") or {}):
+    cfg = ctx.get("cfg") or {}
+    if img and not qa_available(cfg) and cfg.get("image_qa", True) is not False and cfg.get("vet_provider", "local") == "local":
+        # owner 2026-11-30: with no cloud checker set, every AI picture asking for a place was made and then thrown away
+        # (~28 min a video). The local Ollama vision model that vets stock clips checks it instead.
+        cfg = dict(cfg, qa_provider="local", image_qa=True)
+    if not img or not qa_available(cfg):
         return False, "picture was not checked against the subject"
-    good, issue = qa.check(ctx.get("cfg") or {}, img, ctx.get("prompt") or "")
+    good, issue = qa.check(cfg, img, ctx.get("prompt") or "")
     if str(issue or "").startswith("qa-"):
         return False, "picture was not checked against the subject"
     if not good:
