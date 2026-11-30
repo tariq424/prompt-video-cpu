@@ -659,6 +659,9 @@ class Studio:
                         if pc: (j.dir / "src" / "place_colour.md").write_text(place.markdown(pc), encoding="utf-8")
                 else:
                     meta, text = self._youtube_transcript(j, s, log)
+                    if cfg.get("source_video_on", True):   # owner 2026-11-29: the Meta snapshot and own-frame rungs need the video itself
+                        transcript.fetch_video(s["url"], j.dir / "src", log, max_h=int(cfg.get("source_video_max_h", 720)),
+                                               max_secs=int(cfg.get("source_video_max_secs", 7200)), duration=meta.get("duration"))
                     from . import ytanalysis   # Gemini watches the video: summary, comment verdict + top quotes, commentary
                     try: ytanalysis.analyze(cfg, s["url"], j.dir / "src", log, stop)
                     except Exception as e:
@@ -787,7 +790,7 @@ class Studio:
                 elif st == "broll":
                     if plan.get("director_version") or cfg.get("own_source"):
                         from . import director
-                        director.long_assets(j.dir, plan, cfg, wg, log, stop)
+                        director.long_assets(j.dir, plan, cfg, wg, log, stop, save=j.save_plan)
                         j.save_plan(plan)
                     elif not cfg.get("long_broll", True):
                         from . import source_visuals

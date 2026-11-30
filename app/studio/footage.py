@@ -459,6 +459,22 @@ Lines:
 {lines}
 Reply with JSON only: {{"<line id>": {{"main": "...", "kind": "...", "place": "..."}}, ...}}"""
 
+SHOT_MAINS = """Each numbered line below is the description of ONE shot a stock video clip must match (the beat's own narration is
+abstract, so the shot description is what the clip must show). For each, name:
+"main": the filmable, physical thing the shot is about, 2-6 words ("old leather-bound books", "a mosque courtyard").
+"kind": the general kind of that thing in 1-3 words ("books", "mosque").
+"place": the country / city / region named, else "".
+"setting": the era and kind of place the shot is set in, 3-8 words ("historic Islamic scholar's study, lamp-lit", "modern
+           hospital ward", "desert at night"); "" when the shot description doesn't say.
+Shots:
+{lines}
+Reply with JSON only: {{"<line id>": {{"main": "...", "kind": "...", "place": "...", "setting": "..."}}, ...}}"""
+
+SETTING_Q = """
+- "setting_ok": the shot must be set in: {setting}. Do the clip's era and kind of place fit that? A modern shop, office, street or
+  modern people do not fit a historic or old-world setting; an indoor scene does not fit an outdoor one. "yes", "no" or "unclear".
+Add the key setting_ok to the JSON object."""
+
 CONTRA = """These are 4 frames, in order, from one short stock video clip.
 First write "seen": one sentence describing what is actually in the frames (things, people, setting, any city, skyline or landmark).
 Then answer from what you see:
@@ -504,10 +520,35 @@ def beat_mains(cfg, slots, log, cache_file=None):
                         have[s["id"]] = {k: str(v.get(k) or "").strip()[:60] for k in ("main", "kind", "place")}
         except Exception as e:
             log(f"  clip check: couldn't name the beats' main subjects ({str(e)[:100]}); checking contradictions only")
+        # owner 2026-11-29 (Bait s1_0: a modern bookstore passed for a line about Western academia): an abstract line names no
+        # filmable thing, so the clip is held to the beat's own shot description instead (main, kind, place AND setting)
+        shots = [s for s in todo if not (have.get(s["id"]) or {}).get("main") and _shot_text(s)]
+        if shots:
+            try:
+                with LLM(cfg, log, lambda: False) as llm:
+                    for i in range(0, len(shots), 20):
+                        b = shots[i:i + 20]
+                        lines = "\n".join(f"{s['id']}: {_shot_text(s)[:300]}" for s in b)
+                        j = llm.chat_json("You are a precise video editor. Reply with JSON only.", SHOT_MAINS.format(lines=lines), max_tokens=2000)
+                        for s in b:
+                            v = j.get(s["id"]) if isinstance(j.get(s["id"]), dict) else {}
+                            got = {k: str(v.get(k) or "").strip()[:60] for k in ("main", "kind", "place", "setting")}
+                            if got["main"]:
+                                have[s["id"]] = dict(got, place=(have.get(s["id"]) or {}).get("place") or got["place"], from_shot=True)
+                                log(f"  clip check: {s['id']}: the line is abstract; holding clips to its shot: {got['main']}"
+                                    + (f" ({got['setting']})" if got["setting"] else ""))
+            except Exception as e:
+                log(f"  clip check: couldn't read the shot descriptions ({str(e)[:100]})")
         if cache_file:
             try: Path(cache_file).write_text(json.dumps(have, indent=1), encoding="utf-8")
             except Exception: pass
     return have
+
+
+def _shot_text(slot):
+    """The slot's shot description (a written-out prompt, not search keywords), or ""."""
+    q = next((str(x) for x in (slot.get("queries") or []) if x), "")
+    return q if len(q.split()) >= 6 else ""
 
 
 def _none(x): return str(x or "").strip().lower() in ("", "none", "no", "n/a", "na", "unknown", "null", "false", "nothing")
@@ -666,7 +707,7 @@ def contra_verdict(cfg, j, mainv, narration_place="", neutral=False, log=print, 
     if neutral and not _none(seen_place): return False, f"shows a recognisable place ({seen_place[:40]}); the closing card stays neutral"
     if not place_ok(cfg, seen_place, place, log, story=story, narration=narration):
         return False, f"shows {seen_place[:40]}; the story is set in {place or 'elsewhere'}"
-    if main and literal(main, kind, narration) and str(j.get("main_visible", "unclear")).strip().lower() == "no" and not kind_match(kind, str(j.get("kind_shown") or "")):
+    if main and (literal(main, kind, narration) or (mainv or {}).get("from_shot")) and str(j.get("main_visible", "unclear")).strip().lower() == "no" and not kind_match(kind, str(j.get("kind_shown") or "")):
         return False, f"doesn't show {main}"
     if kind_clash(kind, str(j.get("kind_shown") or ""), main): return False, f"shows a {str(j.get('kind_shown'))[:30]}, not {main or kind}"
     if yes("mood_clash"): return False, "the mood contradicts the narration"
@@ -723,6 +764,7 @@ def verify(cfg, c, sheet_path, log, subject=None, ref=None, avoid=None, narratio
     else:
         prompt = STRICT.format(subject=subject["name"]) if (subject and ref) else VET.format(query=subject["name"] if subject else c["query"], narration=(narration or c["query"])[:400].replace('"', "'"))
     if avoid and not subject: prompt += AVOID.format(avoid="; or ".join(avoid)[:500])
+    if v2 and mv.get("setting"): prompt += SETTING_Q.format(setting=mv["setting"])
     try: j = parse_json(_vision(cfg, img, prompt))
     except Exception as e:
         if subject: return False, f"vision check unavailable ({str(e)[:60]}); subject can't be confirmed", c["desc"]
@@ -734,6 +776,8 @@ def verify(cfg, c, sheet_path, log, subject=None, ref=None, avoid=None, narratio
     if v2:
         ok, why = contra_verdict(cfg, j, mv, place, neutral, log, narration=narration or c.get("query", ""), story=story)
         if not ok: return False, why, seen
+        if mv.get("setting") and str(j.get("setting_ok", "unclear")).strip().lower() == "no":
+            return False, f"not set in {mv['setting'][:50]}", seen
         story_brands = [b for v in ((guard or {}).get("kinds") or {}).values() for b in v]
         other = [b for b in _brands(j) if not any(_norm_brand(sb) and (_norm_brand(sb) in _norm_brand(b) or _norm_brand(b) in _norm_brand(sb)) for sb in story_brands)]
         if other: return False, f"shows another brand ({', '.join(other)[:60]})", seen

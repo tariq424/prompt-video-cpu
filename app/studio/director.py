@@ -257,15 +257,33 @@ def short_fallback(job, plan, cfg, wg, log, stop, dbg=None):
             dbg.point({"bid": bid, "n": int(bid[1:]) + 1, "vo": vo, "uses": [rung], "failed": []})
 
 
-def long_assets(job, plan, cfg, wg, log, stop):
-    """Use each slot's narration, then independently walk source plus the shared registry."""
+def _long_assets_of(job, visual):
+    bid = visual["id"]
+    if visual.get("g"): return []
+    if visual.get("stock"): return [visual["stock"]]
+    return [str((Path(job) / ("stills" if visual["type"] == "still" else "motion") / (bid + (".jpg" if visual["type"] == "still" else ".mp4"))).relative_to(job))]
+
+
+def kept_from_last_run(job, visual):
+    """owner 2026-11-29: first match wins and the walk moves on - a beat whose ladder already fired (and whose picture is still on
+    disk) keeps it on Resume instead of walking the ladder again."""
+    if not visual.get("director_rung"): return False
+    return all((Path(job) / a).is_file() for a in _long_assets_of(job, visual))
+
+
+def long_assets(job, plan, cfg, wg, log, stop, save=None):
+    """Use each slot's narration, then independently walk source plus the shared registry. `save(plan)` after every beat, so a
+    Resume keeps every beat that already fired."""
     from . import render, rung_walk, footage
     job = Path(job)
     route_plan(job, plan, cfg, log, stop, kind="long")
+    kept = 0
     for section in plan["sections"]:
         for visual in section.get("visuals", []):
             if visual.get("edit_bgs") or visual.get("edit_clip"):
                 continue
+            if kept_from_last_run(job, visual):
+                kept += 1; continue
             bid = visual["id"]
             work = job / "build" / "director" / bid
             work.mkdir(parents=True, exist_ok=True)
@@ -292,7 +310,8 @@ def long_assets(job, plan, cfg, wg, log, stop):
                     found = footage.fill(cfg, [{"id": bid, "text": vo, "queries": [visual.get("prompt") or vo],
                                                 "subject": visual.get("subject"), "avoid": []}],
                                          "landscape", {bid: 1}, d, log, stop, want_long_side=1920, max_secs=6.0,
-                                         state_file=d / "footage.json", fallback=True)
+                                         state_file=d / "footage.json")   # owner 2026-11-29: no filler clips; a weak
+                                                                            # stock clip loses to the rungs below it
                     for clip in found.get(bid, []):
                         src = d / "clips" / f"{clip['id']}.mp4"
                         if media.ok(src):
@@ -308,6 +327,9 @@ def long_assets(job, plan, cfg, wg, log, stop):
                         return "fired", why, {"clip": str(clip)}
                 return rung_walk.production_attempt(name, ctx)
             rung = rung_walk.climb(bid, vo, vo, attempt, log, stop, names=["source"] + rung_walk.walk_names(), guard=rung_guard.for_job(job))
-            assets = [visual["stock"]] if visual.get("stock") else [str((job / ("stills" if visual["type"] == "still" else "motion") / (bid + (".jpg" if visual["type"] == "still" else ".mp4"))).relative_to(job))] if not visual.get("g") else []
+            assets = _long_assets_of(job, visual)
             visual["director_rung"] = rung
             provenance(job, "long", bid, visual["director"]["role"], rung, assets, log)
+            if save: save(plan)
+    if kept:
+        log(f"Director: {kept} beat(s) kept from the last run (their ladder already fired); only the rest were walked")

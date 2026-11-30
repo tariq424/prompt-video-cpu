@@ -361,6 +361,8 @@ def _vis_source(v):
     """Editor-only note: where a long/explainer slot's picture came from (type, prompt, file, credit)."""
     if not v:
         return ""
+    if v.get("stock"):   # owner 2026-11-29: a stock / source clip won; the plan's AI prompt was only its search
+        return _planned({"stock": v["stock"]}) + (f" · searched for: {str(v['prompt'])[:100]}" if v.get("prompt") else "")
     t = str(v.get("type") or v.get("kind") or "")
     lab = {"photo": "Photo", "image": "Image", "video": "Video", "chart": "Chart", "graphic": "Graphic",
            "generated": "AI image", "still": "AI image", "layers": "Layered image"}.get(t, t or "Picture")
@@ -494,6 +496,14 @@ def _vid(b):
     return v["id"] if v.get("id") and not str(v["id"]).startswith("_") else b["id"]
 
 
+def _bubble(slots):
+    """owner 2026-11-29: the winning rung first, then every rung that failed or was skipped ABOVE it, nearest first (bubbling up
+    to the top rung); the "X already fired" skips below the winner are dropped."""
+    for sl in slots:
+        sl["failed"] = [f for f in sl.get("failed") or [] if "already fired" not in str(f[1])][::-1]
+    return slots
+
+
 def ladder(job, bid, k=None, visual=None):
     """What the visual ladder tried for a beat: [{"slot", "used", "failed": [[rung, reason], ...]}] (Shorts: from the fallback
     chains; explainers: from the job log)."""
@@ -509,7 +519,7 @@ def ladder(job, bid, k=None, visual=None):
             head, why = (m.group(1), m.group(2)) if m else (line, "")
             used = head.split(" -> ")[-1].strip() if " -> " in head else re.sub(r"\s*\(.*$", "", head).strip()
             out.append({"slot": f"#{i + 1}", "used": _clean(used, 90), "failed": [list(x) for x in _split_why(why)]})
-        return out
+        return _bubble(out)
     lf = job / "log.txt"
     try: lines = lf.read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError: return out
@@ -518,22 +528,26 @@ def ladder(job, bid, k=None, visual=None):
     for ln in lines:
         m = rx.match(ln)
         if not m: continue
-        sl = slots.setdefault(m.group(1), {"slot": m.group(1), "used": None, "failed": []})
+        sl = slots.setdefault(m.group(1), {"slot": m.group(1), "used": None, "failed": [], "_walk": set()})
         msg = _clean(m.group(2))
         named = re.match(r"^([A-Za-z][\w_]*): (failed|skipped|fired): (.*)$", msg)
         if named:
             rung, status, why = named.group(1), named.group(2), named.group(3)
-            if status == "fired": sl["used"] = _clean(f"{rung}: {why}", 90)
+            if rung in sl["_walk"]:   # owner 2026-11-29: the ladder ran again (a resume): show only the latest walk
+                sl.update(used=None, failed=[], _walk=set(), _won=None)
+            sl["_walk"].add(rung)
+            if status == "fired": sl["used"] = _clean(f"{rung}: {why}", 90); sl["_won"] = sl["used"]
             else: sl["failed"].append([rung, _clean(f"{status}: {why}")])
         elif _FAILWORD.search(msg): sl["failed"].append(["", msg])
-        else: sl["used"] = _clean(msg, 90)
+        else: sl["used"] = (sl["_won"] + " · " if sl.get("_won") else "") + _clean(msg, 90)   # the rung first, then where it was placed
     # owner, 2026-11-19: every picture says where it came from, even when no rung ran for it (a planned chart, a source or
     # stock match) - "No ladder record" left the viewer guessing whether everything had failed
     if visual is not None:
-        sl = slots.setdefault(bid, {"slot": bid, "used": None, "failed": []})
+        sl = slots.setdefault(bid, {"slot": bid, "used": None, "failed": [], "_walk": set()})
         if visual.get("chart_rejected"): sl["failed"].insert(0, ["chart", str(visual["chart_rejected"])])
         if not sl["used"]: sl["used"] = _planned(visual) or None
-    return list(slots.values())
+    for sl in slots.values(): sl.pop("_walk", None); sl.pop("_won", None)
+    return _bubble(list(slots.values()))
 
 
 def beats(job, want=None):

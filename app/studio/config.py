@@ -159,6 +159,9 @@ DEFAULTS = {
     "tts_fallback": True,             # Kokoro unavailable or failing -> narrate with WanGP instead of stopping the job
     "kokoro_voice": "am_michael",     # Kokoro preset voice (only used when tts_engine is kokoro)
     "own_clips": False,
+    "source_video_on": True,          # download the source video (<=720p) so the Meta snapshot / own-frame rungs can run
+    "source_video_max_h": 720,
+    "source_video_max_secs": 7200,    # longer sources are not downloaded
     "post_edit_v2": True,             # ON (owner, 2026-11-18: with it off a Remotion explainer could never be opened). Timeline editor: Remotion explainers editable slot by slot, Short/Explainer switch, open a job by ID,
                                       # chat "supply" / "card" actions (studio/edit.py); off = the editor as before               # job form "Provide clips": your footage matched to beats (studio/clips.py)
     "audience": "informed",           # informed (default) | common | beginner (more explanation) | expert (writer.AUDIENCE)

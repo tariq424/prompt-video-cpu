@@ -69,6 +69,33 @@ def _whisper(url, outdir, log):
         log(f"  GPU transcription unavailable ({str(e)[:80]}); using CPU (slower)")
         return run(WhisperModel("small.en", device="cpu", compute_type="int8"))
 
+def fetch_video(url, outdir, log, max_h=720, max_secs=7200, duration=None):
+    """The source video itself (<= max_h, mp4) as outdir/source.mp4, for the rungs that work from its frames (Meta snapshot,
+    own frame). Never stops the job: a refusal, a very long source or any error is logged and the job goes on. -> Path or None."""
+    outdir = Path(outdir); outdir.mkdir(parents=True, exist_ok=True)
+    have = [p for p in outdir.glob("*") if p.suffix.lower() in (".mp4", ".mkv", ".webm", ".mov") and p.stat().st_size > 100_000]
+    if have:
+        return have[0]
+    if duration and float(duration) > max_secs:
+        log(f"  source video not downloaded ({float(duration) / 60:.0f} min is longer than {max_secs // 60} min)"); return None
+    try:
+        import yt_dlp
+        opts = {"format": f"bv*[height<={max_h}][ext=mp4]+ba[ext=m4a]/b[height<={max_h}][ext=mp4]/b[height<={max_h}]",
+                "merge_output_format": "mp4", "outtmpl": str(outdir / "source.%(ext)s"), "quiet": True, "no_warnings": True,
+                "noplaylist": True, "socket_timeout": 30}
+        t0 = time.time()
+        with yt_dlp.YoutubeDL(opts) as y: y.extract_info(url, download=True)
+        got = sorted(outdir.glob("source.*"), key=lambda p: -p.stat().st_size)
+        got = [p for p in got if p.suffix.lower() in (".mp4", ".mkv", ".webm")]
+        if got:
+            log(f"  source video: {got[0].name} ({got[0].stat().st_size / 1e6:.0f} MB, {time.time() - t0:.0f}s)"); return got[0]
+        log("  source video: download produced no file; the rungs that need its frames will be skipped")
+    except Exception as e:
+        log(f"  source video not downloaded ({'YouTube refused it' if _blocked(e) else type(e).__name__}: {str(e)[:100]}); "
+            "the rungs that need its frames will be skipped")
+    return None
+
+
 def video_id(url):
     m = re.search(r"(?:youtu\.be/|[?&]v=|/shorts/|/live/|/embed/)([A-Za-z0-9_-]{11})", url or "")
     return m.group(1) if m else ""

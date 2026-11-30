@@ -134,8 +134,9 @@ def test_the_panel_names_each_rung_and_does_not_invent_a_motion_clip(tmp_path):
         "[10:36:48]   s0_7: card: fired: headline card\n",
         encoding="utf-8")
     row = edit.ladder(tmp_path, "s0_7", "explainer", visual={"type": "motion", "prompt": CABIN})[0]
-    assert row["failed"][0] == ["stock", "failed: nothing suitable"]
-    assert row["failed"][1][0] == "illustration" and "exterior cartoon" in row["failed"][1][1]
+    # owner 2026-11-29: failures bubble up from the winner - the nearest rung above it first
+    assert row["failed"][1] == ["stock", "failed: nothing suitable"]
+    assert row["failed"][0][0] == "illustration" and "exterior cartoon" in row["failed"][0][1]
     assert row["used"] == "card: headline card"
     # the old line hid the rung name and the panel then invented "Motion clip"
     (tmp_path / "log.txt").write_text(
@@ -143,5 +144,5 @@ def test_the_panel_names_each_rung_and_does_not_invent_a_motion_clip(tmp_path):
         "[10:36:48]   s0_7: illustration (WanGP skipped: aircraft beat)\n",
         encoding="utf-8")
     old = edit.ladder(tmp_path, "s0_7", "explainer", visual={"type": "motion"})[0]
-    assert old["failed"][0][0] == "" and "nothing suitable" in old["failed"][0][1]
+    assert old["failed"][-1][0] == "" and "nothing suitable" in old["failed"][-1][1]   # the top rung is listed last
     assert old["used"] == "Motion clip"
