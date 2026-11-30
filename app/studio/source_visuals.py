@@ -261,6 +261,20 @@ def own(job):
     except (OSError, ValueError): return False
 
 
+def side_credit(job):
+    """owner 2026-11-30: a clip of someone else's video (a YouTube channel's report) is credited on screen while it plays - a
+    small vertical line along the side, never over the picture's middle. The owner's own footage carries none (and a faceless
+    channel never shows the owner's name). -> "Clip: <channel> · YouTube" or ""."""
+    if own(job): return ""
+    try: meta = json.loads((Path(job) / "src" / "meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError): meta = {}
+    name = str(meta.get("channel") or meta.get("uploader") or "").strip()
+    if not name: return ""
+    url = str(meta.get("webpage_url") or meta.get("url") or "")
+    site = "YouTube" if re.search(r"youtu\.?be", url, re.I) else str(meta.get("extractor_key") or meta.get("extractor") or "").strip()
+    return f"Clip: {name[:48]}" + (f" · {site}" if site else "")
+
+
 def clip_secs(cfg):
     """Seconds of real source footage per clip (settings source_clip_secs; 2-20). The owner's own footage: own_clip_secs (30),
     so a beat can play his shot for its whole length (owner, 2026-11-20: "use my full video footage")."""

@@ -161,6 +161,19 @@ def climb(slot_id, prompt, section_vo, attempt, log, stop=None, names=None, guar
                 ok, reason = picture_matches(prompt, payload if payload is not None else {"how": why})
                 if not ok:
                     status, why = "failed", reason
+            ctx = payload.pop("_ctx", None) if isinstance(payload, dict) else None
+            if status == "fired":
+                # owner 2026-11-30: a rendition is looked at before it counts (text blow-ups, collages, broken files,
+                # pictures that contradict the story); a bad one is thrown away and the next rung takes over
+                from . import render_gate
+                clip = render_gate.path_of(payload)
+                if clip and ctx is not None:
+                    ok, reason = render_gate.check(ctx.get("cfg") or {}, clip, prompt, name, ctx.get("work"), log)
+                    if not ok:
+                        status, why = "failed", reason
+                        v = ctx.get("visual")
+                        if v is not None:
+                            v.pop("picture", None)
             return status, why, payload
         res, off = rung_guard.run(guard, name, one, lambda r: r[0], lambda r: r[1], log, f"  {slot_id}: ", stop)
         if off:
@@ -174,6 +187,8 @@ def climb(slot_id, prompt, section_vo, attempt, log, stop=None, names=None, guar
 
 
 def _apply_motion(ctx, clip, tag):
+    from . import rung_guard
+    rung_guard.check_live()
     v = ctx.get("visual")
     job = ctx.get("job")
     if job and clip and v is not None:
@@ -189,6 +204,8 @@ def _apply_motion(ctx, clip, tag):
 
 
 def _apply_card(ctx):
+    from . import rung_guard
+    rung_guard.check_live()
     v = ctx.get("visual")
     if v is None:
         return
@@ -257,6 +274,8 @@ def _try_wangp(ctx):
             return "failed", reason, {"image": str(png)}
     v = ctx.get("visual")
     job = ctx.get("job")
+    from . import rung_guard
+    rung_guard.check_live()
     if job and v is not None:
         dest = Path(job) / "stills" / f"{v['id']}.jpg"
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -264,7 +283,7 @@ def _try_wangp(ctx):
         v["type"] = "still"
         v.pop("g", None)
         v["tag"] = "GENERATED"
-    return "fired", "WanGP still", {"how": "WanGP still", "subject_ok": bool(asked_place(prompt)), "image": str(png)}
+    return "fired", "WanGP still", {"how": "WanGP still", "subject_ok": bool(asked_place(prompt)), "image": str(png), "_ctx": ctx}
 
 
 def _qc_handler(name, ctx):
@@ -286,11 +305,13 @@ def picture_attempt(ctx, img, label, name="flow_batch"):
 
 
 def _fire_picture(ctx, name, clip, img, why):
+    from . import rung_guard
+    rung_guard.check_live()
     if not clip:
         why = why or "nothing produced"
         status = "skipped" if OFF_REASON.search(str(why)) else "failed"
         return status, why, None
-    payload = {"how": why or name, "image": str(img) if img else ""}
+    payload = {"how": why or name, "image": str(img) if img else "", "clip": str(clip), "_ctx": ctx}
     ok, reason = picture_matches(ctx.get("prompt") or "", payload)
     if not ok and str(reason).startswith("picture was not checked") and img:
         ok, reason = _qa_image(ctx, img)
@@ -350,7 +371,8 @@ def production_attempt(name, ctx):
             return "failed", why or "Unreal MRQ produced nothing", None
         if not Path(clip).is_file():
             return "failed", "Unreal output missing", None
-        payload = {"template": "T_DataWall", "how": why or "T_DataWall", "clip": str(clip), "subject_ok": bool(ctx.get("director"))}
+        payload = {"template": "T_DataWall", "how": why or "T_DataWall", "clip": str(clip), "subject_ok": bool(ctx.get("director")),
+                   "_ctx": ctx}
         ok, reason = picture_matches(prompt, payload)
         if not ok:
             return "failed", reason, payload

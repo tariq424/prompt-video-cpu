@@ -47,7 +47,12 @@ def _people_line():
     return people.DESCRIBE_RULE + (" " + people.rule(_PPL["now"]) if _PPL["now"] else (" " + people.snap_rule() if _PPL.get("snap") else ""))
 def _rule_now():
     from . import people
-    return people.rule(_PPL["now"]) or (people.snap_rule() if _PPL.get("snap") else "")
+    return (people.rule(_PPL["now"]) or (people.snap_rule() if _PPL.get("snap") else "")) + _facts()
+def _facts():
+    """owner 2026-11-30 (story_facts.py): the story's cast, vehicle and outcome, so a line about "the crash team" doesn't draw
+    wreckage of a plane that landed safely, and two male pilots don't become a man and a woman."""
+    from . import story_facts
+    return story_facts.prompt_tail(_PPL.get("facts", ""))
 NARRATION = "Write a prompt for a photorealistic image that illustrates this narration, without brands or text: "
 GENERATE = "Generate an image: "
 VARIANTS = ["Generate a second image of the same scene from a different camera angle, same style and lighting.",
@@ -341,7 +346,7 @@ def _session(cfg, image, aspect, vo, out, timeout, log, evidence, extras=()):
                 _send(page, box, DESCRIBE + " " + _people_line() + " " + FORMAT)
             else:
                 log("  gemini: no source screenshot; asking for a prompt from the narration")
-                _send(page, box, NARRATION + vo[:1200] + " " + _people_line() + " " + FORMAT)
+                _send(page, box, NARRATION + vo[:1200] + " " + _people_line() + _facts() + " " + FORMAT)
             answer = _wait_answer(page, n0, timeout, step); _answered()
             prompt = extract_prompt(answer)
             if not prompt: raise RuntimeError("no prompt found in Gemini's answer")
@@ -461,7 +466,7 @@ def _session_chatgpt(cfg, image, aspect, vo, out, timeout, log, evidence, extras
     from .flow import _first
     shape = "Tall vertical 9:16 portrait image." if aspect == "9:16" else "Wide horizontal 16:9 landscape image."
     from . import people
-    rules = ("No text, letters, logos or brand names. " + _rule_now()) if (_PPL["now"] or _PPL.get("snap")) else "Photorealistic. No text, letters, logos or brand names."
+    rules = ("No text, letters, logos or brand names. " + _rule_now()) if (_PPL["now"] or _PPL.get("snap")) else "Photorealistic. No text, letters, logos or brand names." + _facts()
     with sync_playwright() as pw:
         context, page = _launch(pw, cfg, "chatgpt")
         step = "open"
@@ -566,7 +571,7 @@ def _session_bing(cfg, sec, aspect, out, timeout, log, evidence, extras=()):
     from .flow import visual_prompt
     prompt = re.sub(r"(?i)slow (cinematic )?camera move[^.]*\.?", "", sec.get("described_prompt") or visual_prompt(cfg, sec, log))
     from . import people
-    prompt = re.sub(r"\s+", " ", people.scrub(prompt)).strip()[:420] + people.tail(sec, photo=False)
+    prompt = re.sub(r"\s+", " ", people.scrub(prompt)).strip()[:420] + people.tail(sec, photo=False) + _facts()[:300]
     with sync_playwright() as pw:
         context, page = _launch(pw, cfg, "bing")
         step = "open"
@@ -632,7 +637,7 @@ def _session_hf(cfg, sec, aspect, out, timeout, log, evidence, extras=()):
     import shutil
     prompt = re.sub(r"(?i)slow (cinematic )?camera move[^.]*\.?", "", sec.get("described_prompt") or visual_prompt(cfg, sec, log))
     from . import people
-    prompt = re.sub(r"\s+", " ", people.scrub(prompt)).strip()[:700] + people.tail(sec)
+    prompt = re.sub(r"\s+", " ", people.scrub(prompt)).strip()[:700] + people.tail(sec) + _facts()
     w, h = (768, 1344) if aspect == "9:16" else (1344, 768)
     _pause(cfg, log, "this beat's image", "hf")
     log(f"  hf: prompt ({len(prompt.split())} words): \"{prompt[:140]}...\"")
@@ -675,7 +680,7 @@ def _text_prompt(cfg, sec, log, limit=700):
     from .flow import visual_prompt
     prompt = re.sub(r"(?i)slow (cinematic )?camera move[^.]*\.?", "", sec.get("described_prompt") or visual_prompt(cfg, sec, log))
     from . import people
-    return re.sub(r"\s+", " ", people.scrub(prompt)).strip()[:limit] + people.tail(sec)
+    return re.sub(r"\s+", " ", people.scrub(prompt)).strip()[:limit] + people.tail(sec) + _facts()
 
 
 def _session_cloudflare(cfg, sec, aspect, out, timeout, log, evidence, extras=()):
@@ -976,6 +981,7 @@ def generate_many(cfg, sd, sec, key, log, aspect="9:16", image=None, count=1):
         return []
     from . import people
     sec = people.with_people(sec, sd); _PPL["now"] = list(sec.get("people") or [])
+    _PPL["facts"] = cfg.get("story_facts") or ""
     _PPL["snap"] = bool(image and Path(str(image)).is_file())   # described from a real frame: any person in it is real (sketch)
     if _PPL["snap"] and _PPL["now"]: people.learn_look(cfg, sd, sec, image, None, log)   # one look per person, from a real frame
     order = [x for x in (cfg.get("imagegen_providers") or PROVIDERS) if x in PROVIDERS] or ["gemini"]

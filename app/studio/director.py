@@ -179,6 +179,8 @@ def short_fallback(job, plan, cfg, wg, log, stop, dbg=None):
     from . import rung_walk
     job = Path(job); sd = job / "short"
     route_plan(job, plan, cfg, log, stop)
+    from . import story_facts
+    cfg = story_facts.with_facts(cfg, job, log)   # owner 2026-11-30: cast, vehicle, outcome in every prompt and check
     timings = json.loads((sd / "timings.json").read_text(encoding="utf-8"))
     picks = json.loads((sd / "stock" / "pick.json").read_text(encoding="utf-8"))
     output, chains = {}, {}
@@ -216,7 +218,7 @@ def short_fallback(job, plan, cfg, wg, log, stop, dbg=None):
                 clip, why = template_clip(ctx, name)
                 if clip and media.ok(clip):
                     rung_walk._apply_motion(ctx, clip, "GENERATED · BLENDER")
-                    return "fired", why, {"clip": str(clip)}
+                    return "fired", why, {"clip": str(clip), "_ctx": ctx}
             return rung_walk.production_attempt(name, ctx)
         def recorded(name):
             result = attempt(name)
@@ -284,6 +286,8 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
     from . import render, rung_walk, footage
     job = Path(job)
     route_plan(job, plan, cfg, log, stop, kind="long")
+    from . import story_facts
+    cfg = story_facts.with_facts(cfg, job, log)   # owner 2026-11-30: cast, vehicle, outcome in every prompt and check
     kept = 0
     from . import flow_batch
     batch_on, _why = flow_batch.enabled(cfg)
@@ -310,6 +314,7 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                     if not item:
                         return "failed", "no suitable source asset; continue full ladder", None
                     rel = str(Path(item["path"]).relative_to(job)).replace("\\", "/")
+                    rung_guard.check_live()
                     for field in ("g", "chart", "illustration"):
                         visual.pop(field, None)
                     visual.update(type="motion" if item["type"] == "video" else "still", stock=rel,
@@ -325,6 +330,7 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                     for clip in found.get(bid, []):
                         src = d / "clips" / f"{clip['id']}.mp4"
                         if media.ok(src):
+                            rung_guard.check_live()
                             for field in ("g", "chart", "illustration"):
                                 visual.pop(field, None)
                             visual.update(stock=str(src.relative_to(job)).replace("\\", "/"), stock_src="stock")
@@ -334,7 +340,7 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                     clip, why = template_clip(ctx, name)
                     if clip and media.ok(clip):
                         rung_walk._apply_motion(ctx, clip, "GENERATED · BLENDER")
-                        return "fired", why, {"clip": str(clip)}
+                        return "fired", why, {"clip": str(clip), "_ctx": ctx}
                 return rung_walk.production_attempt(name, ctx)
             names = ["source"] + rung_walk.walk_names(vo)
             if batch_on:
@@ -348,7 +354,7 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                 rung = rung_walk.climb(bid, vo, vo, attempt, log, stop, names=names, guard=rung_guard.for_job(job))
             _finish_long(job, visual, bid, rung, log, save, plan)
     if pending:
-        flow_pics = flow_batch.run(cfg, job, [{"id": v["id"], "prompt": v.get("prompt") or vo, "narration": vo}
+        flow_pics = flow_batch.run(cfg, job, [{"id": v["id"], "prompt": (v.get("prompt") or vo) + story_facts.prompt_tail(cfg), "narration": vo}
                                               for v, vo, *_ in pending], log, stop)
         for visual, vo, attempt, rest, ctx in pending:
             bid = visual["id"]

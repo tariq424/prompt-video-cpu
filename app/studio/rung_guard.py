@@ -10,8 +10,18 @@ Every rung walk (explainer stills, the Director, the Short's shared picture walk
       * a rung that has spent SPIN_SECS failing in this job without firing once (spinning wheels);
   - stock, source, illustration and card are never switched off (their failures depend on each beat's content; card is the
     floor and always fires).
-The job's log gets one line when a rung goes off, with the reason, and a summary of time spent per rung."""
+The job's log gets one line when a rung goes off, with the reason, and a summary of time spent per rung.
+
+Owner, 2026-11-30: "have the exception handler punt and disregard the rendition and punt to the next rung. this include runaway
+renditions, bad renditions, ffmpeg errors. if fixable the handler should retry. I want to minimize the rendition time."
+  - every rung attempt has a time budget (BUDGET, settings rung_budget_s {name: secs}); past it the attempt is a RUNAWAY: the
+    processes it started (ffmpeg, Blender, Unreal, Chrome, node...) are killed, whatever it makes later is thrown away
+    (abandoned()), and the next rung takes over at once. Two runaways of the same rung switch it off for the job;
+  - a fixable render error (ffmpeg could not write/decode, out of GPU memory, a broken pipe) is retried once after a pause;
+  - bad renditions (text blow-ups, collages, blank or broken clips, a picture that contradicts the story) are rejected by
+    render_gate.py inside the walk and count as failures here."""
 import re
+import subprocess
 import threading
 import time
 from collections import Counter, defaultdict
@@ -20,7 +30,17 @@ TRANSIENT = re.compile(r"(\b429\b|\b50[234]\b|rate.?limit|too many requests|time
                        r"HTTPSConnection|temporar|ECONNRESET|remote end closed|try again)", re.I)
 SYSTEMIC = re.compile(r"(can't read|cannot read|no such file|not found|no module|ModuleNotFound|ImportError|not installed|"
                       r"unauthori[sz]ed|\b401\b|\b403\b|quota|credits|api key|no source frame|not configured|not set up)", re.I)
+# a render error that a second try usually gets past (owner 2026-11-30: "if fixable the handler should retry")
+FIXABLE = re.compile(r"(moov atom not found|invalid data found|error while decoding|conversion failed|broken pipe|"
+                     r"out of memory|CUDA error|cudaErrorMemory|resource temporarily unavailable|being used by another process|"
+                     r"permission denied|not divisible by 2|end of file|unexpected eof|Remotion.*timeout|delayRender)", re.I)
 NEVER_OFF = {"stock", "source", "illustration", "card"}
+# seconds one attempt of a rung may take before it is a runaway (a normal attempt takes well under half of this)
+BUDGET = {"source": 600, "stock": 900, "card": 0, "flow_batch": 300, "unreal": 480, "blender": 360, "motion": 300,
+          "hyperframes": 300, "threejs": 300, "physics": 300, "studio3d": 420, "illustration": 240, "static_image": 180,
+          "ai_image": 420, "chatgpt_chain": 420, "meta_chain": 420, "cloud": 420, "video": 600, "wangp": 600,
+          "local_i2v_own_frame": 480, "marble": 600}
+DEFAULT_BUDGET = 480
 SPIN_SECS = 600
 RETRY_PAUSE = 5.0
 RETRY_IF_UNDER = 120.0
@@ -63,7 +83,9 @@ class Guard:
                 return None
             key = norm(why); self.fails[name][key] += 1; n = self.fails[name][key]
             reason = None
-            if SYSTEMIC.search(str(why or "")) and n >= 2:
+            if str(why or "").startswith("runaway") and n >= 2:
+                reason = f"{n} runaways (each stopped at its time budget)"
+            elif SYSTEMIC.search(str(why or "")) and n >= 2:
                 reason = f"{n} identical setup failures: {str(why)[:100]}"
             elif n >= 4 and not self.fired[name]:
                 reason = f"{n} identical failures and no success this job: {str(why)[:100]}"
@@ -99,21 +121,122 @@ def reset(job):
         _GUARDS.pop(str(job or ""), None)
 
 
-def run(guard, name, call, outcome, why_of, log, label, stop=lambda: False):
+# ------------------------------------------------------------------ runaway attempts
+# Every process started from a thread that runs a rung attempt is remembered, so a runaway attempt's renders can be killed
+# without touching anything else the server runs.
+_WATCH = {}            # thread id -> [pid, ...] of processes it started
+_ABANDONED = set()     # thread ids whose attempt ran past its budget: anything they make later is thrown away
+_WLOCK = threading.Lock()
+_orig_popen_init = subprocess.Popen.__init__
+
+
+def _popen_init(self, *a, **k):
+    _orig_popen_init(self, *a, **k)
+    try:
+        tid = threading.get_ident()
+        with _WLOCK:
+            if tid in _WATCH: _WATCH[tid].append(self.pid)
+    except Exception:
+        pass
+
+
+if not getattr(subprocess.Popen.__init__, "_vs_watch", False):
+    _popen_init._vs_watch = True
+    subprocess.Popen.__init__ = _popen_init
+
+
+def abandoned():
+    """True inside an attempt that already ran past its budget (its result is no longer wanted)."""
+    return threading.get_ident() in _ABANDONED
+
+
+def check_live():
+    """Called before a rung writes its result into the beat: an abandoned attempt must not overwrite a later rung's picture."""
+    if abandoned():
+        raise RuntimeError("abandoned: this attempt ran past its time budget")
+
+
+def _kill_tree(pids):
+    n = 0
+    try:
+        import psutil
+    except ImportError:
+        return 0
+    for pid in pids:
+        try:
+            p = psutil.Process(pid)
+            for c in p.children(recursive=True) + [p]:
+                try: c.kill(); n += 1
+                except Exception: pass
+        except Exception:
+            pass
+    return n
+
+
+def budget(name, cfg=None):
+    over = ((cfg or {}).get("rung_budget_s") or {}) if isinstance((cfg or {}).get("rung_budget_s"), dict) else {}
+    try: return float(over.get(name, BUDGET.get(name, DEFAULT_BUDGET)))
+    except (TypeError, ValueError): return float(BUDGET.get(name, DEFAULT_BUDGET))
+
+
+def timed(call, secs, name, log, label):
+    """call() in a worker thread with a time budget. -> (result, None) or (None, "runaway: ...") when it ran past the budget
+    (its processes are killed and its late result is thrown away). Exceptions from call() are raised here."""
+    if not secs or secs <= 0:
+        return call(), None
+    box = {}
+
+    def work():
+        tid = threading.get_ident()
+        with _WLOCK: _WATCH[tid] = []
+        try:
+            box["r"] = call()
+        except BaseException as e:   # handed to the caller
+            box["e"] = e
+        finally:
+            with _WLOCK:
+                _WATCH.pop(tid, None); _ABANDONED.discard(tid)
+
+    th = threading.Thread(target=work, name=f"rung-{name}", daemon=True)
+    th.start(); th.join(secs)
+    if th.is_alive():
+        with _WLOCK:
+            _ABANDONED.add(th.ident); pids = list(_WATCH.get(th.ident, []))
+        killed = _kill_tree(pids)
+        log(f"{label}{name}: RUNAWAY - still rendering after {secs / 60:.1f} min (its budget); stopped "
+            f"{killed} process(es), its result will be thrown away; the next rung takes over")
+        th.join(20)
+        return None, f"runaway: over its {secs:.0f}s budget; stopped"
+    if "e" in box:
+        raise box["e"]
+    return box.get("r"), None
+
+
+def run(guard, name, call, outcome, why_of, log, label, stop=lambda: False, cfg=None):
     """Run one rung through the guard. `call()` -> result; `outcome(result)` -> "fired" / "failed" / "skipped";
-    `why_of(result)` -> reason. -> (result, off_reason). When the rung is off, call is not made and result is None."""
+    `why_of(result)` -> reason. -> (result, off_reason). When the rung is off, call is not made and result is None.
+    A runaway attempt comes back as ("failed", "runaway: ...", None)."""
     if guard is None:
         return call(), None
     off = guard.blocked(name)
     if off:
         return None, off
+    limit = budget(name, cfg)
+
+    def once():
+        r, runaway = timed(call, limit, name, log, label)
+        return ("failed", runaway, None) if runaway else r
+
     t0 = time.time()
-    result = call()
+    result = once()
     secs = time.time() - t0
-    if outcome(result) == "failed" and guard.transient(why_of(result)) and secs < RETRY_IF_UNDER and not stop():
-        log(f"{label}{name}: passing failure ({str(why_of(result))[:100]}); retrying once")
-        time.sleep(RETRY_PAUSE)
-        t1 = time.time(); result = call(); secs += time.time() - t1
+    why = str(why_of(result) or "")
+    if outcome(result) == "failed" and not why.startswith("runaway") and not stop() and secs < RETRY_IF_UNDER \
+            and (guard.transient(why) or FIXABLE.search(why)):
+        kind = "passing failure" if guard.transient(why) else "fixable render error"
+        log(f"{label}{name}: {kind} ({why[:100]}); retrying once")
+        time.sleep(RETRY_PAUSE * (2 if FIXABLE.search(why) else 1))
+        t1 = time.time(); result = once(); secs += time.time() - t1
     st = outcome(result)
     if st in ("fired", "failed"):
         msg = guard.record(name, st == "fired", why_of(result), secs)

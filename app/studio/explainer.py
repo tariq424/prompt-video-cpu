@@ -126,6 +126,14 @@ def _cards(job, plan, log):
     return out
 
 
+def _credit_source(job, v, bg):
+    """A clip of someone else's video carries a small side credit while it plays (source_visuals.side_credit)."""
+    if v.get("stock_src") == "source" or str(v.get("tag") or "").startswith("SOURCE"):
+        from . import source_visuals
+        c = source_visuals.side_credit(job)
+        if c: bg["side_credit"] = c
+
+
 def _visual_bg(job, pub, v, slot, s, log):
     """One visual -> a Teaser background, or the branded card."""
     title = s.get("title") or ""
@@ -157,6 +165,7 @@ def _visual_bg(job, pub, v, slot, s, log):
             bg = {"type": "image", "src": _link(src, pub, "img")}
             if v.get("credit"): bg.update(fit="frame", credit=v.get("short_credit") or "")
             if v.get("tag") and (v.get("stock_src") == "source" or str(v["tag"]).startswith("GENERATED · ")): bg["tag"] = v["tag"]
+            _credit_source(job, v, bg)
             return bg
         d = media.dur(src) or 0.1
         if _luma_video(src, d / 2) < 6: log(f"  {v['id']}: clip is black -> branded card"); return _card(title or s["vo"][:80])
@@ -164,6 +173,7 @@ def _visual_bg(job, pub, v, slot, s, log):
         bg = {"type": "video", "src": _link(src, pub, "vid"), "rate": round(rate, 3)}
         if d / rate < slot - 0.1: bg["freezeAt"] = round(max(0.1, d / rate - 0.12), 2)   # shorter even slowed: hold its last frame
         if v.get("tag") and (v.get("stock_src") == "source" or str(v.get("tag")).startswith("GENERATED · ")): bg["tag"] = v["tag"]
+        _credit_source(job, v, bg)
         log(f"  {v['id']}: video {src.name} ({d:.1f}s{', ' + v['tag'] if bg.get('tag') else ''}) in a {slot:.1f}s slot")
         return bg
     except Exception as e:

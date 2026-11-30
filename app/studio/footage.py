@@ -632,8 +632,9 @@ RELATE = """A news video's narration line and a description of a stock clip that
 What the whole video is about: "{story}"
 Narration line: "{narration}"
 Clip shows: "{seen}"
-Is the clip clearly UNRELATED to the line and to the video's story (a washing machine, a spinning coin or wax seals over a line about an AI
-company's funding)? Loosely related scenes are fine (offices, screens, money, documents, a city skyline for a business story;
+{facts}Is the clip clearly UNRELATED to the line and to the video's story (a washing machine, a spinning coin or wax seals over a line about an AI
+company's funding)? A clip of a different kind of event or place than the story's (a crime scene, police tape or a house in a story about an
+airliner; a crash or wreckage when the story has none) IS unrelated, even over a commentary line. Loosely related scenes are fine (offices, screens, money, documents, a city skyline for a business story;
 people at work for a company story). Reply with JSON only: {{"unrelated": true or false, "why": "a few words"}}"""
 _RELATE_CACHE = {}
 
@@ -642,13 +643,14 @@ def text_unrelated(cfg, narration, seen, log=print, story=""):
     """The script AI (stronger at meaning than the small vision model) judges the vision model's description against the
     narration. -> reason string when clearly unrelated, else "". Can't tell -> "" (not a proven contradiction)."""
     if not cfg.get("clip_relate_check", True) or not seen or not narration: return ""
-    key = (narration[:200], seen[:200])
+    key = (narration[:200], seen[:200], str(cfg.get("story_facts") or "")[:200])
     if key not in _RELATE_CACHE:
         try:
             with LLM(cfg, log, lambda: False) as llm:
                 j = llm.chat_json("You are a precise video editor. Reply with JSON only.",
                                   RELATE.format(story=(story or narration)[:400].replace('"', "'"), narration=narration[:400].replace('"', "'"),
-                                                seen=seen[:300].replace('"', "'")), max_tokens=80)
+                                                seen=seen[:300].replace('"', "'"),
+                                                facts=(f"Story facts: {cfg['story_facts'][:600]}\n" if cfg.get("story_facts") else "")), max_tokens=80)
             _RELATE_CACHE[key] = (str(j.get("why") or "unrelated")[:60]) if str(j.get("unrelated")).strip().lower() in ("true", "yes", "1") else ""
         except Exception:
             _RELATE_CACHE[key] = ""
@@ -928,6 +930,11 @@ def fill(cfg, slots, orient, need, out_dir, log, stop, want_long_side, max_secs,
     save = lambda: state_file.write_text(json.dumps(st, indent=1), encoding="utf-8")
     todo = [s for s in slots if s["id"] not in st["picked"]]
     if not todo: return st["picked"]
+    if not cfg.get("story_facts"):   # owner 2026-11-30: a crime-scene reporter passed for an airliner story; the judge sees the facts
+        job = next((p for p in Path(out_dir).resolve().parents if (p / "src").is_dir() and (p / "state.json").exists()), None)
+        if job is not None:
+            from . import story_facts
+            cfg = story_facts.with_facts(cfg, job, log)
     log(f"Stock footage: searching for {len(todo)} slot(s) ({'Pexels, Pixabay' + (', NASA' if any(SPACE.search(s['text']) for s in todo) else '')})...")
     cands = {}
     for s in todo:

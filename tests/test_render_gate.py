@@ -1,0 +1,188 @@
+"""Owner 2026-11-30 (Flydubai review): runaway / bad / broken renditions are thrown away and the walk punts to the next rung;
+fixable render errors are retried once; every picture stays true to the story facts; someone else's clip is credited."""
+import json
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
+from studio import render_gate, rung_guard, rung_walk, source_visuals, story_facts, imagegen  # noqa: E402
+
+
+# ------------------------------------------------------------------ runaway attempts
+def test_a_runaway_attempt_is_stopped_its_processes_killed_and_its_late_result_thrown_away():
+    logs, seen = [], {}
+
+    def slow():
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        seen["pid"] = p.pid
+        p.wait()                       # killed by the guard
+        time.sleep(0.2)
+        try:
+            rung_guard.check_live()    # the late attempt must not write into the beat
+            seen["wrote"] = True
+        except RuntimeError:
+            seen["blocked"] = True
+        return "fired", "late", None
+
+    t0 = time.time()
+    r, runaway = rung_guard.timed(slow, 1.5, "unreal", logs.append, "  b1: ")
+    assert r is None and runaway.startswith("runaway") and time.time() - t0 < 25
+    assert any("RUNAWAY" in m for m in logs)
+    import psutil
+    assert not psutil.pid_exists(seen["pid"]) or psutil.Process(seen["pid"]).status() == psutil.STATUS_ZOMBIE
+    assert seen.get("blocked") and not seen.get("wrote")
+
+
+def test_a_runaway_is_a_failure_and_two_switch_the_rung_off():
+    g = rung_guard.Guard(); logs = []
+    old = dict(rung_guard.BUDGET); rung_guard.BUDGET["unreal"] = 0.5
+    try:
+        for _ in range(2):
+            res, off = rung_guard.run(g, "unreal", lambda: time.sleep(3) or ("fired", "x", None), lambda r: r[0], lambda r: r[1],
+                                      logs.append, "  b: ")
+            assert res[0] == "failed" and res[1].startswith("runaway")
+        assert g.blocked("unreal") and any("RUNG OFF: unreal" in m for m in logs)
+    finally:
+        rung_guard.BUDGET.clear(); rung_guard.BUDGET.update(old)
+
+
+def test_a_fixable_ffmpeg_error_is_retried_once(monkeypatch):
+    monkeypatch.setattr(rung_guard, "RETRY_PAUSE", 0.01)
+    calls = []
+    def flaky():
+        calls.append(1)
+        return ("failed", "ffmpeg: moov atom not found", None) if len(calls) == 1 else ("fired", "ok", None)
+    logs = []
+    res, _ = rung_guard.run(rung_guard.Guard(), "motion", flaky, lambda r: r[0], lambda r: r[1], logs.append, "  b: ")
+    assert res[0] == "fired" and len(calls) == 2 and any("fixable render error" in m for m in logs)
+
+
+def test_an_exception_inside_the_attempt_still_reaches_the_walk():
+    def boom(): raise RuntimeError("cancelled")
+    try:
+        rung_guard.timed(boom, 5, "motion", print, "")
+        assert False
+    except RuntimeError as e:
+        assert str(e) == "cancelled"
+
+
+# ------------------------------------------------------------------ render gate
+def _clip(tmp, color="gray", noise=True):
+    out = tmp / f"c_{color}.mp4"
+    from studio import media
+    src = f"color=c={color}:s=320x180:d=1.5"
+    vf = ["-vf", "noise=alls=60:allf=t"] if noise else []
+    subprocess.run([media._bin("ffmpeg"), "-v", "error", "-y", "-f", "lavfi", "-i", src, *vf, "-pix_fmt", "yuv420p", str(out)],
+                   check=True, capture_output=True)
+    return out
+
+
+def test_a_missing_or_broken_render_is_rejected(tmp_path):
+    ok, why = render_gate.check({}, tmp_path / "nope.mp4", "x", "motion")
+    assert not ok and "missing" in why
+    bad = tmp_path / "bad.mp4"; bad.write_bytes(b"not a video at all" * 100)
+    ok, why = render_gate.check({}, bad, "x", "motion")
+    assert not ok and "ffmpeg" in why
+
+
+def test_a_blank_render_is_rejected(tmp_path):
+    ok, why = render_gate.check({"render_gate_vision": False}, _clip(tmp_path, "black", noise=False), "x", "unreal")
+    assert not ok and "blank" in why
+
+
+def test_the_vision_check_rejects_a_text_blow_up_a_collage_and_a_contradiction(tmp_path, monkeypatch):
+    clip = _clip(tmp_path)
+    from studio import footage
+    for answer, word in (('{"cut_text": true, "why": "s basically a"}', "cut off"),
+                         ('{"mostly_text": true}', "big text"),
+                         ('{"collage": true}', "collage"),
+                         ('{"seen": "investigators at the wreckage of a burned airliner"}', "story facts")):
+        monkeypatch.setattr(footage, "_vision", lambda c, img, ask, a=answer: a)
+        monkeypatch.setattr(render_gate, "contradiction", lambda cfg, facts, seen, vo="", log=print: "wreckage" if "wreckage" in seen else "")
+        ok, why = render_gate.check({"story_facts": "Outcome: landed safely. Never show: wreckage."}, clip, "the crash team", "ai_image")
+        assert not ok and word in why, (answer, why)
+    monkeypatch.setattr(footage, "_vision", lambda c, img, ask: '{"mostly_text": false, "cut_text": false, "seen": "two men in a cockpit"}')
+    assert render_gate.check({"story_facts": "Never show: wreckage."}, clip, "a cockpit", "ai_image") == (True, "")
+
+
+def test_a_designed_card_with_a_headline_is_not_text_junk(tmp_path, monkeypatch):
+    from studio import footage
+    monkeypatch.setattr(footage, "_vision", lambda c, img, ask: '{"mostly_text": true, "cut_text": false}')
+    assert render_gate.check({}, _clip(tmp_path), "fear outpaces facts", "motion")[0]
+    assert not render_gate.check({}, _clip(tmp_path), "fear outpaces facts", "unreal")[0]
+
+
+def test_the_gate_never_blocks_a_job_when_the_vision_model_is_down(tmp_path, monkeypatch):
+    from studio import footage
+    def down(*a): raise RuntimeError("Ollama not running")
+    monkeypatch.setattr(footage, "_vision", down)
+    assert render_gate.check({}, _clip(tmp_path), "x", "motion")[0]
+
+
+def test_source_stock_and_card_are_not_gated(tmp_path):
+    for name in ("source", "stock", "card"):
+        assert render_gate.check({}, tmp_path / "missing.mp4", "x", name) == (True, "")
+
+
+def test_a_rejected_rendition_punts_to_the_next_rung_and_drops_its_picture(tmp_path, monkeypatch):
+    visual = {"id": "s2_0", "picture": "stills/s2_0_pic.jpg"}
+    clip = tmp_path / "a.mp4"; clip.write_bytes(b"x")
+    ctx = {"cfg": {}, "visual": visual, "work": tmp_path}
+    monkeypatch.setattr(render_gate, "check", lambda cfg, p, vo, name, work=None, log=print:
+                        (False, "bad render: zoomed text cut off at the edges") if name == "unreal" else (True, ""))
+    def attempt(name):
+        if name == "unreal": return "fired", "T_DataWall", {"clip": str(clip), "_ctx": ctx}
+        if name == "motion": return "fired", "motion clip", {"clip": str(clip), "_ctx": ctx}
+        return "failed", "nothing", None
+    logs = []
+    fired = rung_walk.climb("s2_0", "a cockpit", "", attempt, logs.append, names=["unreal", "motion", "card"], guard=rung_guard.Guard())
+    assert fired == "motion"
+    assert any("unreal: failed: bad render" in m for m in logs)
+    assert "picture" not in visual
+
+
+# ------------------------------------------------------------------ story facts
+FACTS = {"cast": [{"role": "captain", "sex": "man", "origin": "", "look": ""}, {"role": "co-pilot", "sex": "man", "origin": "", "look": ""}],
+         "count_people": "two male pilots", "vehicles": ["flydubai Boeing 737-800"], "interiors": ["Boeing 737 flight deck with two yokes"],
+         "places": ["Tabuk, Saudi Arabia"], "outcome": "the plane landed safely", "never": ["plane crash", "wreckage", "a woman pilot"]}
+
+
+def test_the_fact_sheet_reads_as_one_line_for_every_prompt():
+    s = story_facts.line_of(FACTS)
+    for want in ("two male pilots", "Boeing 737-800", "two yokes", "landed safely", "Never show: plane crash, wreckage, a woman pilot"):
+        assert want in s
+    assert story_facts.prompt_tail({"story_facts": s}).startswith(" Stay true to these story facts:")
+    assert story_facts.prompt_tail({}) == ""
+
+
+def test_the_sheet_is_made_once_and_can_be_edited(tmp_path, monkeypatch):
+    (tmp_path / "story_facts.json").write_text(json.dumps(FACTS), encoding="utf-8")
+    cfg = story_facts.with_facts({}, tmp_path, print)
+    assert "two male pilots" in cfg["story_facts"]
+    edited = dict(FACTS, count_people="two pilots, one Indian and one Arab"); time.sleep(0.05)
+    (tmp_path / "story_facts.json").write_text(json.dumps(edited), encoding="utf-8")
+    import os; os.utime(tmp_path / "story_facts.json", None)
+    assert "one Indian and one Arab" in story_facts.line({}, tmp_path)
+
+
+def test_every_ai_picture_prompt_carries_the_facts():
+    imagegen._PPL.update(now=[], snap=False, facts="Never show: wreckage.")
+    try:
+        assert "Never show: wreckage." in imagegen._rule_now() and "Never show: wreckage." in imagegen._facts()
+    finally:
+        imagegen._PPL["facts"] = ""
+
+
+# ------------------------------------------------------------------ credit
+def test_someone_elses_clip_is_credited_and_the_owners_footage_is_not(tmp_path):
+    (tmp_path / "src").mkdir()
+    meta = {"channel": "Haqeeqat TV - Science & Health", "webpage_url": "https://www.youtube.com/watch?v=abc"}
+    (tmp_path / "src" / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    assert source_visuals.side_credit(tmp_path) == "Clip: Haqeeqat TV - Science & Health · YouTube"
+    (tmp_path / "src" / "meta.json").write_text(json.dumps(dict(meta, own_footage=True)), encoding="utf-8")
+    assert source_visuals.side_credit(tmp_path) == ""

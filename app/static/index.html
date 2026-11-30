@@ -541,7 +541,7 @@ function ladHtml(b){if(!b)return`<div class="mut">Scrub to a beat to see its vis
  const ar=`<span class="lad-ar">→</span>`;
  for(const sl of L){const parts=(sl.failed||[]).map(([r,why])=>{const m=String(why||'').match(/^(failed|skipped):\s*(.*)$/);const label=m&&m[1]==='skipped'?'Skipped':'Failed';const rest=m?m[2]:why;return `<span class="lad-f">${label==='Skipped'?'–':'✗'} ${label}: ${r?esc(r)+': ':''}${esc(rest)}</span>`});
   // owner 2026-11-29: the winner on top in green, then the rungs above it that failed, nearest first (bubbling up the ladder)
-  const win=sl.used?`<span class="lad-ok">✓ ${(sl.failed||[]).length?'Fired':'Used'}: ${esc(sl.used)}${!(sl.failed||[]).length&&/SOURCE|YOUR FOOTAGE/i.test(sl.used)?' — your own footage, as filmed':''}</span>`:`<span class="lad-f"><b>Nothing fired</b></span>`;
+  const win=sl.used?`<span class="lad-ok">✓ ${(sl.failed||[]).length?'Fired':'Used'}: ${esc(sl.used)}${!(sl.failed||[]).length&&/YOUR FOOTAGE/.test(sl.used)?' — your own footage, as filmed':!(sl.failed||[]).length&&/SOURCE|source:/i.test(sl.used)?' — clip from the source video, credited on screen':''}</span>`:`<span class="lad-f"><b>Nothing fired</b></span>`;
   h+=`<div class="lad-slot"><div><span class="lad-n">Picture ${esc(String(sl.slot).replace(/^#/,''))}:</span>${win}</div>${parts.map(x=>`<div style="margin-left:14px"><span class="lad-ar">↑</span>${x}</div>`).join('')}</div>`}
  return h}
 function scSeek(t){const v=$('ov');if(!v)return;v.currentTime=+t;scTick()}

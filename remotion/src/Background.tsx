@@ -19,7 +19,20 @@ export const Shot: React.FC<{ bg: Bg; dur: number; seed: number }> = (props) => 
     <AbsoluteFill>
       <ShotInner {...props} />
       {inset?.src ? <Inset inset={inset} dur={props.dur} /> : null}
+      {(props.bg as any).side_credit ? <SideCredit text={(props.bg as any).side_credit} /> : null}
     </AbsoluteFill>
+  );
+};
+
+// Source credit (owner, 2026-11-30): a clip of someone else's video is credited while it plays - small, vertical, along the
+// right edge in the upper half (clear of the captions and icons at the bottom), so it never covers the picture.
+const SideCredit: React.FC<{ text: string }> = ({ text }) => {
+  const { width, height } = useVideoConfig();
+  const fs = Math.round(Math.max(16, Math.min(width, height) * 0.02));
+  return (
+    <div style={{ position: "absolute", right: Math.round(fs * 0.6), top: Math.round(height * 0.08), maxHeight: Math.round(height * 0.5),
+      writingMode: "vertical-rl", whiteSpace: "nowrap", overflow: "hidden", fontFamily: "Inter, sans-serif", fontWeight: 600,
+      fontSize: fs, letterSpacing: 0.5, color: "rgba(255,255,255,0.72)", textShadow: "0 1px 3px rgba(0,0,0,0.85)" }}>{text}</div>
   );
 };
 

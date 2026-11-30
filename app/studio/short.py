@@ -1274,6 +1274,14 @@ def _icons(cfg, sd, bid, words, gfx, d, log, extra_busy=()):
         if best and best[1] - best[0] >= 0.8: out.append({"at": round(best[0], 3), "dur": round(best[1] - best[0], 3), "e": g["emoji"]})
     return out
 
+def _credit_source(job, c, bg):
+    """owner 2026-11-30: a clip of someone else's video carries a small side credit while it plays."""
+    if c.get("rung") == "source" or str(c.get("tag") or "").startswith("SOURCE"):
+        from . import source_visuals
+        cr = source_visuals.side_credit(job)
+        if cr: bg["side_credit"] = cr
+
+
 def build(job, plan, cfg, log):
     sd = job / "short"; pub = sd / "public"; (pub / "media" / "stock").mkdir(parents=True, exist_ok=True)
     tm = json.loads((sd / "timings.json").read_text(encoding="utf-8"))
@@ -1350,11 +1358,13 @@ def build(job, plan, cfg, log):
                 if not dst.exists(): shutil.copy2(sd / c["src"], dst)
                 bg = {"type": "image", "src": f"media/fb/{Path(c['src']).name}", "fit": "frame", "credit": c.get("short_credit", ""), "tag": c.get("tag", "FILE"), "from": round(t0, 3)}
                 if not bg["tag"]: del bg["tag"]
+                _credit_source(job, c, bg)
             elif c["type"] == "video":   # WanGP image-to-video (ladder step 3), or your own clip
                 used.append(c["src"]); dst = pub / "media" / "fb" / Path(c["src"]).name
                 if not dst.exists(): shutil.copy2(sd / c["src"], dst)
                 bg = {"type": "video", "src": f"media/fb/{Path(c['src']).name}", "tag": c.get("tag", "GENERATED"), "from": round(t0, 3)}
                 if not bg["tag"]: del bg["tag"]
+                _credit_source(job, c, bg)
                 if c.get("rate"): bg["rate"] = c["rate"]   # v2 GRAPHICS clips play at real speed and hold their last frame
                 if c.get("freeze"): bg["freezeAt"] = max(0.1, round(c.get("secs", FB_SECS) - 0.1, 2))
                 if c.get("textbg"): bg["textbg"] = True

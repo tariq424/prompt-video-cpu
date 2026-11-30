@@ -57,7 +57,7 @@ def test_flight_path_slot_calls_unreal_before_motion(tmp_path):
         return fn
 
     ctx = {
-        "cfg": {"unreal_on": True}, "job": tmp_path, "visual": visual, "prompt": DESCENT,
+        "cfg": {"unreal_on": True, "render_gate_on": False}, "job": tmp_path, "visual": visual, "prompt": DESCENT,
         "section_vo": SECTION, "slot_id": "s0_3", "work": tmp_path / "work",
         "render_unreal": render_unreal, "ents": [],
         "handlers": {n: stub(n) for n in walk_names() if n not in ("stock", "unreal", "illustration", "card")},
@@ -91,7 +91,7 @@ def test_cabin_skips_unreal_and_does_not_paint_the_cartoon(tmp_path):
         return fn
 
     ctx = {
-        "cfg": {"unreal_on": True}, "job": tmp_path, "visual": visual, "prompt": CABIN,
+        "cfg": {"unreal_on": True, "render_gate_on": False}, "job": tmp_path, "visual": visual, "prompt": CABIN,
         "section_vo": SECTION, "slot_id": "s0_7", "work": tmp_path / "work",
         "illustration": SKY, "render_unreal": render_unreal, "render_illustration": paint, "ents": [],
         "handlers": {n: stub(n) for n in walk_names() if n not in ("stock", "unreal", "illustration", "card")},

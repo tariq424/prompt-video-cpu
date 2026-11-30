@@ -242,6 +242,8 @@ def climb_explainer(cfg, job, v, section_vo, log, wg=None, stop=lambda: False):
     """Walk every shared rung by name for one explainer slot. The slot prompt is the subject; the section is only
     how a descent shot finds the flight path."""
     from .rung_walk import climb, production_attempt, walk_names
+    from . import story_facts
+    cfg = story_facts.with_facts(cfg, job, log)   # owner 2026-11-30: cast, vehicle, outcome in every prompt and check
     prompt = v.get("prompt") or section_vo or ""
     work = job / "stills" / "_climb" / str(v.get("id") or "slot")
     work.mkdir(parents=True, exist_ok=True)
