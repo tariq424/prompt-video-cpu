@@ -214,9 +214,10 @@ def render(job, plan, cfg, meta, log, stop=lambda: False, out_name=None):
             if not out_name: _srt_and_description(job, plan, meta, o, slug, log)
             log(f"FINAL: {final} ({media.dur(final) / 60:.1f} min)")
             return final
-        except RuntimeError as e:
-            if str(e) == "cancelled": raise
-            log(f"  parallel render failed ({str(e)[:200]}); rendering in one piece instead")
+        except RuntimeError:
+            # Owner 2026-11-29: never fall back to re-rendering everything in one piece. The pieces already retried what was
+            # recoverable, and every finished piece stays on disk for Resume.
+            raise
     for attempt in range(3):
         p = subprocess.Popen(cmd, cwd=rdir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
         last, t0, tail = "", time.time(), []
@@ -239,14 +240,25 @@ def render(job, plan, cfg, meta, log, stop=lambda: False, out_name=None):
     return final
 
 
-# ---------------------------------------------------------------- parallel chunks (owner, 2026-11-19)
+# ---------------------------------------------------------------- parallel pieces (owner, 2026-11-19; reworked 2026-11-29)
 # One Remotion render = one Chrome browser, and that browser turns out frames essentially one at a time: 2, 4 or 8 workers all
-# gave ~300-360 frames/min with the PC 65% idle (a 68.5-min explainer would have taken ~6.5 h). Separate renders DO scale
-# (~780 frames/min with three side by side). So a long video is bundled ONCE, then rendered as `render_parallel` frame ranges at
-# the same time; each chunk writes its video and its own uncompressed audio (exact to the sample, so the joins never click),
-# and ffmpeg joins them without re-encoding. Finished chunks survive a stop: Resume renders only what is missing.
+# gave ~300-360 frames/min with the PC 65% idle. Separate renders DO scale (~780 frames/min with three side by side). So a long
+# video is bundled ONCE, cut into pieces of at most SEG_SECS, and up to `render_parallel` pieces render at the same time; each
+# piece writes its video and its own uncompressed audio (exact to the sample, so the joins never click), and ffmpeg joins them
+# without re-encoding.
+# Owner 2026-11-29 (Bait job: one crash threw away a finished third of the video and re-rendered all 19 min in one piece):
+#   - a finished piece is NEVER thrown away. Each piece is named by a hash of its own slice of the timeline, so a change in one
+#     beat (a clip swapped for a card after a media error) re-renders only the pieces that show that beat;
+#   - a failed piece is retried on its own: media error -> that clip is recovered (Chrome decoding, then a card); a crash ->
+#     one fewer piece at a time (usually RAM); a piece whose frame count stops moving for SEG_STALL_SECS is killed and retried;
+#   - only a piece that fails SEG_TRIES times is non-recoverable: the job stops with the real error and Resume keeps every
+#     finished piece.
 CHUNK_MIN_SECS = 240          # shorter videos render in one piece (bundling costs ~3 min)
 FPS = 30
+SEG_SECS = 120                # a crash costs at most this much video
+SEG_TRIES = 3
+SEG_STALL_SECS = 600
+ERR_LINE = re.compile(r"(error|exception|failed|crash|target closed|out of memory|timed? ?out|ENOMEM|ENOSPC|killed)", re.I)
 
 
 def parallel_parts(cfg, total_secs):
@@ -254,83 +266,185 @@ def parallel_parts(cfg, total_secs):
     return k if k > 1 and total_secs >= CHUNK_MIN_SECS else 1
 
 
+def segments(nframes, k, seg_frames=None):
+    """[(first, last)] frame ranges: at least k pieces, none longer than SEG_SECS."""
+    import math
+    seg_frames = seg_frames or SEG_SECS * FPS
+    n = max(k, math.ceil(nframes / seg_frames))
+    edges = [round(i * nframes / n) for i in range(n + 1)]
+    return [(edges[i], edges[i + 1] - 1) for i in range(n) if edges[i + 1] > edges[i]]
+
+
+def _strip(x):
+    """The timeline without keys that change how a frame is decoded but not what it shows."""
+    if isinstance(x, dict): return {k: _strip(v) for k, v in x.items() if k != "decoder"}
+    if isinstance(x, list): return [_strip(v) for v in x]
+    return x
+
+
+def segment_sigs(props_data, audio_sig, parts):
+    """{(a, b): hash of everything the piece shows}: the timeline's global fields, the audio, and the beats that overlap it."""
+    import hashlib
+    data = _strip(props_data)
+    glob = json.dumps({k: v for k, v in data.items() if k != "beats"}, sort_keys=True, ensure_ascii=False)
+    beats = data.get("beats") or []
+    out = {}
+    for a, b in parts:
+        t0, t1 = a / FPS, (b + 1) / FPS
+        sl = [bt for bt in beats
+              if float(bt.get("start", 0)) < t1 and float(bt.get("start", 0)) + float(bt.get("dur", 0)) > t0]
+        h = hashlib.sha1(f"{a}-{b}|{audio_sig}|{glob}|".encode("utf-8")
+                         + json.dumps(sl, sort_keys=True, ensure_ascii=False).encode("utf-8"))
+        out[(a, b)] = h.hexdigest()[:12]
+    return out
+
+
+def first_error(tail):
+    """The line that says what went wrong (not the stack frames under it)."""
+    lines = [l for l in tail if l and not l.lstrip().startswith("at ") and "node_modules" not in l]
+    hits = [l for l in lines if ERR_LINE.search(l)]
+    return (hits[0] if hits else (lines[-1] if lines else "no output"))[:300]
+
+
+def _kill_tree(p):
+    if p.poll() is not None: return
+    try:
+        if os.name == "nt": subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True, timeout=30)
+        else: p.kill()
+    except Exception:
+        try: p.kill()
+        except Exception: pass
+
+
+def _file_sig(p):
+    import hashlib
+    h = hashlib.sha1()
+    with open(p, "rb") as f:
+        for blk in iter(lambda: f.read(1 << 22), b""): h.update(blk)
+    return h.hexdigest()[:12]
+
+
+def _public_stamp(pub, props):
+    """Changes when a media file the bundle copies changes (the timeline itself is passed as --props, not bundled)."""
+    import hashlib
+    h = hashlib.sha1()
+    skip = {Path(props).resolve()}
+    for f in sorted(Path(pub).rglob("*")):
+        if f.is_file() and f.resolve() not in skip and f.name not in ("teaser.json", "voice.wav"):
+            st = f.stat(); h.update(f"{f.relative_to(pub)}|{st.st_size}|{int(st.st_mtime)}\n".encode("utf-8"))
+    return h.hexdigest()[:16]
+
+
 def _render_chunked(job, cfg, log, stop, rdir, tmp, total, k, cmd):
-    import hashlib, shutil, threading
+    import shutil, threading
+    from collections import Counter
     from . import short
+    from .render_media import fallback_failed_video
     nframes = int(round(total * FPS))
+    pub = job / "build" / "public"
     cdir = job / "build" / "_chunks"; cdir.mkdir(parents=True, exist_ok=True)
     props = Path(next(a.split("=", 1)[1] for a in cmd if a.startswith("--props=")))
-    sig = hashlib.sha1(props.read_bytes() + (job / "build" / "public" / "teaser.json").read_bytes()).hexdigest()[:16]
-    man = cdir / "manifest.json"
-    old = json.loads(man.read_text(encoding="utf-8")) if man.exists() else {}
-    if old.get("sig") != sig or old.get("k") != k or old.get("frames") != nframes:   # the timeline changed: nothing reusable
-        for f in cdir.glob("*"):
-            if f.is_file(): f.unlink()
-            else: shutil.rmtree(f, ignore_errors=True)
-    edges = [round(i * nframes / k) for i in range(k + 1)]
-    parts = [(i, edges[i], edges[i + 1] - 1) for i in range(k)]
-    man.write_text(json.dumps({"sig": sig, "k": k, "frames": nframes}), encoding="utf-8")
+    parts = segments(nframes, k)
+    audio_sig = _file_sig(pub / "voice.wav") if (pub / "voice.wav").exists() else ""
 
-    def done(i, a, b):
-        v, w = cdir / f"c{i:02}.mp4", cdir / f"c{i:02}.wav"
+    def sigs():
+        return segment_sigs(json.loads(props.read_text(encoding="utf-8")), audio_sig, parts)
+
+    def files(a, sig):
+        return cdir / f"p{a:06}_{sig}.mp4", cdir / f"p{a:06}_{sig}.wav"
+
+    def done(a, b, sig):
+        v, w = files(a, sig)
         return media.ok(v) and media.ok(w, 0.1) and abs(media.dur(v) - (b - a + 1) / FPS) < 0.5
-    todo = [x for x in parts if not done(*x)]
-    if len(todo) < k: log(f"  {k - len(todo)} of {k} chunk(s) already rendered (kept from the last run)")
-    t_start = time.time()
-    if todo:
-        bundle = cdir / "bundle"
-        if not (bundle / "index.html").exists():
-            log(f"  bundling once for {len(todo)} parallel chunk(s)...")
-            r = subprocess.run([short._npx(), "remotion", "bundle", "src/Root.tsx", f"--public-dir={job / 'build' / 'public'}",
-                                f"--out-dir={bundle}"], cwd=rdir, capture_output=True, text=True, encoding="utf-8", errors="replace")
+
+    cur = sigs()
+    keep = {f.name for a, b in parts for f in files(a, cur[(a, b)])} | {"bundle.stamp"}
+    for f in cdir.glob("*"):   # pieces of an older timeline or the older layout (c00.mp4, manifest.json)
+        if f.is_file() and f.name not in keep: f.unlink(missing_ok=True)
+    kept = sum(done(a, b, cur[(a, b)]) for a, b in parts)
+    if kept: log(f"  {kept} of {len(parts)} piece(s) already rendered (kept)")
+    t_start = time.time(); tries = Counter(); k_eff = k; rendered = 0
+    flags = [a for a in cmd[6:] if not a.startswith(("--public-dir=", "--log="))]
+    bundle = cdir / "bundle"; stamp = cdir / "bundle.stamp"
+    while True:
+        cur = sigs()
+        todo = [(a, b) for a, b in parts if not done(a, b, cur[(a, b)])]
+        if not todo: break
+        want_stamp = _public_stamp(pub, props)
+        if not (bundle / "index.html").exists() or (stamp.read_text() if stamp.exists() else "") != want_stamp:
+            shutil.rmtree(bundle, ignore_errors=True)
+            log(f"  bundling once for {len(todo)} piece(s)...")
+            r = subprocess.run([short._npx(), "remotion", "bundle", "src/Root.tsx", f"--public-dir={pub}", f"--out-dir={bundle}"],
+                               cwd=rdir, capture_output=True, text=True, encoding="utf-8", errors="replace")
             if r.returncode != 0: raise RuntimeError("bundle failed: " + (r.stdout + r.stderr)[-300:])
-        flags = [a for a in cmd[6:] if not a.startswith(("--public-dir=", "--log="))]
-        procs = {}
-        for i, a, b in todo:
-            v, w = cdir / f"c{i:02}.mp4", cdir / f"c{i:02}.wav"
-            c = [short._npx(), "remotion", "render", str(bundle), "Teaser", str(v), *flags, f"--frames={a}-{b}",
-                 f"--separate-audio-to={w}", "--log=info"]
-            procs[i] = (subprocess.Popen(c, cwd=rdir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-                                         errors="replace"), a, b)
-        log(f"  rendering {len(todo)} chunk(s) in parallel: " + ", ".join(f"frames {a}-{b}" for _, a, b in procs.values()))
-        state = {i: "" for i in procs}; tails = {i: [] for i in procs}
-        def pump(i, pr):
-            for line in pr.stdout:
-                line = line.strip()
-                if line: state[i] = line; tails[i] = (tails[i] + [line])[-20:]
-                if "VS-MEDIA-ERROR" in line: log("  Remotion media error: " + line[line.index("VS-MEDIA-ERROR") + 15:][:300])
-        ths = [threading.Thread(target=pump, args=(i, pr), daemon=True) for i, (pr, _, _) in procs.items()]
-        for t in ths: t.start()
-        t0 = time.time()
-        while any(pr.poll() is None for pr, _, _ in procs.values()):
+            stamp.write_text(want_stamp)
+        log(f"  rendering {len(todo)} piece(s), up to {k_eff} at a time: " + ", ".join(f"{a}-{b}" for a, b in todo[:6])
+            + (" ..." if len(todo) > 6 else ""))
+        pending = list(todo); running = {}; t_log = time.time()
+        while pending or running:
             if stop():
-                for pr, _, _ in procs.values(): pr.kill()
+                for r in running.values(): _kill_tree(r["p"])
                 raise RuntimeError("cancelled")
-            if time.time() - t0 > 60:
-                got = 0
-                for i, (pr, a, b) in procs.items():
-                    m = re.search(r"Rendered (\d+)/", state[i]); got += int(m.group(1)) if m else (b - a + 1 if pr.poll() == 0 else 0)
-                want = sum(b - a + 1 for _, a, b in procs.values()); el = time.time() - t_start
-                rate = got / el * 60 if el > 0 else 0
-                log(f"  Rendered {got}/{want} frames in {len(procs)} parallel chunk(s), {rate:.0f} frames/min"
+            while pending and len(running) < k_eff:
+                a, b = pending.pop(0); sig = sigs()[(a, b)]; v, w = files(a, sig)
+                c = [short._npx(), "remotion", "render", str(bundle), "Teaser", str(v), *flags, f"--frames={a}-{b}",
+                     f"--separate-audio-to={w}", "--log=info"]
+                p = subprocess.Popen(c, cwd=rdir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                                     errors="replace")
+                r = {"p": p, "a": a, "b": b, "sig": sig, "tail": [], "n": 0, "moved": time.time(), "hung": False}
+
+                def pump(r=r):
+                    for line in r["p"].stdout:
+                        line = line.strip()
+                        if not line: continue
+                        r["tail"] = (r["tail"] + [line])[-80:]
+                        m = re.search(r"Rendered (\d+)/", line)
+                        if m and int(m.group(1)) != r["n"]: r["n"] = int(m.group(1)); r["moved"] = time.time()
+                        if "VS-MEDIA-ERROR" in line:
+                            log("  Remotion media error: " + line[line.index("VS-MEDIA-ERROR") + 15:][:300])
+                r["th"] = threading.Thread(target=pump, daemon=True); r["th"].start()
+                running[(a, b)] = r
+            for key, r in list(running.items()):
+                if r["p"].poll() is None and time.time() - r["moved"] > SEG_STALL_SECS:
+                    log(f"  piece {r['a']}-{r['b']}: no new frame for {SEG_STALL_SECS // 60} min (stuck at {r['n']}); killing it")
+                    r["hung"] = True; _kill_tree(r["p"])
+                if r["p"].poll() is None: continue
+                r["th"].join(timeout=10); del running[key]
+                a, b = key
+                if r["p"].returncode == 0 and done(a, b, r["sig"]):
+                    rendered += b - a + 1; continue
+                tries[key] += 1
+                err = f"no new frame for {SEG_STALL_SECS // 60} min" if r["hung"] else first_error(r["tail"])
+                for f in files(a, r["sig"]): f.unlink(missing_ok=True)
+                if tries[key] >= SEG_TRIES:
+                    for x in running.values(): _kill_tree(x["p"])
+                    for l in r["tail"][-8:]: log(f"  | {l[:200]}")
+                    raise RuntimeError(f"frames {a}-{b} failed {SEG_TRIES} times: {err} "
+                                       "(finished pieces are kept; Resume renders the rest)")
+                text = err + "\n" + "\n".join(r["tail"])
+                if fallback_failed_video(props, pub, text, log): how = "media recovered"
+                elif short.BROWSER_FLAKE in text: how = "browser start flake"
+                elif k_eff > 1: k_eff -= 1; how = f"now {k_eff} at a time"
+                else: how = "retrying as is"
+                log(f"  piece {a}-{b} failed ({err[:160]}); {how}; retry {tries[key] + 1} of {SEG_TRIES}")
+                pending.insert(0, key)
+            if time.time() - t_log > 60:
+                got = rendered + sum(r["n"] for r in running.values()); want = sum(b - a + 1 for a, b in todo)
+                el = time.time() - t_start; rate = got / el * 60 if el > 0 else 0
+                log(f"  Rendered {got}/{want} frames ({len(running)} piece(s) running), {rate:.0f} frames/min"
                     + (f", about {(want - got) / rate:.0f} min left" if rate > 0 else ""))
-                t0 = time.time()
+                t_log = time.time()
             time.sleep(2)
-        for t in ths: t.join(timeout=5)
-        bad = [i for i, (pr, a, b) in procs.items() if pr.returncode != 0 or not done(i, a, b)]
-        if bad:
-            for i in bad:
-                for l in tails[i][-6:]: log(f"  | chunk {i}: " + l[:200])
-            raise RuntimeError(f"chunk(s) {', '.join(map(str, bad))} failed")
-        shutil.rmtree(bundle, ignore_errors=True)
+    cur = sigs()
     vl, al = cdir / "v.txt", cdir / "a.txt"
-    vl.write_text("".join(f"file 'c{i:02}.mp4'\n" for i, _, _ in parts), encoding="utf-8")
-    al.write_text("".join(f"file 'c{i:02}.wav'\n" for i, _, _ in parts), encoding="utf-8")
+    vl.write_text("".join(f"file '{files(a, cur[(a, b)])[0].name}'\n" for a, b in parts), encoding="utf-8")
+    al.write_text("".join(f"file '{files(a, cur[(a, b)])[1].name}'\n" for a, b in parts), encoding="utf-8")
     media.ff("-f", "concat", "-safe", 0, "-i", vl, "-f", "concat", "-safe", 0, "-i", al, "-map", "0:v", "-map", "1:a", "-c:v", "copy",
              "-c:a", "aac", "-b:a", "320k", "-movflags", "+faststart", tmp, timeout=3600)
     if abs(media.dur(tmp) - total) > 1.0: raise RuntimeError(f"joined video is {media.dur(tmp):.1f}s, expected {total:.1f}s")
     el = max(1, time.time() - t_start)
-    log(f"  joined {k} chunk(s): {media.dur(tmp) / 60:.1f} min" + (f" (rendered at {nframes / el * 60:.0f} frames/min)" if todo else ""))
+    log(f"  joined {len(parts)} piece(s): {media.dur(tmp) / 60:.1f} min"
+        + (f" (rendered at {rendered / el * 60:.0f} frames/min)" if rendered else ""))
     shutil.rmtree(cdir, ignore_errors=True)
     cleanup_remotion_temp(t_start - 120, log)
 

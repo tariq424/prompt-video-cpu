@@ -27,13 +27,23 @@ def picture_walk(cfg, text, work, job_dir, width, height, secs, log, skip=(), sr
     ctx = {"cfg": cfg, "log": log, "mp4": Path(src_mp4) if src_mp4 else work / "none.mp4", "job": Path(job_dir),
            "vert": height > width, "W": width, "H": height, "a": -1e9, "b": -1e9, "need": float(secs), "key": key,
            "work": work, "images": [], "vo": text}
+    from . import rung_guard
+    guard = rung_guard.for_job(job_dir)
     handlers = dict(qc_repair.RUNGS); tried = []
     for name in PICTURE_RUNGS:
         if name in skip or name not in handlers: continue
-        try: clip, _img, why = handlers[name](ctx)
-        except Exception as e:
-            if str(e) == "cancelled" or type(e).__name__ == "Paused": raise
-            clip, why = None, f"error: {type(e).__name__}: {str(e)[:120]}"
+
+        def one(fn=handlers[name]):
+            try:
+                clip, _img, why = fn(ctx)
+            except Exception as e:
+                if str(e) == "cancelled" or type(e).__name__ == "Paused": raise
+                clip, why = None, f"error: {type(e).__name__}: {str(e)[:120]}"
+            return clip, why
+        res, off = rung_guard.run(guard, name, one, lambda r: "fired" if r[0] else "failed", lambda r: r[1], log, "    shared ")
+        if off:
+            log(f"    shared {name}: skipped: {off}"); continue
+        clip, why = res
         log(f"    shared {name}: {'fired' if clip else 'failed'}: {why}")
         if clip: return clip, name, why
         tried.append(f"{name}: {why}")

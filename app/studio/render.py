@@ -251,7 +251,9 @@ def climb_explainer(cfg, job, v, section_vo, log, wg=None, stop=lambda: False):
         "render_unreal": _climb_unreal, "src_mp4": _source_video(job),
         "render_illustration": lambda c, item: _paint_illustration(cfg, job, v, item, log),
     }
-    return climb(v["id"], prompt, section_vo or "", lambda name: production_attempt(name, ctx), log, stop=stop)
+    from . import rung_guard
+    return climb(v["id"], prompt, section_vo or "", lambda name: production_attempt(name, ctx), log, stop=stop,
+                 guard=rung_guard.for_job(job))
 
 
 def _source_video(job):

@@ -545,25 +545,26 @@ class Studio:
                         shutil.copy2(d / "src" / "source_cues.json", tf.parent / "source_cues.json")
                     log(f"Transcript: reusing the transcript of the same video from job {d.name} ({len(text.split())} words); YouTube not contacted")
                     return m, text
-        # 4) YouTube recently blocked this PC: don't ask again yet
-        bf = self._yt_block_file()
+        # 4) YouTube refused caption files recently: don't ask for one again yet; transcribe the audio here instead
+        bf = self._yt_block_file(); captions_ok = True
         if bf.exists():
-            b = json.loads(bf.read_text(encoding="utf-8"))
-            left = b.get("until", 0) - time.time()
-            if left > 0:
-                at = datetime.datetime.fromtimestamp(b["until"]).strftime("%H:%M")
-                raise RuntimeError(f"YouTube blocked this PC recently, so it wasn't asked again. Try again after {at} (about {int(left // 60) + 1} min), "
-                                   f"or paste the transcript into this job (Paste transcript, below) and it continues without YouTube.")
-        # 5) fetch; a block starts the cooldown
-        try: return transcript.fetch(s["url"], src, log)
+            try: captions_ok = json.loads(bf.read_text(encoding="utf-8")).get("until", 0) <= time.time()
+            except Exception: captions_ok = True
+        # 5) fetch; a refused caption file starts the cooldown (and this job carries on from the audio)
+        try:
+            meta, text = transcript.fetch(s["url"], src, log, captions=captions_ok)
         except RuntimeError as e:
-            if "blocking or rate-limiting" in str(e):
+            if "blocking or rate-limiting" in str(e):   # the video itself (details or audio) was refused: nothing to work from
                 until = time.time() + self.YT_COOLDOWN
                 bf.write_text(json.dumps({"until": until, "why": str(e)[:200]}), encoding="utf-8")
                 at = datetime.datetime.fromtimestamp(until).strftime("%H:%M")
                 raise RuntimeError(f"YouTube blocked this PC ({str(e).split('(')[1].split(')')[0] if '(' in str(e) else 'rate limit'}). "
                                    f"Try again after {at} (about {self.YT_COOLDOWN // 60} min), or paste the transcript into this job (Paste transcript, below).")
             raise
+        if meta.pop("captions_blocked", False):
+            bf.write_text(json.dumps({"until": time.time() + self.YT_COOLDOWN, "why": "caption file refused"}), encoding="utf-8")
+            (src / "meta.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
+        return meta, text
 
     def set_transcript(self, jid, text):
         j = self.job(jid); (j.dir / "src").mkdir(exist_ok=True)
@@ -639,6 +640,10 @@ class Studio:
 
             dbg.manual(st)
             j.save(prog={"out": output_of(st), "stage": st, "n": 0, "of": 0})
+            if st == "assemble":   # every picture is in: say where the rung time went and which rungs were switched off
+                from . import rung_guard as _rg
+                _g = _rg.for_job(j.dir); _sum = _g.summary()
+                if _sum: log("Rung time this run: " + _sum + (f"; off: {', '.join(_g.off)}" if _g.off else ""))
             j.save(stage=st); log(f"== {st} ==")
             if not cfg.get("own_source") and _owner_channel(j, cfg):   # a source from the owner's own channel is his video
                 cfg["own_source"] = True; j.save(own_source=True); log("  the source is from your own channel: treated as your own video")

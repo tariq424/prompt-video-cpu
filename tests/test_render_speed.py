@@ -1,41 +1,140 @@
-"""Render speed (owner, 2026-11-19): long videos render in parallel chunks, finished chunks survive a resume, temp copies are
-cleaned up, and slow jobs are reported."""
+"""Render speed (owner, 2026-11-19): long videos render in parallel pieces, finished pieces survive a resume, temp copies are
+cleaned up, and slow jobs are reported.
+Owner 2026-11-29: a finished piece is never thrown away; a failed or stuck piece is retried on its own; only a piece that keeps
+failing stops the job, and Resume then renders just what is missing."""
 import json
 import os
 import sys
 import time
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
-from studio import explainer, media  # noqa: E402
+from studio import explainer, media, short  # noqa: E402
+
+FAKE = r'''
+import json, os, subprocess, sys, time
+from pathlib import Path
+args = sys.argv[1:]
+here = Path(__file__).parent
+plan = json.loads((here / "plan.json").read_text())
+if args[0] == "bundle":
+    out = Path(next(a.split("=", 1)[1] for a in args if a.startswith("--out-dir=")))
+    out.mkdir(parents=True, exist_ok=True); (out / "index.html").write_text("x")
+    with open(here / "calls.txt", "a") as f: f.write("bundle\n")
+    sys.exit(0)
+out = args[3]
+a, b = map(int, next(x.split("=", 1)[1] for x in args if x.startswith("--frames=")).split("-"))
+wav = next(x.split("=", 1)[1] for x in args if x.startswith("--separate-audio-to="))
+key = f"{a}-{b}"
+with open(here / "calls.txt", "a") as f: f.write(key + "\n")
+n = sum(1 for l in (here / "calls.txt").read_text().splitlines() if l == key)
+mode = plan.get(key, [])
+mode = mode[n - 1] if n - 1 < len(mode) else "ok"
+print(f"Rendered 1/{b - a + 1}", flush=True)
+if mode == "crash":
+    print("Error: Target closed (page crashed)", flush=True); print("    at ik (node_modules/react-dom/x.js:1)", flush=True); sys.exit(1)
+if mode == "hang":
+    time.sleep(120); sys.exit(1)
+secs = (b - a + 1) / 30
+subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"color=c=0x204060:s=64x36:r=30:d={secs}", "-c:v", "libx264",
+                "-pix_fmt", "yuv420p", out], check=True)
+subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"sine=frequency=440:sample_rate=48000:duration={secs}",
+                "-ac", "2", "-c:a", "pcm_s16le", wav], check=True)
+print(f"Rendered {b - a + 1}/{b - a + 1}", flush=True)
+'''
 
 
 def test_only_long_videos_are_split():
     assert explainer.parallel_parts({"render_parallel": 3}, 600) == 3
     assert explainer.parallel_parts({}, 600) == 3                      # on by default
-    assert explainer.parallel_parts({"render_parallel": 3}, 100) == 1                      # a Short-length video: bundling would cost more
+    assert explainer.parallel_parts({"render_parallel": 3}, 100) == 1  # a Short-length video: bundling would cost more
     assert explainer.parallel_parts({"render_parallel": 1}, 3000) == 1
 
 
-def test_finished_chunks_are_reused_and_joined_exactly(tmp_path):
+def test_pieces_are_short_so_a_crash_costs_little():
+    parts = explainer.segments(34757, 3)                                # the 19-min Bait explainer
+    assert parts[0][0] == 0 and parts[-1][1] == 34756
+    assert all(b2 == a1 - 1 for (_, b2), (a1, _) in zip(parts, parts[1:]))      # no gap, no overlap
+    assert max(b - a + 1 for a, b in parts) <= explainer.SEG_SECS * explainer.FPS
+    assert len(explainer.segments(300, 3)) == 3                         # never fewer than the parallel count
+
+
+def test_a_changed_beat_only_invalidates_the_pieces_that_show_it():
+    beats = [{"id": f"b{i}", "start": i * 2.0, "dur": 2.0, "bgs": [{"type": "video", "src": f"v{i}.mp4"}]} for i in range(6)]
+    data = {"total": 12.0, "beats": beats}
+    parts = explainer.segments(360, 3, seg_frames=60)
+    before = explainer.segment_sigs(data, "a", parts)
+    changed = json.loads(json.dumps(data)); changed["beats"][4]["bgs"][0] = {"type": "graphic", "g": {"kind": "headline"}}
+    after = explainer.segment_sigs(changed, "a", parts)
+    assert [p for p in parts if before[p] != after[p]] == [(240, 299)]
+    decoded = json.loads(json.dumps(data))
+    for bt in decoded["beats"]: bt["bgs"][0]["decoder"] = "browser"  # how a frame is decoded, not what it shows
+    assert explainer.segment_sigs(decoded, "a", parts) == before
+
+
+def test_first_error_is_the_message_not_the_stack():
+    tail = ["Rendered 10/100", "Error: Target closed", "    at ik (node_modules/react-dom/cjs/x.js:259)", "at Pk (node_modules/x.js:1)"]
+    assert explainer.first_error(tail) == "Error: Target closed"
+
+
+def _job(tmp_path, monkeypatch, plan, total=12.0):
     job = tmp_path / "job"; pub = job / "build" / "public"; pub.mkdir(parents=True)
-    (pub / "teaser.json").write_text('{"beats": []}', encoding="utf-8")
-    props = pub / "teaser_render.json"; props.write_text("{}", encoding="utf-8")
-    total, k = 9.0, 3
-    import hashlib
-    sig = hashlib.sha1(props.read_bytes() + (pub / "teaser.json").read_bytes()).hexdigest()[:16]
-    cdir = job / "build" / "_chunks"; cdir.mkdir()
-    (cdir / "manifest.json").write_text(json.dumps({"sig": sig, "k": k, "frames": 270}), encoding="utf-8")
-    for i in range(k):   # three finished 3-second chunks: video + sample-exact audio
-        media.ff("-f", "lavfi", "-i", f"color=c=0x{i * 60 + 40:02x}2050:s=320x180:r=30:d=3", "-c:v", "libx264", "-pix_fmt", "yuv420p", cdir / f"c{i:02}.mp4")
-        media.ff("-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=3", "-ac", 2, "-c:a", "pcm_s16le", cdir / f"c{i:02}.wav")
-    logs = []
+    beats = [{"id": f"b{i}", "start": i * 2.0, "dur": 2.0, "bgs": []} for i in range(int(total // 2))]
+    (pub / "teaser.json").write_text(json.dumps({"total": total, "beats": beats}), encoding="utf-8")
+    props = pub / "teaser.json"
+    rdir = tmp_path / "rdir"; rdir.mkdir()
+    (rdir / "remotion").write_text(FAKE, encoding="utf-8")
+    (rdir / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+    monkeypatch.setattr(short, "_npx", lambda: sys.executable)
+    monkeypatch.setattr(explainer, "SEG_SECS", 2)                      # 6 pieces of 60 frames
     out = job / "out.mp4"
-    cmd = ["npx", "remotion", "render", "src/Root.tsx", "Teaser", str(out), f"--props={props}", "--concurrency=4"]
-    explainer._render_chunked(job, {}, logs.append, lambda: False, tmp_path, out, total, k, cmd)   # would fail if it tried to render
-    assert abs(media.dur(out) - 9.0) < 0.1
-    assert any("3 of 3 chunk(s) already rendered" in m for m in logs)
-    assert not cdir.exists()                                           # the chunks folder is removed once joined
+    cmd = [sys.executable, "remotion", "render", "src/Root.tsx", "Teaser", str(out), f"--public-dir={pub}", f"--props={props}",
+           "--concurrency=1"]
+    return job, rdir, out, cmd
+
+
+def _calls(rdir):
+    p = rdir / "calls.txt"
+    return [l for l in p.read_text().splitlines() if l != "bundle"] if p.exists() else []
+
+
+def test_a_crashed_piece_is_retried_alone_and_nothing_finished_is_redone(tmp_path, monkeypatch):
+    job, rdir, out, cmd = _job(tmp_path, monkeypatch, {"120-179": ["crash"]})
+    logs = []
+    explainer._render_chunked(job, {}, logs.append, lambda: False, rdir, out, 12.0, 3, cmd)
+    assert abs(media.dur(out) - 12.0) < 0.15
+    calls = _calls(rdir)
+    assert calls.count("120-179") == 2                                   # the crashed piece, once more
+    assert all(calls.count(k) == 1 for k in set(calls) if k != "120-179")   # every other piece rendered exactly once
+    assert any("piece 120-179 failed (Error: Target closed" in m and "now 2 at a time" in m for m in logs)
+    assert not (job / "build" / "_chunks").exists()
+
+
+def test_a_stuck_piece_is_killed_and_retried(tmp_path, monkeypatch):
+    job, rdir, out, cmd = _job(tmp_path, monkeypatch, {"60-119": ["hang"]})
+    monkeypatch.setattr(explainer, "SEG_STALL_SECS", 3)
+    logs = []
+    explainer._render_chunked(job, {}, logs.append, lambda: False, rdir, out, 12.0, 3, cmd)
+    assert abs(media.dur(out) - 12.0) < 0.15
+    assert any("piece 60-119: no new frame" in m for m in logs)
+    assert _calls(rdir).count("60-119") == 2
+
+
+def test_a_piece_that_keeps_failing_stops_the_job_and_resume_keeps_the_rest(tmp_path, monkeypatch):
+    job, rdir, out, cmd = _job(tmp_path, monkeypatch, {"180-239": ["crash", "crash", "crash"]})
+    with pytest.raises(RuntimeError, match="frames 180-239 failed 3 times: Error: Target closed"):
+        explainer._render_chunked(job, {}, lambda m: None, lambda: False, rdir, out, 12.0, 3, cmd)
+    first = _calls(rdir)
+    finished = {k for k in first if k != "180-239"}
+    logs = []
+    explainer._render_chunked(job, {}, logs.append, lambda: False, rdir, out, 12.0, 3, cmd)    # Resume
+    again = _calls(rdir)[len(first):]
+    assert "180-239" in again
+    assert not (set(again) & finished)                                   # nothing that had finished is rendered again
+    assert any("already rendered (kept)" in m for m in logs)
+    assert abs(media.dur(out) - 12.0) < 0.15
 
 
 def test_remotion_temp_copies_are_removed(tmp_path, monkeypatch):

@@ -128,8 +128,10 @@ def slot_illustration(ctx):
     return opts[0] if opts else None
 
 
-def climb(slot_id, prompt, section_vo, attempt, log, stop=None, names=None):
-    """Try each rung. After one fires, the rest are logged skipped by name. -> the name that fired, or None."""
+def climb(slot_id, prompt, section_vo, attempt, log, stop=None, names=None, guard=None):
+    """Try each rung. After one fires, the rest are logged skipped by name. -> the name that fired, or None.
+    `guard` (rung_guard.for_job(job)): a passing failure is retried once; a rung that keeps failing is off for the job."""
+    from . import rung_guard
     stop = stop or (lambda: False)
     fired = None
     for name in (names or walk_names()):
@@ -138,18 +140,26 @@ def climb(slot_id, prompt, section_vo, attempt, log, stop=None, names=None):
         if fired:
             log(fmt(slot_id, name, "skipped", f"{fired} already fired"))
             continue
-        try:
-            status, why, payload = attempt(name)
-        except Exception as e:
-            if str(e) == "cancelled" or type(e).__name__ == "Paused":
-                raise
-            status, why, payload = "failed", f"{type(e).__name__}: {str(e)[:120]}", None
-        if status not in ("failed", "skipped", "fired"):
-            status, why = "failed", why or "no result"
-        if status == "fired" and name in ("illustration", "motion", "threejs"):
-            ok, reason = picture_matches(prompt, payload if payload is not None else {"how": why})
-            if not ok:
-                status, why = "failed", reason
+
+        def one(name=name):
+            try:
+                status, why, payload = attempt(name)
+            except Exception as e:
+                if str(e) == "cancelled" or type(e).__name__ == "Paused":
+                    raise
+                status, why, payload = "failed", f"{type(e).__name__}: {str(e)[:120]}", None
+            if status not in ("failed", "skipped", "fired"):
+                status, why = "failed", why or "no result"
+            if status == "fired" and name in ("illustration", "motion", "threejs"):
+                ok, reason = picture_matches(prompt, payload if payload is not None else {"how": why})
+                if not ok:
+                    status, why = "failed", reason
+            return status, why, payload
+        res, off = rung_guard.run(guard, name, one, lambda r: r[0], lambda r: r[1], log, f"  {slot_id}: ", stop)
+        if off:
+            log(fmt(slot_id, name, "skipped", off))
+            continue
+        status, why, payload = res
         log(fmt(slot_id, name, status, why))
         if status == "fired":
             fired = name

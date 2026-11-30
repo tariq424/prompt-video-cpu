@@ -5,7 +5,7 @@ import json
 import shutil
 from pathlib import Path
 
-from . import config, media, source_visuals
+from . import rung_guard, config, media, source_visuals
 from .llm import LLM
 
 VERSION = 2
@@ -222,7 +222,7 @@ def short_fallback(job, plan, cfg, wg, log, stop, dbg=None):
             result = attempt(name)
             attempts.append({"rung": name, "status": result[0], "reason": result[1]})
             return result
-        rung = rung_walk.climb(bid, vo, vo, recorded, log, stop, names=["source"] + rung_walk.walk_names())
+        rung = rung_walk.climb(bid, vo, vo, recorded, log, stop, names=["source"] + rung_walk.walk_names(), guard=rung_guard.for_job(job))
         assets = []
         if "item" in selected:
             output[bid] = [selected["item"]]
@@ -307,7 +307,7 @@ def long_assets(job, plan, cfg, wg, log, stop):
                         rung_walk._apply_motion(ctx, clip, "GENERATED · BLENDER")
                         return "fired", why, {"clip": str(clip)}
                 return rung_walk.production_attempt(name, ctx)
-            rung = rung_walk.climb(bid, vo, vo, attempt, log, stop, names=["source"] + rung_walk.walk_names())
+            rung = rung_walk.climb(bid, vo, vo, attempt, log, stop, names=["source"] + rung_walk.walk_names(), guard=rung_guard.for_job(job))
             assets = [visual["stock"]] if visual.get("stock") else [str((job / ("stills" if visual["type"] == "still" else "motion") / (bid + (".jpg" if visual["type"] == "still" else ".mp4"))).relative_to(job))] if not visual.get("g") else []
             visual["director_rung"] = rung
             provenance(job, "long", bid, visual["director"]["role"], rung, assets, log)
