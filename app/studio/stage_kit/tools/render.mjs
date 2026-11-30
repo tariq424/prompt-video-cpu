@@ -33,7 +33,9 @@ const PORT = server.address().port;
 // ---------------------------------------------------------------- chrome
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'popup-chrome-'));
 const DBG = 9300 + Math.floor(Math.random() * 500);
-const url = `http://127.0.0.1:${PORT}/player.html?style=${encodeURIComponent(STYLE)}&headless=1`;
+// --page atlas/player.html renders a Futurepedia atlas style (owner 2026-11-30); --w/--h set its frame size
+const PAGE = args.page || 'player.html';
+const url = `http://127.0.0.1:${PORT}/${PAGE}?style=${encodeURIComponent(STYLE)}&headless=1&w=${Number(args.w) || 1920}&h=${Number(args.h) || 1080}`;
 const chrome = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${DBG}`, `--user-data-dir=${profile}`, '--no-first-run', '--no-default-browser-check',
   '--window-size=1920,1080', '--hide-scrollbars', '--mute-audio', '--ignore-gpu-blocklist', '--enable-gpu', '--use-angle=d3d11', '--enable-unsafe-webgpu', url], { stdio: 'ignore' });
 let finished = false;

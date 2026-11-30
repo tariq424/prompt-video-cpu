@@ -30,11 +30,18 @@ def fmt(slot_id, name, status, why):
     return f"  {slot_id}: {name}: {status}: {why}"
 
 
-def walk_names():
-    """Shared rungs, with illustration logged once, immediately before the card."""
+def walk_names(text=None):
+    """Shared rungs, with illustration logged once, immediately before the card.
+    Owner 2026-11-30: a beat about figures (statistics, a ranking, a table, a series) is rendered out of band: the Blender
+    rung (STAGE kit, atlas Data Skyline) goes first, before stock search and AI pictures. If it can't draw the beat, the
+    usual order follows."""
     names = list(SHARED_RUNG_NAMES)
     if "illustration" not in names:
         names.insert(names.index("card"), "illustration")
+    if text and "blender" in names:
+        from . import atlas_beats
+        if atlas_beats.kind(text):
+            names.remove("blender"); names.insert(0, "blender")
     return names
 
 

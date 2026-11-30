@@ -201,7 +201,22 @@ def render(cfg, prompt, narration, out_mp4, width=1920, height=1080, duration=6.
         failed = wd / f"{key}.failed"
         if failed.exists():   # one try per slot: a remembered failure climbs at once
             log(f"  {slot}: STAGE scene already failed for this beat ({failed.read_text(encoding='utf-8')[:100]}); next rung"); return None
-        if profile:
+        atlas = None
+        if not profile:   # owner 2026-11-30: a beat about figures is drawn by an atlas style (stage_kit/atlas), out of band
+            from . import atlas_beats
+            akind, filler = atlas_beats.filler_for(f"{prompt}\n{narration}", int(width), int(height))
+            if filler:
+                try:
+                    from .llm import LLM
+                    with LLM(cfg, log) as llm:
+                        acontent = filler["clean"](parse_json(llm.chat(filler["system"], f"Narration: {narration}\nVisual idea: {prompt}",
+                                                                       max_tokens=1200)), f"{prompt}\n{narration}")
+                    atlas = (filler, acontent); tpl = "atlas:" + filler["style"]
+                except Exception as e:
+                    log(f"  {slot}: atlas {filler['style']} doesn't fit ({' '.join(str(e).split())[:120]}); a STAGE template instead")
+        if atlas:
+            content = atlas[1]
+        elif profile:
             content = dict(profile)
         else:
             from .llm import LLM
@@ -213,16 +228,24 @@ def render(cfg, prompt, narration, out_mp4, width=1920, height=1080, duration=6.
                     names = icons(tpl)
                     content = clean(parse_json(llm.chat(_system(names, duration), user, max_tokens=1500)), names, duration)
         slug = f"_gen_{key}"
-        content.update(name=slug, duration=duration, width=int(width), height=int(height))
-        src = "window.STAGE_CONTENT = " + json.dumps(content, ensure_ascii=False) + ";\n" + (KIT / "templates" / f"{tpl}.js").read_text(encoding="utf-8")
+        page = []
+        if atlas:
+            src = atlas[0]["source"](content, slug, duration)
+            duration = max(duration, 8.5)   # the atlas style's own timing; the caller cuts the clip to the beat
+            gen = KIT / "atlas" / "styles" / f"{slug}.js"
+            page = ["--page", "atlas/player.html", "--w", str(int(width)), "--h", str(int(height))]
+        else:
+            content.update(name=slug, duration=duration, width=int(width), height=int(height))
+            src = "window.STAGE_CONTENT = " + json.dumps(content, ensure_ascii=False) + ";\n" + (KIT / "templates" / f"{tpl}.js").read_text(encoding="utf-8")
+            gen = KIT / "styles" / f"{slug}.js"
         (wd / f"{slug}.json").write_text(json.dumps(content, indent=1, ensure_ascii=False), encoding="utf-8")   # kept for review
-        gen = KIT / "styles" / f"{slug}.js"; gen.write_text(src, encoding="utf-8")
+        gen.write_text(src, encoding="utf-8")
         timeout = int(cfg.get("stage_timeout_s", 600))
         from . import gpu_lock
         with gpu_lock.holder(f"STAGE scene {slot}"):
             # picture check first: two stills (mid-beat, end) must draw something before the full render is spent
             sd = wd / f"{slug}_stills"
-            r = subprocess.run([node, "tools/render.mjs", "--style", slug, "--stills", f"{duration * 0.5:.2f},{duration - 0.3:.2f}",
+            r = subprocess.run([node, "tools/render.mjs", *page, "--style", slug, "--stills", f"{duration * 0.5:.2f},{duration - 0.3:.2f}",
                                 "--out", str(sd)], cwd=str(KIT), capture_output=True, text=True, timeout=min(180, timeout))
             stills = sorted(sd.glob("*.jpg")) if sd.exists() else []
             if r.returncode != 0 or len(stills) < 2:
@@ -232,7 +255,7 @@ def render(cfg, prompt, narration, out_mp4, width=1920, height=1080, duration=6.
             left = timeout - (time.time() - t0)
             if left < 60:
                 raise subprocess.TimeoutExpired("render.mjs", timeout)
-            r = subprocess.run([node, "tools/render.mjs", "--style", slug, "--video", str(out_mp4.resolve()),
+            r = subprocess.run([node, "tools/render.mjs", *page, "--style", slug, "--video", str(out_mp4.resolve()),
                                 "--samples", str(int(cfg.get("stage_samples", 24)))],
                                cwd=str(KIT), capture_output=True, text=True, timeout=left)
         if r.returncode != 0 or not out_mp4.exists():
@@ -241,7 +264,7 @@ def render(cfg, prompt, narration, out_mp4, width=1920, height=1080, duration=6.
         got = media.dur(out_mp4)
         if got < duration - 0.5:
             raise RuntimeError(f"the clip is {got:.1f}s, wanted {duration:.1f}s")
-        what = f"{len(content['points'])} published readings" if "points" in content else f"{len(content['pieces'])} piece(s)" if "pieces" in content else f"{len(content['pours'])} pour(s)" + (", mix" if content.get("mix") else "") + (" -> " + content["result"]["label"] if content.get("result") else "")
+        what = f"{len(content['data'])} value(s) in {content.get('unit') or 'units'}" if atlas else f"{len(content['points'])} published readings" if "points" in content else f"{len(content['pieces'])} piece(s)" if "pieces" in content else f"{len(content['pours'])} pour(s)" + (", mix" if content.get("mix") else "") + (" -> " + content["result"]["label"] if content.get("result") else "")
         log(f"  {slot}: STAGE scene ({tpl}: {what}) rendered {got:.1f}s in {time.time() - t0:.0f}s")
         return out_mp4
     except subprocess.TimeoutExpired:

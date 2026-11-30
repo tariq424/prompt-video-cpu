@@ -241,7 +241,7 @@ def illustration_still(cfg, job, v, vo, log):
 def climb_explainer(cfg, job, v, section_vo, log, wg=None, stop=lambda: False):
     """Walk every shared rung by name for one explainer slot. The slot prompt is the subject; the section is only
     how a descent shot finds the flight path."""
-    from .rung_walk import climb, production_attempt
+    from .rung_walk import climb, production_attempt, walk_names
     prompt = v.get("prompt") or section_vo or ""
     work = job / "stills" / "_climb" / str(v.get("id") or "slot")
     work.mkdir(parents=True, exist_ok=True)
@@ -252,7 +252,7 @@ def climb_explainer(cfg, job, v, section_vo, log, wg=None, stop=lambda: False):
         "render_illustration": lambda c, item: _paint_illustration(cfg, job, v, item, log),
     }
     from . import rung_guard
-    return climb(v["id"], prompt, section_vo or "", lambda name: production_attempt(name, ctx), log, stop=stop,
+    return climb(v["id"], prompt, section_vo or "", lambda name: production_attempt(name, ctx), log, stop=stop, names=walk_names(prompt),
                  guard=rung_guard.for_job(job))
 
 

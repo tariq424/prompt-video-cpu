@@ -222,7 +222,7 @@ def short_fallback(job, plan, cfg, wg, log, stop, dbg=None):
             result = attempt(name)
             attempts.append({"rung": name, "status": result[0], "reason": result[1]})
             return result
-        rung = rung_walk.climb(bid, vo, vo, recorded, log, stop, names=["source"] + rung_walk.walk_names(), guard=rung_guard.for_job(job))
+        rung = rung_walk.climb(bid, vo, vo, recorded, log, stop, names=["source"] + rung_walk.walk_names(vo), guard=rung_guard.for_job(job))
         assets = []
         if "item" in selected:
             output[bid] = [selected["item"]]
@@ -326,7 +326,7 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                         rung_walk._apply_motion(ctx, clip, "GENERATED · BLENDER")
                         return "fired", why, {"clip": str(clip)}
                 return rung_walk.production_attempt(name, ctx)
-            rung = rung_walk.climb(bid, vo, vo, attempt, log, stop, names=["source"] + rung_walk.walk_names(), guard=rung_guard.for_job(job))
+            rung = rung_walk.climb(bid, vo, vo, attempt, log, stop, names=["source"] + rung_walk.walk_names(vo), guard=rung_guard.for_job(job))
             assets = _long_assets_of(job, visual)
             visual["director_rung"] = rung
             provenance(job, "long", bid, visual["director"]["role"], rung, assets, log)
