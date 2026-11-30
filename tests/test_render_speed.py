@@ -146,3 +146,28 @@ def test_remotion_temp_copies_are_removed(tmp_path, monkeypatch):
     other = tmp_path / "something-else"; other.mkdir()
     explainer.cleanup_remotion_temp(time.time() - 600, lambda m: None)
     assert old.exists() and not new.exists() and other.exists()         # only this render's copies, nothing else
+
+
+def test_the_frame_cache_is_one_budget_split_across_running_pieces():
+    flags = ["--concurrency=4", "--offthreadvideo-cache-size-in-bytes=2147483648", "--crf=16"]
+    three = explainer.piece_flags(flags, {}, 3)
+    assert "--concurrency=4" in three and "--crf=16" in three
+    assert [a for a in three if "cache" in a] == [f"--offthreadvideo-cache-size-in-bytes={int(2 / 3 * 2**30)}"]
+    assert explainer.piece_flags(flags, {}, 1)[-1].endswith(str(2 * 2**30))
+    assert explainer.piece_flags(flags, {"render_frame_cache_gb": 1}, 4)[-1].endswith(str(int(0.5 * 2**30)))   # floor 0.5 GB
+
+
+def test_low_ram_runs_one_piece_at_a_time_instead_of_crashing(tmp_path, monkeypatch):
+    job, rdir, out, cmd = _job(tmp_path, monkeypatch, {})
+    monkeypatch.setattr(explainer, "_free_gb", lambda: 1.0)
+    peak = {"n": 0}
+    real = explainer.subprocess.Popen
+    live = []
+    def popen(*a, **k):
+        p = real(*a, **k); live.append(p)
+        peak["n"] = max(peak["n"], sum(1 for x in live if x.poll() is None)); return p
+    monkeypatch.setattr(explainer.subprocess, "Popen", popen)
+    logs = []
+    explainer._render_chunked(job, {}, logs.append, lambda: False, rdir, out, 12.0, 3, cmd)
+    assert peak["n"] == 1 and abs(media.dur(out) - 12.0) < 0.15
+    assert any("GB RAM free: waiting" in m for m in logs)

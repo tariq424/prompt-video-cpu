@@ -258,6 +258,7 @@ FPS = 30
 SEG_SECS = 120                # a crash costs at most this much video
 SEG_TRIES = 3
 SEG_STALL_SECS = 600
+RAM_GATE_GB = 3.0             # another piece starts only while this much RAM is free (one piece always runs)
 ERR_LINE = re.compile(r"(error|exception|failed|crash|target closed|out of memory|timed? ?out|ENOMEM|ENOSPC|killed)", re.I)
 
 
@@ -335,6 +336,24 @@ def _public_stamp(pub, props):
     return h.hexdigest()[:16]
 
 
+def _free_gb():
+    try:
+        from . import tts
+        return float(tts.memory_headroom()[0])
+    except Exception:
+        return 99.0
+
+
+def piece_flags(flags, cfg, k_now):
+    """The frame cache is one budget for the whole render (render_frame_cache_gb, default 2 GB), split across the pieces running
+    at once: at 3 pieces each had its own 2 GB and the render held ~14 GB with 1.7 GB left free (owner 2026-11-29)."""
+    from . import short
+    per = max(0.5, short.frame_cache_gb(cfg) / max(1, k_now))
+    key = "--offthreadvideo-cache-size-in-bytes="
+    out = [a for a in flags if not a.startswith(key)]
+    return out + [f"{key}{int(per * 2**30)}"]
+
+
 def _render_chunked(job, cfg, log, stop, rdir, tmp, total, k, cmd):
     import shutil, threading
     from collections import Counter
@@ -380,14 +399,18 @@ def _render_chunked(job, cfg, log, stop, rdir, tmp, total, k, cmd):
             stamp.write_text(want_stamp)
         log(f"  rendering {len(todo)} piece(s), up to {k_eff} at a time: " + ", ".join(f"{a}-{b}" for a, b in todo[:6])
             + (" ..." if len(todo) > 6 else ""))
-        pending = list(todo); running = {}; t_log = time.time()
+        pending = list(todo); running = {}; t_log = time.time(); ram_note = 0.0
         while pending or running:
             if stop():
                 for r in running.values(): _kill_tree(r["p"])
                 raise RuntimeError("cancelled")
             while pending and len(running) < k_eff:
+                if running and _free_gb() < RAM_GATE_GB:   # wait for a piece to finish instead of crashing one
+                    if time.time() - ram_note > 300:
+                        log(f"  only {_free_gb():.1f} GB RAM free: waiting for a running piece before starting another"); ram_note = time.time()
+                    break
                 a, b = pending.pop(0); sig = sigs()[(a, b)]; v, w = files(a, sig)
-                c = [short._npx(), "remotion", "render", str(bundle), "Teaser", str(v), *flags, f"--frames={a}-{b}",
+                c = [short._npx(), "remotion", "render", str(bundle), "Teaser", str(v), *piece_flags(flags, cfg, k_eff), f"--frames={a}-{b}",
                      f"--separate-audio-to={w}", "--log=info"]
                 p = subprocess.Popen(c, cwd=rdir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                                      errors="replace")
