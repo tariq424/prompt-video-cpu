@@ -1,0 +1,80 @@
+"""Owner 2026-11-30: Flow in ONE batch per video for the beats nothing cheaper covered; off for good if Flow ever refuses."""
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
+from studio import director, flow_batch, rung_walk  # noqa: E402
+
+FAKE = r'''
+import json, sys
+from pathlib import Path
+b = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8")); out = Path(sys.argv[2])
+mode = b["title"]
+for x in b["beats"][:2]:
+    (out / f"{x['id']}.jpg").write_bytes(b"jpg")
+(out / "result.json").write_text(json.dumps({"saved": [x["id"] for x in b["beats"][:2]],
+                                              "error": "FLAGGED: unusual activity" if mode == "flag" else None}))
+print("Flow message: 3 scene(s) in one Agent message")
+sys.exit(3 if mode == "flag" else 0)
+'''
+
+
+def _cfg(tmp_path):
+    fac = tmp_path / "factory"; fac.mkdir(exist_ok=True); (fac / "topic_video.py").write_text("")
+    return {"jobs_dir": str(tmp_path / "jobs"), "flow_factory_dir": str(fac), "flow_batch_python": sys.executable}
+
+
+def _beats(n=3):
+    return [{"id": f"s1_{i}", "prompt": f"shot {i}", "narration": "n"} for i in range(n)]
+
+
+def test_one_batch_returns_the_pictures_it_made(tmp_path, monkeypatch):
+    drv = tmp_path / "drv.py"; drv.write_text(FAKE); monkeypatch.setattr(flow_batch, "DRIVER", drv)
+    (tmp_path / "jobs").mkdir(); job = tmp_path / "jobs" / "ok"; job.mkdir()
+    lines = []
+    got = flow_batch.run(_cfg(tmp_path), job, _beats(), lines.append)
+    assert sorted(got) == ["s1_0", "s1_1"] and any("one Flow message" in l for l in lines)
+    assert flow_batch.enabled(_cfg(tmp_path))[0]
+
+
+def test_a_refusal_switches_the_batch_off_for_good(tmp_path, monkeypatch):
+    drv = tmp_path / "drv.py"; drv.write_text(FAKE); monkeypatch.setattr(flow_batch, "DRIVER", drv)
+    (tmp_path / "jobs").mkdir(); job = tmp_path / "jobs" / "flag"; job.mkdir()
+    flow_batch.run(_cfg(tmp_path), job, _beats(), lambda m: None)
+    on, why = flow_batch.enabled(_cfg(tmp_path))
+    assert not on and "switched itself off" in why
+
+
+def test_too_few_beats_are_not_worth_a_batch(tmp_path):
+    (tmp_path / "jobs").mkdir()
+    assert flow_batch.run(_cfg(tmp_path), tmp_path / "jobs", _beats(2), lambda m: None) == {}
+
+
+def test_the_cheap_pass_runs_first_and_only_the_rest_go_to_flow(tmp_path, monkeypatch):
+    calls, batched = [], []
+    def climb(bid, prompt, vo, attempt, log, stop=None, names=None, guard=None):
+        calls.append((bid, tuple(names)))
+        if names[0] == "flow_batch":
+            st, why, _ = attempt("flow_batch")
+            return "flow_batch" if st == "fired" else "card"
+        return "stock" if bid == "a" else None          # beat a: stock; b, c: nothing cheap
+    monkeypatch.setattr(rung_walk, "climb", climb)
+    monkeypatch.setattr(rung_walk, "picture_attempt", lambda ctx, pic, label: ("fired", label, {}))
+    monkeypatch.setattr(director, "route_plan", lambda *a, **k: None)
+    monkeypatch.setattr(director, "kept_from_last_run", lambda job, v: False)
+    monkeypatch.setattr(director, "provenance", lambda *a, **k: None)
+    monkeypatch.setattr(director, "_long_assets_of", lambda job, v: [])
+    monkeypatch.setattr(flow_batch, "enabled", lambda cfg: (True, ""))
+    monkeypatch.setattr(flow_batch, "run", lambda cfg, job, beats, log, stop=None: batched.extend(b["id"] for b in beats) or {"b": tmp_path / "b.jpg"})
+    from studio import render
+    monkeypatch.setattr(render, "_source_video", lambda job: None)
+    plan = {"sections": [{"visuals": [{"id": i, "prompt": f"p {i}", "director": {"vo": f"vo {i}", "role": "context", "source_allowed": False}}
+                                      for i in "abc"]}]}
+    director.long_assets(tmp_path, plan, {}, None, lambda m: None, lambda: False)
+    first = [n for b, n in calls if b == "a"]
+    assert first == [("source", "stock")] and batched == ["b", "c"]
+    second = {b: n for b, n in calls if n[0] == "flow_batch"}
+    assert set(second) == {"b", "c"} and "ai_image" in second["b"] and "stock" not in second["b"]
+    rungs = {v["id"]: v["director_rung"] for v in plan["sections"][0]["visuals"]}
+    assert rungs == {"a": "stock", "b": "flow_batch", "c": "card"}

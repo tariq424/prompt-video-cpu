@@ -55,3 +55,18 @@ def test_a_data_beat_puts_the_stage_rung_first():
     assert rung_walk.walk_names(NAR)[0] == "blender"
     assert rung_walk.walk_names("A quiet street at dawn.")[0] == "stock"
     assert ab.filler_for(NAR, 1080, 1920) == (None, None)                     # portrait: the landscape-only style is not used
+
+
+def test_growth_and_bursts_go_to_the_particle_swarm():
+    assert ab.kind("A single patch of algae spreads until it chokes the lake.") == "process"
+    assert ab.kind("The tank exploded.") == "process"
+    c = ab.clean_swarm({"story": "burst", "main": "orange", "minor": "white", "wall": "navy",
+                        "captions": ["Pressure builds", "Steel strains", "It ruptures", "Fragments fly"]}, "the tank exploded")
+    src = ab.swarm_source(c, "_gen_swarm")
+    assert '"story": "burst"' in src and "popcorn" not in src.split("registerStyle({")[0] and "id: \"_gen_swarm\"" in src
+    assert "if (STORY === 'burst') {" in src
+    import pytest
+    with pytest.raises(ValueError):
+        ab.clean_swarm({"story": "grow", "captions": ["It grew 40 times", "b"]}, "the algae spread")      # a number never said
+    with pytest.raises(ValueError):
+        ab.clean_swarm({"fits": False}, "x")

@@ -274,6 +274,18 @@ def _qc_handler(name, ctx):
     if fn is None:
         return "failed", f"{name} is not on the shared ladder", None
     clip, img, why = fn(_repair_ctx(ctx))
+    return _fire_picture(ctx, name, clip, img, why)
+
+
+def picture_attempt(ctx, img, label, name="flow_batch"):
+    """A picture made elsewhere (the Flow batch) offered to this beat like any picture rung: image-to-video, frame check,
+    subject check, the kept still for the camera-move sub-shots. -> (status, why, payload)."""
+    from . import qc_repair
+    clip, img2, why = qc_repair._img_rung(_repair_ctx(ctx), Path(img), label)
+    return _fire_picture(ctx, name, clip, img2 or img, why)
+
+
+def _fire_picture(ctx, name, clip, img, why):
     if not clip:
         why = why or "nothing produced"
         status = "skipped" if OFF_REASON.search(str(why)) else "failed"

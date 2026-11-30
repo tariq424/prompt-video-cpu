@@ -271,6 +271,13 @@ def kept_from_last_run(job, visual):
     return all((Path(job) / a).is_file() for a in _long_assets_of(job, visual))
 
 
+def _finish_long(job, visual, bid, rung, log, save, plan):
+    assets = _long_assets_of(job, visual)
+    visual["director_rung"] = rung
+    provenance(job, "long", bid, visual["director"]["role"], rung, assets, log)
+    if save: save(plan)
+
+
 def long_assets(job, plan, cfg, wg, log, stop, save=None):
     """Use each slot's narration, then independently walk source plus the shared registry. `save(plan)` after every beat, so a
     Resume keeps every beat that already fired."""
@@ -278,6 +285,9 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
     job = Path(job)
     route_plan(job, plan, cfg, log, stop, kind="long")
     kept = 0
+    from . import flow_batch
+    batch_on, _why = flow_batch.enabled(cfg)
+    pending, flow_pics = [], {}
     for section in plan["sections"]:
         for visual in section.get("visuals", []):
             if visual.get("edit_bgs") or visual.get("edit_clip"):
@@ -292,7 +302,7 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                    "slot_id": bid, "log": log, "wg": wg, "stop": stop, "work": work, "director": True,
                    "src_mp4": render._source_video(job)}
             ctx["render_unreal"] = lambda c: template_clip(c, "unreal")
-            def attempt(name):
+            def attempt(name, visual=visual, bid=bid, vo=vo, work=work, ctx=ctx):   # bound now: pass 2 calls it later
                 if name == "source":
                     if not visual["director"]["source_allowed"]:
                         return "skipped", "context/fact/joke needs independent illustration", None
@@ -326,10 +336,30 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                         rung_walk._apply_motion(ctx, clip, "GENERATED · BLENDER")
                         return "fired", why, {"clip": str(clip)}
                 return rung_walk.production_attempt(name, ctx)
-            rung = rung_walk.climb(bid, vo, vo, attempt, log, stop, names=["source"] + rung_walk.walk_names(vo), guard=rung_guard.for_job(job))
-            assets = _long_assets_of(job, visual)
-            visual["director_rung"] = rung
-            provenance(job, "long", bid, visual["director"]["role"], rung, assets, log)
-            if save: save(plan)
+            names = ["source"] + rung_walk.walk_names(vo)
+            if batch_on:
+                # owner 2026-11-30: the cheap pass first (source, the STAGE rung for figures, stock); the beats still without
+                # a picture go to Flow in ONE batch, then walk the rest of the ladder with their Flow picture first
+                cut = names.index("stock") + 1
+                rung = rung_walk.climb(bid, vo, vo, attempt, log, stop, names=names[:cut], guard=rung_guard.for_job(job))
+                if not rung:
+                    pending.append((visual, vo, attempt, names[cut:], ctx)); continue
+            else:
+                rung = rung_walk.climb(bid, vo, vo, attempt, log, stop, names=names, guard=rung_guard.for_job(job))
+            _finish_long(job, visual, bid, rung, log, save, plan)
+    if pending:
+        flow_pics = flow_batch.run(cfg, job, [{"id": v["id"], "prompt": v.get("prompt") or vo, "narration": vo}
+                                              for v, vo, *_ in pending], log, stop)
+        for visual, vo, attempt, rest, ctx in pending:
+            bid = visual["id"]
+            def second(name, attempt=attempt, bid=bid, ctx=ctx):
+                if name == "flow_batch":
+                    pic = flow_pics.get(bid)
+                    if not pic:
+                        return "skipped", "no Flow batch picture for this beat", None
+                    return rung_walk.picture_attempt(ctx, pic, "Flow batch picture")
+                return attempt(name)
+            rung = rung_walk.climb(bid, vo, vo, second, log, stop, names=["flow_batch"] + rest, guard=rung_guard.for_job(job))
+            _finish_long(job, visual, bid, rung, log, save, plan)
     if kept:
         log(f"Director: {kept} beat(s) kept from the last run (their ladder already fired); only the rest were walked")

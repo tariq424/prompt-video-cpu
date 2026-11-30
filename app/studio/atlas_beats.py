@@ -199,3 +199,80 @@ def filler_for(text, width, height):
     if not f or (f.get("landscape_only") and height > width):
         return None, None
     return k, f
+
+
+# ------------------------------------------------------------------ particle-swarm (growth, spread, bursts)
+PROCESS_WORDS = re.compile(r"\b(grow(s|ing|th)?|spread(s|ing)?|bloom(s|ing|ed)?|multipl(y|ies|ied|ying)|colon(y|ies)|swarm(s|ing)?|"
+                           r"algae|bacteria|virus(es)?|infect(s|ion|ed)?|outbreak|spill(s|ed)?|"
+                           r"burst(s|ing)?|explo(de|des|ded|sion|sions|sive)|erupt(s|ed|ion)?|blast|detonat\w*|rupture[sd]?|"
+                           r"shatter(s|ed)?|melt(s|ed|ing)?|boil(s|ed|ing)?|evaporat\w*|dissolv\w*|gather(s|ed|ing)?)\b", re.I)
+BURST_WORDS = re.compile(r"\b(burst|explo|erupt|blast|detonat|rupture|shatter|boil|pop)", re.I)
+SWARM_COLORS = {
+    "green": ["#b6e07a", "#5fa63e", "#2e6b2a"], "teal": ["#8fe0d0", "#2fa08c", "#1b6b60"], "blue": ["#9fd0ff", "#2f86e6", "#1556b0"],
+    "red": ["#ff9b8a", "#e0412e", "#9c1f16"], "orange": ["#ffc27a", "#f07a1e", "#b8480c"], "gold": ["#ffe08a", "#f2b32a", "#b67a10"],
+    "white": ["#ffffff", "#eef2f6", "#c9d2dc"], "grey": ["#d8dadc", "#9a9ea4", "#5e646c"], "purple": ["#d4b2ff", "#8a55e0", "#55309c"],
+    "pink": ["#ffc2d8", "#f06a9a", "#b0335f"], "brown": ["#d9b38a", "#9a6a3e", "#5e3c1e"], "black": ["#6a6e74", "#3a3d42", "#1c1e22"],
+}
+WALLS = {"teal": "#2a5a63", "navy": "#1f2d4a", "plum": "#4a2a46", "slate": "#3a4048", "olive": "#4a4f2e", "sand": "#b9a98a", "cream": "#e9dfcc"}
+
+SWARM_SYSTEM = """You fill in ONE beat of an explainer video for a fixed animated scene: tens of thousands of glass beads that
+ARE the stuff the narration is about. Two stories are possible:
+- "burst": a round mass forms, heats up and glows, strains, then bursts into fragments (an explosion, an eruption, a rupture,
+  something boiling over).
+- "grow": one small patch appears, spreads to a few patches, then covers the whole frame (algae, a colony, an infection,
+  a spill, a crowd gathering).
+The look, camera and timing are fixed; you choose the story, the colours and four captions. Reply with ONLY JSON:
+{"fits": true, "story": "burst" | "grow", "main": <colour of the main stuff>, "minor": <colour of the small second
+ population: what feeds it or what escapes>, "wall": <backdrop>, "captions": ["<4 short lines, max 46 chars each>"]}
+Colours: """ + ", ".join(SWARM_COLORS) + """
+Backdrops: """ + ", ".join(WALLS) + """
+Rules: pick the colours the real stuff has (algae green, lava orange, smoke grey). The four captions follow the story's
+four moments in order and say what is happening, in plain words from the narration: no new facts or numbers. If the
+narration is not about something growing, spreading or bursting, reply {"fits": false}."""
+
+
+def clean_swarm(c, narration):
+    if not isinstance(c, dict) or c.get("fits") is False:
+        raise ValueError("the narration is not about something growing, spreading or bursting")
+    story = c.get("story") if c.get("story") in ("burst", "grow") else ("burst" if BURST_WORDS.search(narration or "") else "grow")
+    caps = [_s(x, 46) for x in (c.get("captions") or []) if _s(x, 46)][:4]
+    if len(caps) < 2:
+        raise ValueError("no captions")
+    for cap in caps:   # captions never bring a number the narration did not say
+        for n in re.findall(r"\d+(?:\.\d+)?", cap):
+            if not _said(float(n), narration):
+                raise ValueError(f"caption number {n} is not in the narration")
+    main = c.get("main") if c.get("main") in SWARM_COLORS else ("orange" if story == "burst" else "green")
+    minor = c.get("minor") if c.get("minor") in SWARM_COLORS and c.get("minor") != main else ("white" if story == "burst" else "blue")
+    wall = c.get("wall") if c.get("wall") in WALLS else "teal"
+    return {"story": story, "main": main, "minor": minor, "wall": wall, "captions": caps}
+
+
+def swarm_source(content, slug, duration=None):
+    src = (ATLAS / "styles" / "particle-swarm.js").read_text(encoding="utf-8")
+    block = (ATLAS / "fillers" / "swarm_content.js").read_text(encoding="utf-8")
+    hot = SWARM_COLORS["orange"] if content["main"] not in ("orange", "red", "gold") else SWARM_COLORS["red"]
+    data = {"story": content["story"], "main": SWARM_COLORS[content["main"]], "minor": SWARM_COLORS[content["minor"]],
+            "hot": hot, "wall": WALLS[content["wall"]], "captions": content["captions"]}
+    block = block.replace("window.SWARM_CONTENT || {}", json.dumps(data, ensure_ascii=False), 1)
+    a = src.index("  // ---------------------------------------------------------------- content")
+    b = src.index("  registerStyle({")
+    src = src[:a] + block + src[b:]
+    src = src.replace("id: 'particle-swarm'", f"id: {json.dumps(slug)}", 1)
+    src = re.sub(r"\n    topic: '[^\n]*',", lambda _m: "\n    topic: " + json.dumps(content["captions"][0]) + ",", src, count=1)
+    # the cooking and popping score belongs to a burst; a growth gets soft landings instead
+    h0, h1 = "      // heat: a low burner hum", "      const last = FLIGHTS[FLIGHTS.length - 1];"
+    i, j = src.index(h0), src.index(h1)
+    src = (src[:i] + "      if (STORY === 'burst') {\n" + src[i:j] + "      } else {\n"
+           "        FLIGHTS.slice(1).forEach((f, n) => k.play('ding', f.t0 + f.spread + 0.8 * f.dur, { gain: 0.22, f: ['A4', 'D5'][n % 2] }));\n"
+           "      }\n" + src[j:])
+    return src
+
+
+FILLERS["process"] = {"style": "particle-swarm", "system": SWARM_SYSTEM, "clean": clean_swarm, "source": swarm_source,
+                      "landscape_only": True}
+_kind_data = kind
+
+
+def kind(text):   # noqa: F811  figures first; then growth, spread and bursts
+    return _kind_data(text) or ("process" if PROCESS_WORDS.search(text or "") else None)

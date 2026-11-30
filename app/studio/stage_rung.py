@@ -264,7 +264,7 @@ def render(cfg, prompt, narration, out_mp4, width=1920, height=1080, duration=6.
         got = media.dur(out_mp4)
         if got < duration - 0.5:
             raise RuntimeError(f"the clip is {got:.1f}s, wanted {duration:.1f}s")
-        what = f"{len(content['data'])} value(s) in {content.get('unit') or 'units'}" if atlas else f"{len(content['points'])} published readings" if "points" in content else f"{len(content['pieces'])} piece(s)" if "pieces" in content else f"{len(content['pours'])} pour(s)" + (", mix" if content.get("mix") else "") + (" -> " + content["result"]["label"] if content.get("result") else "")
+        what = (f"{len(content['data'])} value(s) in {content.get('unit') or 'units'}" if "data" in content else f"{content.get('story')}, {content.get('main')}") if atlas else f"{len(content['points'])} published readings" if "points" in content else f"{len(content['pieces'])} piece(s)" if "pieces" in content else f"{len(content['pours'])} pour(s)" + (", mix" if content.get("mix") else "") + (" -> " + content["result"]["label"] if content.get("result") else "")
         log(f"  {slot}: STAGE scene ({tpl}: {what}) rendered {got:.1f}s in {time.time() - t0:.0f}s")
         return out_mp4
     except subprocess.TimeoutExpired:
