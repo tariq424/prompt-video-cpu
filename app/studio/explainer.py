@@ -16,6 +16,7 @@ from pathlib import Path
 from . import media, captions as C
 
 LEAD, TAIL, END_SECS = 0.4, 0.8, 5.0
+TITLE_SECS = 3.0   # owner 2026-11-29: the title card is on screen ~3 s, then the hook's own pictures (it used to fill a hook slot)
 W, H = 1920, 1080
 
 
@@ -82,9 +83,54 @@ def _bounds(wt, n, D):
     return b
 
 
+PICTURE_RUNGS = ("ai_image", "chatgpt_chain", "cloud", "wangp", "static_image")
+
+
+def picture_of(job, v):
+    """owner 2026-11-29: the still a picture rung made for this slot (it was animated into a slow drift clip; the explainer now
+    shows the still itself with real camera moves, cut into sub-shots). -> Path or None."""
+    p = v.get("picture")
+    if p and (job / p).is_file(): return job / p
+    if v.get("director_rung") in PICTURE_RUNGS or str(v.get("tag") or "").upper() in ("AI_IMAGE", "CHATGPT_CHAIN", "CLOUD", "WANGP", "STATIC_IMAGE"):
+        got = sorted((x for x in (job / "imagegen").glob(f"qcfix_{v['id']}_*.jpg") if not x.name.startswith("chk_")),
+                     key=lambda x: x.stat().st_mtime) if (job / "imagegen").is_dir() else []
+        if got: return got[-1]
+    return None
+
+
+def slot_media(job, v):
+    """The picture (or clip) a slot shows, for a card's background. -> Path or None."""
+    for p in (picture_of(job, v), job / "stills" / f"{v.get('id')}.jpg", job / v["stock"] if v.get("stock") else None,
+              job / "motion" / f"{v.get('id')}.mp4"):
+        if p and Path(p).is_file(): return Path(p)
+    return None
+
+
+def _cards(job, plan, log):
+    """The title card over the hook's first picture and the end card over the last one (studio/cards.py). -> (title, end) rel paths."""
+    from . import cards
+    vis = [v for s in plan["sections"] for v in s.get("visuals", [])]
+    first = next((m for m in (slot_media(job, v) for v in vis[:4]) if m), None)
+    last = next((m for m in (slot_media(job, v) for v in reversed(vis[-4:])) if m), None)
+    out = []
+    try:
+        cards.title_card(plan.get("title") or "", cards.frame_of(first), job / "charts" / "_title_card.jpg", plan.get("subtitle") or "")
+        out.append("charts/_title_card.jpg")
+    except Exception as e:
+        log(f"  title card over the first picture failed ({str(e)[:80]}); the plain title is used"); out.append("")
+    try:
+        cards.end_card(plan.get("title") or "", cards.frame_of(last, 2.0), job / "charts" / "_end_card.jpg")
+        out.append("charts/_end_card.jpg")
+    except Exception as e:
+        log(f"  end card failed ({str(e)[:80]}); the plain end card is used"); out.append("")
+    return out
+
+
 def _visual_bg(job, pub, v, slot, s, log):
     """One visual -> a Teaser background, or the branded card."""
     title = s.get("title") or ""
+    if v.get("card") and (job / v["card"]).is_file():   # the designed title card
+        return {"type": "image", "src": _link(job / v["card"], pub, "charts"), "fit": "still"}
     if v.get("g") and not v.get("edit_clip"):   # illustration / silhouette / card / simulation: drawn live
         return {"type": "graphic", "g": v["g"], **({"tag": v["tag"]} if v.get("tag") else {})}
     if v.get("layers") and not v.get("edit_clip") and all((job / x).is_file() for x in v["layers"]):   # rembg parallax of a generated image
@@ -93,6 +139,8 @@ def _visual_bg(job, pub, v, slot, s, log):
         if v.get("edit_clip") and (job / v["edit_clip"]).exists(): src = job / v["edit_clip"]; kind = "video"
         elif v.get("stock"):
             src = job / v["stock"]; kind = "image" if src.suffix.lower() in (".jpg", ".jpeg", ".png") else "video"
+        elif v["type"] == "motion" and picture_of(job, v):   # the picture itself, with real camera moves (cutting.py)
+            src = picture_of(job, v); kind = "image"
         elif v["type"] == "motion": src = job / "motion" / f"{v['id']}.mp4"; kind = "video"
         elif v["type"] == "chart": src = job / "charts" / f"{v['id']}.png"; kind = "chart"
         else: src = job / "stills" / f"{v['id']}.jpg"; kind = "image"
@@ -127,6 +175,7 @@ def build(job, plan, cfg, log, stop=lambda: False):
     b = job / "build"; pub = b / "public"; pub.mkdir(parents=True, exist_ok=True)
     beats, t, audio_parts = [], 0.0, []
     secs = plan["sections"]
+    title_card, end_card = _cards(job, plan, log)
     from .pipeline import progress
     for si, s in enumerate(secs):
         if stop(): raise RuntimeError("cancelled")
@@ -135,8 +184,11 @@ def build(job, plan, cfg, log, stop=lambda: False):
         D = LEAD + vd + TAIL + (float(cfg.get("explainer_pause_secs", 2.5)) if si < len(secs) - 1 else 0.0)   # a pause: picture holds, music comes up
         wt, groups = section_words(cfg, job, s, log)
         vis = list(s["visuals"])
-        if si == 0: vis = [{"id": "_title", "type": "chart"}] + vis
+        if si == 0: vis = [{"id": "_title", "type": "chart", **({"card": title_card} if title_card else {})}] + vis
         bnd = _bounds(wt, len(vis), D)
+        if si == 0 and len(vis) > 1 and bnd[1] > TITLE_SECS:   # the title for ~3 s, then the hook's pictures share the rest
+            n = len(vis)
+            bnd = [0.0, TITLE_SECS] + [TITLE_SECS + (D - TITLE_SECS) * k / (n - 1) for k in range(1, n - 1)] + [D]
         # a source clip is ~2.5 s: it gets only its own length (plus 0.4 s), the neighbouring visual takes the rest of the
         # slot. Stretched over a whole slot it played slowed, then froze for up to 15 s and looked like a still.
         for vi, v in enumerate(vis):
@@ -166,7 +218,7 @@ def build(job, plan, cfg, log, stop=lambda: False):
         beats.append({"id": s["id"], "start": round(t, 3), "dur": round(D, 3), "words": words, "bgs": bgs, "graphics": [], "icons": icons})
         audio_parts.append((vo, D)); t += D
     # end card: its own beat after the narration - no captions, no icons
-    endp = job / "charts" / "_end.png"
+    endp = job / end_card if end_card and (job / end_card).is_file() else job / "charts" / "_end.png"
     end_bg = {"type": "image", "src": _link(endp, pub, "charts"), "fit": "still", "from": 0} if endp.exists() else dict(_card("Thanks for watching"), **{"from": 0})
     beats.append({"id": "end", "start": round(t, 3), "dur": END_SECS, "words": [], "bgs": [end_bg], "graphics": [], "icons": []})
     total = t + END_SECS
@@ -179,6 +231,9 @@ def build(job, plan, cfg, log, stop=lambda: False):
               + media.VOICE_FX + "[out]")
     media.ff(*ins, "-filter_complex", ";".join(fl), "-map", "[out]", "-ar", 48000, pub / "voice.wav")
     data = {"audio": "voice.wav", "total": round(total, 3), "tag": "", "beats": beats, "w": W, "h": H, "progress": False}
+    if cfg.get("shot_cuts", True):   # owner 2026-11-29: stills cut into sub-shots with different moves; clips at real speed
+        from . import cutting
+        cutting.split(data, float(cfg.get("shot_secs_long", 4.0)), lambda src: media.dur(pub / src) or 0, log)
     from .render_media import sanitize_timeline
     sanitize_timeline(data, pub, log, stop)
     (pub / "teaser.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")

@@ -22,6 +22,8 @@ from pathlib import Path
 SINCE = 1794520800          # 2026-11-12 17:00: jobs finished from here on are saved by the start-up sweep
 RETRY = 10 * 60             # publisher busy or down: try again in 10 minutes
 TRIES = 12                  # then stop until the next server start (a permanent error must not loop all day)
+LINK_DELAY = 30 * 60        # owner 2026-11-29: a Short whose Related link failed is reopened after this long (YouTube lists a new
+LINK_TRIES = 8              # long video in Studio's picker only minutes to hours after upload), at most this many times
 LEDGER = "youtube_main.json"
 _due, _cv, _thread, _tries = {}, threading.Condition(), None, {}
 
@@ -206,7 +208,7 @@ def process(cfg, job_dir, log=None):
     lp, led = _ledger(job_dir)
     drops = led.get("drops") or []
     if drops and drops[-1].get("sig") == sig:
-        return True   # this render is already on the channel
+        return _relink(cfg, job_dir, job, channel, drops[-1], say)   # on the channel; its Short's Related link may still be missing
     try:
         published = _http(cfg, "/api/published")
         on_channel = _http(cfg, "/api/drops?" + urllib.parse.urlencode({"channel": channel, "job": job}))
@@ -252,6 +254,7 @@ def process(cfg, job_dir, log=None):
         r = t.get("result") or {}
         rows[k.replace("_task", "")] = dict(status=t.get("status"), error=t.get("error"), url=r.get("url"), video_id=r.get("video_id"),
                                             related=r.get("related_video_id"), link_error=r.get("link_error"))
+        if k == "short_task" and "short" in vids: rows["short"]["metadata"] = short_d   # reused to set its Related link later
         say(f"drop {n} {k.replace('_task', '')}: {t.get('status')} {r.get('url') or t.get('error') or ''}"
             + (f" (link: {r.get('link_error')})" if r.get("link_error") else ""))
     if not all(v["status"] == "complete" for v in rows.values()):
@@ -260,6 +263,9 @@ def process(cfg, job_dir, log=None):
     led.setdefault("drops", []).append(dict(n=n, sig=sig, at=time.time(), channel=channel, **rows))
     led.pop("pending_drop", None)
     lp.write_text(json.dumps(led, indent=1), encoding="utf-8")
+    if rows.get("short", {}).get("link_error") and rows.get("long", {}).get("video_id"):
+        say(f"Short's Related video not set yet; trying again in {LINK_DELAY // 60} min")
+        queue(job_dir, None, delay=LINK_DELAY)
     keep = int(cfg.get("youtube_main_keep") or 2)
     try:   # owner: "only last two videos of the same render stay in the channel"
         pr = _http(cfg, "/drops/prune", data={"channel": channel, "job": job, "keep": keep}, timeout=1800)
@@ -278,6 +284,34 @@ def _publish(cfg, body):
     except RuntimeError as e:
         if "Previous upload state exists" not in str(e): raise
         return _http(cfg, "/publish", data=dict(body, mode="resume"))["task_id"]
+
+
+def _relink(cfg, job_dir, job, channel, last, say):
+    """The newest drop is on the channel: when its Short's Related video doesn't point at its long video yet, reopen the Short
+    and set it (never a re-upload). -> True when nothing is left to do, False to be retried (the worker re-queues)."""
+    lo, sh = last.get("long") or {}, last.get("short") or {}
+    target = lo.get("video_id")
+    if not (target and sh.get("video_id")) or sh.get("related") == target: return True
+    tries = int(last.get("link_tries") or 0)
+    if tries >= LINK_TRIES:
+        return True
+    if not sh.get("metadata"):   # a drop made before the metadata was kept: rebuild the Short's draft
+        try:
+            from . import media
+            vids = dict(outputs(job_dir))
+            sh["metadata"] = dict(_draft(cfg, job, "short", channel, str(_state(job_dir).get("title") or ""), media.dur(vids["short"]),
+                                         job_dir, _http(cfg, "/api/published")), drop=last.get("n"))
+        except Exception as e:
+            say(f"Short link: its draft couldn't be rebuilt ({str(e)[:120]})"); return False
+    ok = _link_only(cfg, {"long": lo, "short": sh}, say)
+    lp, led = _ledger(job_dir)
+    for d in led.get("drops") or []:
+        if d.get("n") == last.get("n"):
+            d["link_tries"] = tries + 1
+            if ok: d.setdefault("short", {})["related"] = target; d["short"]["link_error"] = None
+    lp.write_text(json.dumps(led, indent=1), encoding="utf-8")
+    if not ok and tries + 1 < LINK_TRIES: queue(job_dir, None, delay=LINK_DELAY)
+    return True
 
 
 def _link_only(cfg, mine, say):

@@ -275,6 +275,12 @@ def _qc_handler(name, ctx):
     if not ok:
         return "failed", reason, payload
     _apply_motion(ctx, clip, str(name).upper())
+    v, job = ctx.get("visual"), ctx.get("job")
+    if img and v is not None and job and Path(img).is_file():   # keep the still: the explainer cuts it into camera-move sub-shots
+        dest = Path(job) / "stills" / f"{v['id']}_pic{Path(img).suffix or '.jpg'}"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if Path(img).resolve() != dest.resolve(): shutil.copy(img, dest)
+        v["picture"] = str(dest.relative_to(job)).replace("\\", "/")
     return "fired", why or name, payload
 
 

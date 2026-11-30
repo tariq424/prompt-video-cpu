@@ -83,24 +83,70 @@ def moods_for(cfg, text, log):
         log(f"  music: mood pick failed ({str(e)[:80]}); tense + calm"); return "tense", "calm"
 
 
+# owner 2026-11-29 ("you are showing the same music in all videos ... rotate ... if none exists make more music and add to the
+# library"): the library had ONE track per mood, so every tense story got the same hook. Each mood now grows to
+# music_min_per_mood tracks (a new one at most music_grow_per_day a day, each with a different instrument palette), and a video
+# gets the least recently used track of its mood.
+PALETTES = ["with strings and low piano", "with synth pads and pulsing bass", "with orchestral brass and timpani",
+            "with acoustic guitar and soft percussion", "with ambient textures and a slow cello", "with world percussion and flute",
+            "with electric piano and brushed drums", "with choir pads and deep drums"]
+
+
+def _used(cfg):
+    f = folder(cfg) / "used.json"
+    try: return f, json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError): return f, {}
+
+
+def mark_used(cfg, path):
+    f, d = _used(cfg)
+    rel = str(Path(path).relative_to(folder(cfg))).replace("\\", "/") if str(path).startswith(str(folder(cfg))) else str(path)
+    d[rel] = {"at": time.time(), "n": int((d.get(rel) or {}).get("n", 0)) + 1}
+    try: f.parent.mkdir(parents=True, exist_ok=True); f.write_text(json.dumps(d, indent=1), encoding="utf-8")
+    except OSError: pass
+
+
+def _grown_today(cfg):
+    _, d = _used(cfg)
+    day = time.strftime("%Y-%m-%d")
+    return int((d.get("_grown") or {}).get(day, 0))
+
+
+def _count_grown(cfg):
+    f, d = _used(cfg); day = time.strftime("%Y-%m-%d")
+    d["_grown"] = {day: int((d.get("_grown") or {}).get(day, 0)) + 1}
+    try: f.write_text(json.dumps(d, indent=1), encoding="utf-8")
+    except OSError: pass
+
+
 def choose(cfg, kind, mood, rng, log):
-    """A track of this kind and mood from the library; a new one from Gemini only if none fits and today's cap allows;
-    else any track of this kind (yours included)."""
+    """A track of this kind and mood: a NEW one when the mood has fewer than music_min_per_mood tracks (and today's growth cap
+    allows), else the least recently used one. Nothing in the mood and nothing new: any track of this kind (yours included)."""
     lib = [x for x in library(cfg) if x["kind"] == kind]
     fit = [x for x in lib if x["mood"] == mood]
-    if fit: return folder(cfg) / rng.choice(fit)["file"]
     from . import music_gen
-    if music_gen.allowed(cfg):
-        desc = MOODS[mood][1]
+    want = int(cfg.get("music_min_per_mood", 4) or 0)
+    grow = len(fit) < want and _grown_today(cfg) < int(cfg.get("music_grow_per_day", 3) or 0)
+    if mood in MOODS and (not fit or grow) and music_gen.allowed(cfg):
+        desc = MOODS[mood][1] + ", " + PALETTES[(len(fit) + rng.randrange(len(PALETTES))) % len(PALETTES)]
         out = folder(cfg) / kind / f"{mood}_{time.strftime('%Y%m%d_%H%M%S')}.mp3"
         try:
             music_gen.generate(cfg, desc, out, log, evidence_dir=folder(cfg))
-            add_to_library(cfg, out, kind, mood, desc); log(f"  music: new {mood} {kind} track added to the library")
+            add_to_library(cfg, out, kind, mood, desc); _count_grown(cfg)
+            log(f"  music: new {mood} {kind} track added to the library ({len(fit) + 1} in this mood)")
+            mark_used(cfg, out)
             return out
         except Exception as e:
-            log(f"  music: couldn't make a new {mood} track ({' '.join(str(e).split())[:150]}); using another from the library")
-    any_ = lib   # nothing fits and no new track: any track of this kind (yours included)
-    return folder(cfg) / rng.choice(any_)["file"] if any_ else None
+            log(f"  music: couldn't make a new {mood} track ({' '.join(str(e).split())[:150]}); using the library")
+    pool = fit or lib   # nothing fits and no new track: any track of this kind (yours included)
+    if not pool: return None
+    _, used = _used(cfg)
+    at = lambda x: float((used.get(x["file"]) or {}).get("at", 0))
+    oldest = min(at(x) for x in pool)
+    pick = rng.choice([x for x in pool if at(x) == oldest])   # the least recently used (ties: random)
+    if len(pool) > 1: log(f"  music: {pick['file']} ({len(pool)} {mood} {kind} tracks; least recently used)")
+    mark_used(cfg, folder(cfg) / pick["file"])
+    return folder(cfg) / pick["file"]
 
 
 def speech_spans(timeline):

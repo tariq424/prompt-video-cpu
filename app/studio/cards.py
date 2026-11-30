@@ -1,0 +1,103 @@
+"""Opening title card and closing end card for explainers (owner, 2026-11-29: "there used to be a hook at the start ... end cards";
+the design follows the Flow factory's cards.py, kept self-contained here).
+
+  title_card: the title over the hook's FIRST PICTURE, blurred and darkened (a gold rule under it) - on screen ~3 s, then the
+              hook's pictures take over while the hook is still being spoken (it used to be a black card over the whole hook)
+  end_card:   the title and a Subscribe pill on the left over the last picture, blurred; the right half stays clear for
+              YouTube's end-screen elements
+Faceless channel: no person's or owner's name is ever drawn on a card."""
+import os
+import subprocess
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+W, H = 1920, 1080
+FONTS = ["C:/Windows/Fonts/georgiab.ttf", "C:/Windows/Fonts/arialbd.ttf", "C:/Windows/Fonts/segoeuib.ttf",
+         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]
+
+
+def _font(size):
+    for f in FONTS:
+        if os.path.exists(f):
+            return ImageFont.truetype(f, size)
+    return ImageFont.load_default()
+
+
+def _wrap(d, text, font, width):
+    words, lines, cur = str(text or "").split(), [], ""
+    for w in words:
+        t = (cur + " " + w).strip()
+        if d.textlength(t, font=font) <= width: cur = t
+        else:
+            if cur: lines.append(cur)
+            cur = w
+    return lines + [cur] if cur else lines
+
+
+def frame_of(path, at=1.0):
+    """A still for a card: the picture itself, or one frame of a clip (written next to it as <stem>_card.jpg). -> Path or None."""
+    p = Path(path) if path else None
+    if not p or not p.is_file(): return None
+    if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"): return p
+    out = p.with_name(p.stem + "_card.jpg")
+    try:
+        from . import media
+        ff = media._bin("ffmpeg")
+    except Exception:
+        ff = "ffmpeg"
+    subprocess.run([ff, "-y", "-v", "error", "-ss", str(at), "-i", str(p), "-frames:v", "1", str(out)], capture_output=True, timeout=60)
+    return out if out.is_file() else None
+
+
+def _bg(still):
+    if still and Path(still).is_file():
+        try:
+            im = Image.open(still).convert("RGB")
+            r = max(W / im.width, H / im.height)
+            im = im.resize((int(im.width * r + 1), int(im.height * r + 1)))
+            x, y = (im.width - W) // 2, (im.height - H) // 2
+            im = im.crop((x, y, x + W, y + H)).filter(ImageFilter.GaussianBlur(18))
+            return Image.blend(im, Image.new("RGB", (W, H), (8, 10, 14)), 0.55)
+        except Exception:
+            pass
+    return Image.new("RGB", (W, H), (14, 17, 22))
+
+
+def title_card(title, still, out, subtitle=""):
+    im = _bg(still)
+    d = ImageDraw.Draw(im)
+    f = _font(96); fs = _font(44)
+    lines = _wrap(d, title, f, W - 360)[:3]
+    sub = _wrap(d, subtitle, fs, W - 500)[:2] if subtitle else []
+    y = H // 2 - len(lines) * 60 - len(sub) * 30
+    for ln in lines:
+        d.text(((W - d.textlength(ln, font=f)) / 2, y), ln, font=f, fill=(244, 239, 230))
+        y += 120
+    d.line([(W // 2 - 120, y + 20), (W // 2 + 120, y + 20)], fill=(214, 180, 106), width=4)
+    y += 60
+    for ln in sub:
+        d.text(((W - d.textlength(ln, font=fs)) / 2, y), ln, font=fs, fill=(214, 180, 106))
+        y += 58
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
+    im.save(out, quality=94)
+    return Path(out)
+
+
+def end_card(title, still, out):
+    im = _bg(still)
+    d = ImageDraw.Draw(im)
+    x = 140
+    f1, f3 = _font(64), _font(52)
+    y = 300
+    for ln in _wrap(d, title, f1, W // 2 - 200)[:3]:
+        d.text((x, y), ln, font=f1, fill=(244, 239, 230))
+        y += 80
+    y += 40
+    label = "Subscribe"
+    tw = d.textlength(label, font=f3)
+    d.rounded_rectangle([x, y, x + tw + 90, y + 96], radius=48, fill=(204, 0, 0))
+    d.text((x + 45, y + 18), label, font=f3, fill=(255, 255, 255))
+    Path(out).parent.mkdir(parents=True, exist_ok=True)
+    im.save(out, quality=94)
+    return Path(out)

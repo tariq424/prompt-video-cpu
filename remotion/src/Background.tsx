@@ -84,7 +84,8 @@ const ShotInner: React.FC<{ bg: Bg; dur: number; seed: number }> = ({ bg, dur, s
   const p = Math.min(1, t / Math.max(dur, 0.1));
   const ease = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
   // first shot of a beat cuts in hard (a fade there dips to black between beats); later shots crossfade over the previous one
-  const fadeIn = bg.from === 0 || (bg as any).user ? 1 : interpolate(t, [0, 0.35], [0, 1], { extrapolateRight: "clamp" });   // your files: hard cuts
+  // your files and the shot cuts within a beat (app/studio/cutting.py, owner 2026-11-29): hard cuts
+  const fadeIn = bg.from === 0 || (bg as any).user || (bg as any).cut ? 1 : interpolate(t, [0, 0.35], [0, 1], { extrapolateRight: "clamp" });
   // your own file (fit-and-render): shown as it is - no push-in, pan or zoom unless you asked for motion (still === false)
   const hold = !!(bg as any).user && (bg as any).still !== false;
   const zz = (a: number, b: number) => (hold ? 1 : interpolate(p, [0, 1], [a, b]));
@@ -138,6 +139,8 @@ const ShotInner: React.FC<{ bg: Bg; dur: number; seed: number }> = ({ bg, dur, s
     const { seq: _drop, fit: _f, pos: _p, ...rest } = bg as any;
     return <ShotInner bg={{ ...rest, ...seq[i] } as Bg} dur={dur} seed={seed} />;
   }
+  // a punch-in angle of a landscape clip (cutting.py): fill the frame closer instead of showing it whole
+  if ((bg as any).punch && bg.type === "video" && bg.fit === "frame") return <ShotInner bg={{ ...(bg as any), fit: undefined } as Bg} dur={dur} seed={seed} />;
   if (bg.type === "video" && bg.fit === "frame") {
     // landscape clip shown whole, over a blurred enlarged copy of itself
     const z = zz(1.0, 1.03);
@@ -153,13 +156,16 @@ const ShotInner: React.FC<{ bg: Bg; dur: number; seed: number }> = ({ bg, dur, s
     );
   }
   if (bg.type === "video") {
-    const z = zz(1.0, 1.04);   // gentle: every % of zoom softens the picture
+    // punch (cutting.py): a second "angle" on the same clip - a closer crop on another part of the frame, drifting slowly
+    const pu = (bg as any).punch;
+    const z = pu ? interpolate(p, [0, 1], [pu.s, pu.s * 1.05]) : zz(1.0, 1.04);   // gentle: every % of zoom softens the picture
     // pos (app/studio/camera_moves.py reframe): where the crop sits across a wide clip in a tall frame - on the faces, not the middle
     const pos = (bg as any).pos;
+    const origin = pu ? `${(pu.x * 100).toFixed(1)}% ${(pu.y * 100).toFixed(1)}%` : pos != null ? `${(pos * 100).toFixed(1)}% 50%` : undefined;
     return (
       <AbsoluteFill style={{ opacity: fadeIn, overflow: "hidden" }}>
         <Vid bg={bg} style={{ width: "100%", height: "100%", objectFit: "cover", objectPosition: pos != null ? `${(pos * 100).toFixed(1)}% 50%` : undefined,
-          transformOrigin: pos != null ? `${(pos * 100).toFixed(1)}% 50%` : undefined, transform: `scale(${z})` }} />
+          transformOrigin: origin, transform: `scale(${z})` }} />
         <AbsoluteFill style={{ background: shade }} />
       </AbsoluteFill>
     );

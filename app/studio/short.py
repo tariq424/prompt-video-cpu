@@ -1398,6 +1398,9 @@ def build(job, plan, cfg, log):
     media.ff(*args, "-filter_complex", flt, "-map", "[out]", "-ar", 48000, pub / "voice.wav")
     data = {"audio": "voice.wav", "total": round(t, 3), "tag": plan.get("tag", ""), "beats": beats}
     (sd / "used.json").write_text(json.dumps(sorted(set(used)), indent=1), encoding="utf-8")
+    if cfg.get("shot_cuts", True):   # owner 2026-11-29: faster cuts in Shorts - stills get a new move every ~2.5 s, clips punch in
+        from . import cutting
+        cutting.split(data, float(cfg.get("shot_secs_short", 2.5)), lambda src: media.dur(pub / src) or 0, log)
     from .render_media import sanitize_timeline
     sanitize_timeline(data, pub, log)
     (pub / "teaser.json").write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")

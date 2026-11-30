@@ -41,11 +41,15 @@ MOVES = {
     "dolly":     (1.00, 0.58, "dolly"),    # push in with a sideways drift
     "hold":      (0.42, 0.36, "zoom"),     # tight, slow creep (viewfinder POV)
     "spin":      (0.76, 0.50, "spin"),     # overhead drone: rotate while descending
+    # owner 2026-11-29: the Flow factory's Blender shot list, as real perspective on the still (keystone), not flat zooms
+    "low-angle": (0.70, 0.64, "low"),      # camera low, pitched up: the top recedes, a slow rise toward the subject
+    "crane-down": (0.70, 0.66, "crane"),   # vertical move from the top of the picture to the bottom
+    "hero":      (0.74, 0.52, "hero"),     # low three-quarter hero: keystone + slight roll, pushing in
     # the subject is wider than the frame can hold (a 16:9 picture of a person in a 9:16 Short): the WHOLE picture over a blurred
     # copy of itself, a gentle push that never cuts into it (owner, 2026-11-17: a pan showed only his hands and tie)
     "whole":     (1.00, 0.94, "whole"),
 }
-ROTATION = ["wide", "push", "close", "pan-lr", "pull", "dolly", "tilt-down", "spin"]
+ROTATION = ["wide", "push", "low-angle", "pan-lr", "pull", "crane-down", "dolly", "hero", "tilt-down", "close", "spin"]   # 11: coprime with the 3-beat share pattern, so every move comes round
 # owner, 2026-11-17: "don't zoom so much that the subject is cropped ... zoom closer only for a close-up, and centred". The tight end
 # of every move is at least the subject's box plus this margin, centred on it; without a known subject a move zooms at most to
 # NO_SUBJECT_MIN of the frame (about 1.4x), centred.
@@ -114,6 +118,16 @@ def windows(move, n, img_w, img_h, W, H, focus=None, box=None):
                 fyp = fy * img_h
                 top = wh / 2 if not box else max(wh / 2, box[3] * img_h - wh / 2)   # start as high as keeps the subject whole
                 cy = top + p * (fyp - top) if fyp > top else top
+            elif kind == "crane":
+                cx = fx * img_w
+                top, bot = wh / 2, img_h - wh / 2
+                if box:   # never cut into the subject: travel only as far as keeps all of it in frame
+                    top, bot = max(top, box[3] * img_h - wh / 2), min(bot, box[1] * img_h + wh / 2)
+                    if top > bot: top = bot = fy * img_h
+                cy = top + p * (bot - top)
+            elif kind == "low":
+                cx, cy = fx * img_w, fy * img_h + (1 - p) * 0.12 * wh
+                if box: cy = min(cy, box[1] * img_h + wh / 2)   # the rise never starts below the subject's top
             elif kind == "dolly":
                 cx, cy = fx * img_w + (0.5 - p) * 0.08 * MW * (0.5 if box else 1.0), fy * img_h
             else:
@@ -125,10 +139,19 @@ def windows(move, n, img_w, img_h, W, H, focus=None, box=None):
                 x0, y0 = bx + (bw - ww) / 2, by + (bh - wh) / 2
             else:
                 x0, y0 = cx - ww / 2, cy - wh / 2
-        x0 = min(max(x0, 0.0), max(0.0, img_w - ww))
+        x0 = min(max(x0, 0.0), max(0.0, img_w - ww))   # the frame never shifts for the perspective (it would crop the subject):
         y0 = min(max(y0, 0.0), max(0.0, img_h - wh))
-        out.append((x0, y0, ww, -9.0 * p if kind == "spin" else 0.0))
+        ang = -9.0 * p if kind == "spin" else (-2.5 + 1.5 * p if kind == "hero" else 0.0)
+        out.append((x0, y0, ww, ang))
     return out
+
+
+def keystone(move, p):
+    """Perspective of a pitched-up camera (fraction of the window width the top edge reaches out on each side), at progress p."""
+    kind = MOVES.get(move, MOVES["push"])[2]
+    if kind == "low": return 0.14 - 0.09 * p
+    if kind == "hero": return 0.10 - 0.07 * p
+    return 0.0
 
 
 def master_size(iw, ih, W, H):
@@ -194,7 +217,18 @@ def render_framed(still, seconds, move, out_mp4, focus=None, size=(1920, 1080), 
                           stdin=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     err = b""
     try:
-        for x0, y0, ww, ang in windows(move, n, m.shape[1], m.shape[0], W, H, focus, box):
+        for i, (x0, y0, ww, ang) in enumerate(windows(move, n, m.shape[1], m.shape[0], W, H, focus, box)):
+            kk = keystone(move, ease(i / max(1, n - 1)))
+            kk = max(0.0, min(kk, x0 / ww, (m.shape[1] - x0 - ww) / ww))   # less perspective near the picture's edge, never a shift
+            if kk > 0.005:   # real perspective: a trapezoid of the picture (wider at the top) onto the frame
+                wh = ww * H / W
+                src = np.float32([[x0 - kk * ww, y0], [x0 + ww + kk * ww, y0], [x0 + ww, y0 + wh], [x0, y0 + wh]])
+                P = cv2.getPerspectiveTransform(src, np.float32([[0, 0], [W, 0], [W, H], [0, H]]))
+                if ang:
+                    R = np.vstack([cv2.getRotationMatrix2D((W / 2, H / 2), ang, 1.0), [0, 0, 1]])
+                    P = R @ P
+                frame = cv2.warpPerspective(m, P, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+                ff.stdin.write(frame.tobytes()); continue
             s = W / ww                              # master px -> output px
             M = np.float32([[s, 0, -x0 * s], [0, s, -y0 * s]])
             if ang:
@@ -475,7 +509,7 @@ def framed_copy(data, root, cfg, log=print, stop=lambda: False, roots=None):
         rel = f"framed/{h}.mp4"
         jobs.append((img, secs, move, broot / rel, focus, box))
         nb = {"type": "video", "src": rel, "framed": True, "move": move, "rate": 1.0, "from": bg.get("from", 0)}
-        for x in ("slot", "inset", "tag"):
+        for x in ("slot", "inset", "tag", "cut"):
             if x in bg: nb[x] = bg[x]
         ob["bgs"][ob["bgs"].index(obg)] = nb
         prev = move; k += 1
@@ -500,7 +534,7 @@ def framed_copy(data, root, cfg, log=print, stop=lambda: False, roots=None):
             ob["bgs"][ob["bgs"].index(obg)] = json.loads(json.dumps(bg))
     before = None
     for _, obg, _, _ in _shots(out):
-        if obg.get("framed") and before is not None and before.get("framed"): obg["xf"] = True
+        if obg.get("framed") and before is not None and before.get("framed") and not obg.get("cut"): obg["xf"] = True
         before = obg
     if cfg.get("reframe", True):   # wide clips aimed at their subject in a tall frame; speaker insets that show a face (reframe.py)
         from . import reframe

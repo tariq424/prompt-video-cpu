@@ -37,12 +37,38 @@ VOICE_MENU = {
     "af_heart": {"sound": "warm, rich female", "for": "science, technology, AI, the future, health, human interest, education, nature", "pace": 1.073},
     "af_bella": {"sound": "bright, light female (thin low end)", "for": "lifestyle, travel, upbeat consumer topics", "pace": 1.072},
     "af_sarah": {"sound": "calm, measured female", "for": "finance, economy, history, explainers", "pace": 1.095},
+    # owner 2026-11-29: the VoiceStudio narrators (VoxCPM2 clones made for the Newsroom; local, free), read through VoiceStudio's
+    # API. If VoiceStudio can't read it, the WHOLE narration is read by the Kokoro stand-in (never two narrators in one video)
+    "vs_anchor_bass": {"sound": "deep, resonant, grave male with gravitas (cloned narrator)",
+                       "for": "history, religion, ancient mysteries, war, epic and historic stories",
+                       "pace": 0.96, "profile": "Newsroom Anchor Bass", "kokoro": "am_fenrir"},
+    "vs_anchor_m": {"sound": "authoritative male news anchor (cloned narrator)",
+                    "for": "hard news, business, politics, aviation, technology",
+                    "pace": 0.98, "profile": "Newsroom Anchor M", "kokoro": "am_michael"},
+    "vs_anchor_f": {"sound": "warm, empathetic female anchor (cloned narrator)",
+                    "for": "human stories, health, victims, culture, society",
+                    "pace": 1.0, "profile": "Newsroom Anchor F", "kokoro": "af_heart"},
 }
 PICK = """Pick the narrator voice that best suits this video's subject and tone. Voices:
 {menu}
 Video title: "{title}"
 Opening of the source: "{text}"
+Recently used narrators (prefer a different one when another suits the subject just as well): {recent}
 Reply with JSON only: {{"voice": "<one id from the list>", "why": "a few words"}}"""
+
+
+def recent_voices(cfg, n=3):
+    """The narrators of the last n jobs (newest first), for rotation."""
+    try:
+        jd = Path(cfg.get("jobs_dir") or "")
+        out = []
+        for d in sorted((x for x in jd.iterdir() if (x / "state.json").is_file()), key=lambda x: x.name, reverse=True)[:12]:
+            v = json.loads((d / "state.json").read_text(encoding="utf-8")).get("kokoro_voice")
+            if v: out.append(v)
+            if len(out) >= n: break
+        return out
+    except Exception:
+        return []
 
 
 def pick_voice(cfg, title, text, log=print):
@@ -56,7 +82,8 @@ def pick_voice(cfg, title, text, log=print):
         from .llm import LLM
         with LLM(cfg, log, lambda: False) as llm:
             j = llm.chat_json("You are a careful video producer. Reply with JSON only.",
-                              PICK.format(menu=menu, title=str(title or "")[:200].replace('"', "'"), text=str(text or "")[:1500].replace('"', "'")),
+                              PICK.format(menu=menu, title=str(title or "")[:200].replace('"', "'"), text=str(text or "")[:1500].replace('"', "'"),
+                                          recent=", ".join(recent_voices(cfg)) or "none"),
                               max_tokens=80)
         v = str(j.get("voice") or "").strip()
         if v in allowed:
@@ -82,6 +109,8 @@ def try_kokoro(cfg, items, log, tag, stop):
     try:
         if engine(cfg) in ("my_original", "my_american"):
             cloned_batch(cfg, items, log, tag, stop)
+        elif (VOICE_MENU.get(cfg.get("kokoro_voice") or "") or {}).get("profile"):
+            studio_voice_batch(cfg, items, log, tag, stop)
         else:
             kokoro_batch(cfg, items, log, tag, stop)
         return True
@@ -193,6 +222,7 @@ def kokoro_batch(cfg, items, log, tag="voice", stop=lambda: False):
     if why: raise RuntimeError(f"tts_engine is kokoro but {why}")
     if stop(): raise RuntimeError("cancelled")
     voice = cfg.get("kokoro_voice") or DEFAULT_VOICE
+    voice = (VOICE_MENU.get(voice) or {}).get("kokoro", voice)   # a VoiceStudio narrator read here: its Kokoro stand-in
     req = {"voice": voice, "lang": lang_of(voice), "speed": float(cfg.get("kokoro_speed", 1.0) or 1.0) * voice_speed(voice),
            "device": cfg.get("kokoro_device", ""), "items": [{"text": t, "out": str(o.with_suffix(".k24.wav"))} for t, o in todo]}
     with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8") as f:
@@ -436,6 +466,23 @@ def _takes(text, limit=3800):
         cur += sent
     if cur.strip(): out.append(cur.strip())
     return out
+
+
+def studio_voice_batch(cfg, items, log, tag="voice", stop=lambda: False):
+    """A VoiceStudio narrator from VOICE_MENU (its profile). Any failure -> every part is read again by its Kokoro stand-in, so
+    the video never mixes two narrators."""
+    v = VOICE_MENU[cfg["kokoro_voice"]]
+    vcfg = dict(cfg, tts_engine="my_original", voicestudio_profile=v["profile"])
+    try:
+        why = cloned_ready(vcfg)
+        if why: raise RuntimeError(why)
+        cloned_batch(vcfg, items, log, tag, stop)
+        log(f"  {tag}: read by the VoiceStudio narrator {v['profile']}")
+    except Exception as e:
+        if str(e) == "cancelled": raise
+        for _, o in items: Path(o).unlink(missing_ok=True)
+        log(f"  {tag}: VoiceStudio narrator {v['profile']} unavailable ({str(e)[:150]}); the whole narration is read by {v['kokoro']}")
+        kokoro_batch(dict(cfg, kokoro_voice=v["kokoro"]), items, log, tag, stop)
 
 
 def cloned_batch(cfg, items, log, tag="voice", stop=lambda: False):
