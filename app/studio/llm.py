@@ -77,7 +77,10 @@ class LLM:
         import anthropic
         if self.provider in ("zai", "deepseek"):
             p = self.provider
-            c = anthropic.Anthropic(api_key=self.cfg[p + "_api_key"], base_url=self.cfg[p + "_base_url"])
+            # 2026-11-30: a stalled stream hung a STAGE beat for 6 min (no bytes, default 10 min read timeout); a reply that
+            # stops arriving for llm_read_timeout_s fails and is retried. A long answer that keeps streaming is not cut.
+            c = anthropic.Anthropic(api_key=self.cfg[p + "_api_key"], base_url=self.cfg[p + "_base_url"], max_retries=1,
+                                    timeout=float(self.cfg.get("llm_read_timeout_s", 120)))
             model = self.cfg[p + "_model"]
         else:
             c = anthropic.Anthropic(api_key=self.cfg["anthropic_api_key"]); model = self.cfg["script_model"]

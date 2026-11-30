@@ -8,7 +8,9 @@ from studio import stage_rung as sr
 
 
 def test_style_cards_pick_by_the_beat():
-    assert sr.pick_style("money flows through the payment network") == "glass-and-light"
+    # owner 2026-11-30: glassware only for beats really about liquids ("hijack signal" became labelled beakers)
+    assert sr.pick_style("pour the chemical into the liquid") == "glass-and-light"
+    assert sr.pick_style("money flows through the payment network") == "paper-popup"
     assert sr.pick_style("first the farm, then the factory, finally the shop") == "paper-popup"
     assert sr.pick_style("a quiet moment") == sr.DEFAULT_STYLE
     assert sr.pick_style("first then finally", {"stage_style": "glass-and-light"}) == "glass-and-light"

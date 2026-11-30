@@ -18,10 +18,21 @@ import re
 from pathlib import Path
 
 ASK = """You write a FACT SHEET for the picture team of a news video. Every picture they make must stay true to it.
-Use ONLY what the script and the source notes state or clearly imply (he/his = a man). Never guess a nationality, sex or model.
+Order of trust (owner, 2026-11-30: the first video said the pilots were Ukrainian and Russian; later reporting and our own
+fact-checked script said Indian and Omani, from Muscat - the pictures must follow the later, checked facts):
+  1. the LATEST verified reporting on this story (search the web for it: the people's nationality / origin, the exact
+     vehicle or aircraft model and livery, what happened in the end);
+  2. our script (already fact-checked against later reporting);
+  3. the story's subjects list;
+  4. the original source video, which may be early, wrong or a rough machine transcript.
+When they disagree, the higher one wins. Never guess a nationality, sex or model nobody states (he/his = a man).
+
+Story: {title}
 
 Script:
 {script}
+
+Story subjects (names, vehicles, places): {subjects}
 
 Source notes (the original video's transcript, possibly a rough machine transcript in another language):
 {source}
@@ -30,6 +41,8 @@ Reply with JSON only:
 {{"cast": [{{"role": "captain", "sex": "man|woman|unknown", "origin": "nationality or ethnicity as the source states it, else ''",
             "look": "age, uniform or clothing if stated, else ''"}}],
   "count_people": "how many people are central to the story, e.g. 'two pilots' (or '')",
+  "looks": "one line for a picture maker on how the central people look, from their origin, e.g. 'the captain is an Indian
+            man and the first officer an Omani man, both in flydubai pilot uniforms' (or '')",
   "vehicles": ["exact make, model and livery (e.g. 'flydubai Boeing 737-800, white with a blue and orange tail')"],
   "interiors": ["what the inside looks like when shown (e.g. 'a Boeing 737 flight deck: two control yokes, not side-sticks')"],
   "places": ["where it happens"],
@@ -67,6 +80,19 @@ def _source(job):
     return "\n".join(parts)[:7000]
 
 
+def _title(job):
+    try: return str(json.loads((Path(job) / "state.json").read_text(encoding="utf-8")).get("title") or "")
+    except (OSError, ValueError): return ""
+
+
+def _subjects(job):
+    try:
+        ents = json.loads((Path(job) / "entities.json").read_text(encoding="utf-8")) or []
+        return "; ".join(f"{e.get('name')} ({e.get('kind')})" for e in ents if e.get("name"))[:800]
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
 def _clean(j):
     if not isinstance(j, dict): return {}
     out = {}
@@ -79,7 +105,7 @@ def _clean(j):
         v = j.get(k) or []
         if isinstance(v, str): v = [v]
         out[k] = [re.sub(r"\s+", " ", str(x)).strip()[:140] for x in v if str(x).strip()][:8]
-    for k in ("outcome", "count_people"):
+    for k in ("outcome", "count_people", "looks"):
         out[k] = re.sub(r"\s+", " ", str(j.get(k) or "")).strip()[:320]
     return out
 
@@ -101,9 +127,15 @@ def load(cfg, job, log=print):
     if not script and not source: return {}
     try:
         from .llm import LLM
+        ask = ASK.format(script=script or "(not written yet)", source=source or "(none)", title=_title(job) or "(untitled)",
+                         subjects=_subjects(job) or "(none)")
         with LLM(cfg, log, lambda: False) as llm:
-            j = llm.chat_json("You are a careful fact checker. Reply with JSON only.",
-                              ASK.format(script=script or "(not written yet)", source=source or "(none)"), max_tokens=900)
+            try:   # the latest reporting first (DeepSeek's own web search); without it, the script and source alone
+                j = llm.chat_json("You are a careful fact checker. Reply with JSON only.", ask, max_tokens=1200,
+                                  web=(cfg or {}).get("story_facts_web", True) and llm.provider == "deepseek")
+            except Exception as e:
+                log(f"  story facts: web check unavailable ({str(e)[:80]}); from the script and source only")
+                j = llm.chat_json("You are a careful fact checker. Reply with JSON only.", ask, max_tokens=1200)
         facts = _clean(j)
     except Exception as e:
         log(f"  story facts: not made ({str(e)[:100]}); pictures use their own line only")
@@ -129,6 +161,7 @@ def line_of(facts):
         desc = " ".join(x for x in (c.get("origin", ""), sex) if x).strip()
         look = f", {c['look']}" if c.get("look") else ""
         if c.get("role"): who.append(f"{c['role']}: {desc or 'as the source shows'}{look}")
+    if facts.get("looks"): bits.append("Looks: " + facts["looks"].rstrip(".") + ".")
     if facts.get("count_people"): bits.append(f"People: {facts['count_people']}" + (f" ({'; '.join(who)})" if who else "") + ".")
     elif who: bits.append("People: " + "; ".join(who) + ".")
     if facts.get("vehicles"): bits.append("Vehicle: " + "; ".join(facts["vehicles"]) + ".")
@@ -154,3 +187,40 @@ def with_facts(cfg, job, log=print):
     if (cfg or {}).get("story_facts"): return cfg
     s = line(cfg, job, log)
     return dict(cfg, story_facts=s) if s else cfg
+
+
+SHOT = """Write the prompt for ONE photorealistic picture that plays under this line of a news video.
+Line: "{vo}"
+Story facts (the picture must obey them): {facts}
+Rules:
+- Show the concrete, literal thing the line is about, in the story's real setting (e.g. the flydubai Boeing 737 on the
+  tarmac at Tabuk, the two pilots in flydubai uniforms on the 737 flight deck). For an opinion or a joke, show the real thing
+  it is about, never a metaphor, a stand-in prop or a symbolic scene.
+- People of the story look exactly as the facts say (origin, sex, uniform); vehicles are the exact model and livery named.
+- Nothing listed under "Never show". No text, letters, logos, flags or brand names in the picture.
+- 40 to 70 words: subject, setting, light, camera angle.
+Reply with JSON only: {{"prompt": "..."}}"""
+_SHOTS = {}
+
+
+def shot_prompt(cfg, vo, log=print):
+    """owner 2026-11-30: "Narrative to prompt translation needs better context ... keep the narration but make better prompts
+    for accurate media". The raw narration (cut mid-sentence) was pasted into the image prompt; the picture service guessed.
+    -> a written shot description from the line and the story facts, or "" (the caller then uses the line itself)."""
+    facts = (cfg or {}).get("story_facts") or ""
+    vo = " ".join(str(vo or "").split())[:900]
+    if not facts or not vo or not (cfg or {}).get("shot_prompts_on", True):
+        return ""
+    key = (vo, facts[:300])
+    if key not in _SHOTS:
+        try:
+            from .llm import LLM
+            with LLM(cfg, log, lambda: False) as llm:
+                j = llm.chat_json("You write precise prompts for a photo generator. Reply with JSON only.",
+                                  SHOT.format(vo=vo.replace('"', "'"), facts=facts[:1200]), max_tokens=300)
+            p = " ".join(str(j.get("prompt") or "").split())
+            _SHOTS[key] = p if len(p.split()) >= 12 else ""
+        except Exception as e:
+            log(f"  shot prompt: not written ({str(e)[:80]}); the line itself is used")
+            _SHOTS[key] = ""
+    return _SHOTS[key]

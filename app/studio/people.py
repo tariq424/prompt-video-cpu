@@ -159,10 +159,22 @@ def names(text, ents):
         parts = [w for w in re.sub(r"[^a-z0-9 ]+", " ", nm.lower()).split() if len(w) > 2]
         # a script names someone in full once, then by first name ("Nia figured..."): a capitalised first name counts when no
         # other person in the story shares it (Nov 8 smoke test)
+        # a role, not a name ("Ukrainian pilot", "the captain"): only the whole phrase counts, never its last word - "pilot"
+        # matched every line about the pilots and put a Ukrainian and a Russian into each picture (Flydubai, 2026-11-30)
+        if is_role(nm):
+            if f" {' '.join(parts)} " in low and nm not in out: out.append(nm)
+            continue
         first = nm.split()[0] if len(nm.split()) > 1 and len(nm.split()[0]) > 2 else ""
         by_first = bool(first) and firsts.count(first.lower()) == 1 and bool(re.search(rf"\b{re.escape(first)}\b", str(text or "")))
         if parts and (f" {' '.join(parts)} " in low or f" {parts[-1]} " in low or by_first) and nm not in out: out.append(nm)
     return out
+
+
+def is_role(name):
+    """A description of someone ("Ukrainian pilot", "co-pilot", "the captain"), not a person's name: a word after the first is
+    lower case, or it is one word."""
+    w = str(name or "").split()
+    return len(w) < 2 or any(x[:1].islower() for x in w[1:])
 
 
 def with_people(sec, sd=None, ents=None):

@@ -185,15 +185,19 @@ def timed(call, secs, name, log, label):
     if not secs or secs <= 0:
         return call(), None
     box = {}
+    from . import gpu_lock
+    owner = threading.get_ident() if gpu_lock.held_by_me() else None
 
     def work():
         tid = threading.get_ident()
         with _WLOCK: _WATCH[tid] = []
+        if owner is not None: gpu_lock.lend_to_me(owner)   # the walk holds the GPU; this attempt shares it
         try:
             box["r"] = call()
         except BaseException as e:   # handed to the caller
             box["e"] = e
         finally:
+            gpu_lock.unlend()
             with _WLOCK:
                 _WATCH.pop(tid, None); _ABANDONED.discard(tid)
 

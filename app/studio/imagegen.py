@@ -499,8 +499,14 @@ def _session_chatgpt(cfg, image, aspect, vo, out, timeout, log, evidence, extras
                           f"use a fresh composition. {shape} {rules}")
                 log(f"  chatgpt: screenshot attached ({Path(image).name}); asking for an image of that scene")
             else:
-                prompt = f"Create an image that illustrates this narration: {vo[:900]} {shape} {rules}"
-                log("  chatgpt: asking for an image from the narration")
+                from . import story_facts
+                shot = story_facts.shot_prompt(cfg, vo, log)   # owner 2026-11-30: a written shot from the line + the story facts
+                if shot:
+                    prompt = f"Create this photograph: {shot} {shape} {rules}"
+                    log(f"  chatgpt: asking for a written shot: {shot[:140]}")
+                else:
+                    prompt = f"Create an image that illustrates this narration: {vo[:900]} {shape} {rules}"
+                    log("  chatgpt: asking for an image from the narration")
             before = set(_big_images(page))
             box.click(); page.keyboard.insert_text(prompt); page.wait_for_timeout(600); page.keyboard.press("Enter")
             src = _wait_chatgpt(page, before, timeout, step)
@@ -982,6 +988,8 @@ def generate_many(cfg, sd, sec, key, log, aspect="9:16", image=None, count=1):
     from . import people
     sec = people.with_people(sec, sd); _PPL["now"] = list(sec.get("people") or [])
     _PPL["facts"] = cfg.get("story_facts") or ""
+    if _PPL["facts"]:   # the fact sheet says who they are; "Ukrainian pilot" from an early source must not override it
+        _PPL["now"] = [p for p in _PPL["now"] if not people.is_role(p)]
     _PPL["snap"] = bool(image and Path(str(image)).is_file())   # described from a real frame: any person in it is real (sketch)
     if _PPL["snap"] and _PPL["now"]: people.learn_look(cfg, sd, sec, image, None, log)   # one look per person, from a real frame
     order = [x for x in (cfg.get("imagegen_providers") or PROVIDERS) if x in PROVIDERS] or ["gemini"]

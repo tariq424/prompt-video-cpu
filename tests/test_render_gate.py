@@ -186,3 +186,50 @@ def test_someone_elses_clip_is_credited_and_the_owners_footage_is_not(tmp_path):
     assert source_visuals.side_credit(tmp_path) == "Clip: Haqeeqat TV - Science & Health · YouTube"
     (tmp_path / "src" / "meta.json").write_text(json.dumps(dict(meta, own_footage=True)), encoding="utf-8")
     assert source_visuals.side_credit(tmp_path) == ""
+
+
+# ------------------------------------------------------------------ context (owner, 2026-11-30, second Flydubai review)
+def test_a_role_entity_no_longer_matches_every_pilot_line():
+    from studio import people
+    ents = [{"name": "Ukrainian pilot", "kind": "person"}, {"name": "Russian pilot", "kind": "person"},
+            {"name": "Jose Escalante", "kind": "person"}]
+    assert people.is_role("Ukrainian pilot") and not people.is_role("Jose Escalante")
+    assert people.names("the co-pilot attacked the captain; both pilots were hurt", ents) == []
+    assert people.names("Escalante owns a hotel", ents) == ["Jose Escalante"]
+
+
+def test_the_stage_scene_writer_gets_the_story_context():
+    from studio import stage_rung
+    s = stage_rung.context_block({"story_facts": "Vehicle: flydubai Boeing 737-800."})
+    assert "flydubai Boeing 737-800" in s and "never stand-in props" in s
+    assert stage_rung.pick_style("a suspected hijack signal and the system", {}) == "paper-popup"
+    assert stage_rung.pick_style("pour the chemical into the liquid", {}) == "glass-and-light"
+
+
+def test_the_text_wall_commentary_templates_are_off(tmp_path):
+    from studio import director
+    clip, why = director.template_clip({"cfg": {"stage_on": False}, "prompt": "the aircraft at", "work": tmp_path, "slot_id": "b1",
+                                        "log": print}, "unreal")
+    assert clip is None and "off" in why
+
+
+def test_a_fired_rung_drops_an_older_picture(tmp_path):
+    v = {"id": "s5_2", "picture": "stills/s5_2_pic.jpg"}
+    clip = tmp_path / "c.mp4"; clip.write_bytes(b"x")
+    rung_walk._apply_motion({"visual": v, "job": tmp_path}, clip, "BLENDER")
+    assert "picture" not in v
+
+
+def test_a_rung_attempt_shares_the_gpu_the_walk_already_holds(tmp_path, monkeypatch):
+    """The STAGE rung ran out its 6 min budget twice waiting on its own process's GPU lock (seaweed job, 2026-11-30)."""
+    from studio import gpu_lock
+    monkeypatch.setenv("GPU_LOCK_FILE", str(tmp_path / "gpu.lock"))
+    def attempt():
+        with gpu_lock.holder("STAGE scene b0"):
+            return "fired", "drawn", None
+    with gpu_lock.holder("the walk"):
+        t0 = time.time()
+        r, runaway = rung_guard.timed(attempt, 5, "blender", print, "  b0: ")
+        assert runaway is None and r[0] == "fired" and time.time() - t0 < 3
+        assert gpu_lock.held_by_me()
+    assert not gpu_lock.held_by_me()

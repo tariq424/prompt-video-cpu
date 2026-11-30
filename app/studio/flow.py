@@ -65,7 +65,10 @@ def visual_prompt(cfg, sec, log):
         from .llm import LLM
         with LLM(dict(cfg), log, lambda: False) as llm:
             j = llm.chat_json("You write prompts for AI video generators. Reply with JSON only.",
-                              PROMPT.format(vo=str(sec.get("vo", ""))[:600].replace('"', "'"), hint=hint) + _style(cfg), max_tokens=300,
+                              PROMPT.format(vo=str(sec.get("vo", ""))[:600].replace('"', "'"), hint=hint) + _style(cfg)
+                              + (f"\nStory facts the prompt must obey (the people's origin and uniforms, the vehicle's exact model and "
+                                 f"livery, nothing under Never show; show the line's literal subject, never a metaphor): {cfg['story_facts'][:900]}"
+                                 if cfg.get("story_facts") else ""), max_tokens=300,
                               check=lambda j: None if len(str(j.get("prompt") or "").split()) >= 8 else (_ for _ in ()).throw(ValueError("prompt too short")))
         return str(j["prompt"]).strip()[:600]
     except Exception as e:

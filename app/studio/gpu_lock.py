@@ -17,6 +17,22 @@ else:
 
 _rl = threading.RLock()          # in-process: one owning thread at a time, re-entrant
 _fh = None; _owner = None; _depth = 0; _desc = ""; _since = 0.0
+# 2026-11-30: a rung attempt runs in a worker thread (rung_guard time budget) while the walk's own thread already holds the GPU.
+# The worker borrows that hold: its nested holder() is a no-op instead of waiting on its own process forever (STAGE runaways).
+_lent = {}   # worker thread id -> owner thread id
+
+
+def lend_to_me(owner_tid):
+    _lent[threading.get_ident()] = owner_tid
+
+
+def unlend():
+    _lent.pop(threading.get_ident(), None)
+
+
+def _borrowed():
+    o = _lent.get(threading.get_ident())
+    return o is not None and o == _owner
 
 
 def lock_path():
@@ -79,6 +95,7 @@ def acquire(desc="gpu", timeout=None, poll=0.5, on_wait=None):
     """Take the GPU. Blocks (polling) until free, or returns False after `timeout` seconds.
     on_wait(holder_meta) is called once when we first have to wait (for 'Waiting: GPU busy' messages)."""
     global _fh, _owner, _depth, _desc, _since
+    if _borrowed(): return True
     t0 = time.time()
     if not _rl.acquire(timeout=-1 if timeout is None else timeout): return False
     try:
@@ -103,7 +120,7 @@ def acquire(desc="gpu", timeout=None, poll=0.5, on_wait=None):
 def release():
     """Release one level; the OS lock is dropped when the outermost holder releases. Only the owner thread may."""
     global _fh, _owner, _depth, _desc, _since
-    if _owner != threading.get_ident(): return False
+    if _owner != threading.get_ident(): return _borrowed()
     _depth -= 1
     if _depth <= 0:
         fh = _fh
@@ -118,7 +135,7 @@ def release():
 
 
 def held_by_me():
-    return _owner == threading.get_ident()
+    return _owner == threading.get_ident() or _borrowed()
 
 
 def status():

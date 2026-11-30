@@ -29,7 +29,8 @@ CARDS = {
     "glass-and-light": {
         "template": "glass-beat",
         "best_for": "flows, transformations and mixing: data or money moving, chemistry, energy, how a system processes something, technology",
-        "words": r"\b(data|flow|pour|mix|layer|liquid|chemical|energy|money|signal|process(es|ing)?|pipeline|network|ai|model|code|system|cloud|chip|power|fuel|blood|water)\b",
+        # owner 2026-11-30: only beats really about liquids and mixing - "hijack signal" became labelled beakers
+        "words": r"\b(pour(s|ed|ing)?|mix(es|ed|ing)?|liquid|chemical|chemistry|fluid|lab|laboratory|acid|solution|dissolv\w*|blood|beaker)\b",
     },
     "paper-popup": {
         "template": "paper-beat",
@@ -46,6 +47,18 @@ BACKDROPS = ["plain", "field", "tiles", "sky", "grid"]
 def template_for(style):
     t = CARDS.get(style, {}).get("template", FALLBACK_TEMPLATE)
     return t if (KIT / "templates" / f"{t}.js").exists() else FALLBACK_TEMPLATE
+
+
+def context_block(cfg):
+    """owner 2026-11-30: "use proper context template for .js" - every scene the AI fills in knows what the story is about
+    and draws the story's own things, never a stand-in."""
+    facts = (cfg or {}).get("story_facts") or ""
+    if not facts:
+        return ("\nCONTEXT: draw only things the narration names, literally; never stand-in props or metaphors "
+                "(beakers, jars, books) for an event.")
+    return (f"\nCONTEXT (the story's facts; every card, icon and label must fit them): {facts[:900]}\n"
+            "Draw the story's OWN things (its vehicle, places, people, route, timeline), never stand-in props or metaphors "
+            "(beakers, jars, scales, books) for an event, and never a different vehicle than the facts name.")
 
 
 def pick_style(prompt, cfg=None):
@@ -209,7 +222,7 @@ def render(cfg, prompt, narration, out_mp4, width=1920, height=1080, duration=6.
                 try:
                     from .llm import LLM
                     with LLM(cfg, log) as llm:
-                        acontent = filler["clean"](parse_json(llm.chat(filler["system"], f"Narration: {narration}\nVisual idea: {prompt}",
+                        acontent = filler["clean"](parse_json(llm.chat(filler["system"], f"Narration: {narration}\nVisual idea: {prompt}" + context_block(cfg),
                                                                        max_tokens=1200)), f"{prompt}\n{narration}")
                     atlas = (filler, acontent); tpl = "atlas:" + filler["style"]
                 except Exception as e:
@@ -220,7 +233,7 @@ def render(cfg, prompt, narration, out_mp4, width=1920, height=1080, duration=6.
             content = dict(profile)
         else:
             from .llm import LLM
-            user = f"Visual idea: {prompt}\nNarration heard over it: {narration}"
+            user = f"Visual idea: {prompt}\nNarration heard over it: {narration}" + context_block(cfg)
             with LLM(cfg, log) as llm:
                 if tpl == "glass-beat":
                     content = clean_glass(parse_json(llm.chat(_glass_system(duration), user, max_tokens=1200)), duration)

@@ -200,6 +200,7 @@ def _apply_motion(ctx, clip, tag):
     if v is not None:
         v["type"] = "motion"
         v.pop("g", None)
+        v.pop("picture", None)   # a still kept by an earlier attempt or run is not this rung's picture (s5_2, 2026-11-30)
         v["tag"] = tag
 
 
@@ -211,6 +212,7 @@ def _apply_card(ctx):
         return
     text = " ".join((ctx.get("prompt") or ctx.get("section_vo") or "").split()[:12]) or "..."
     v["type"] = "motion"
+    v.pop("picture", None)
     v["g"] = {"kind": "headline", "kicker": "", "text": text, "sub": ""}
     v["tag"] = "HEADLINE"
 

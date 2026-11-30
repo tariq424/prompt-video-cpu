@@ -167,11 +167,20 @@ def template_clip(ctx, name):
                                  ctx.get("duration", 6.0), ctx["log"], ctx["slot_id"], ctx["work"])
         if clip:
             return clip, f"STAGE scene ({stage_rung.pick_style(prompt, cfg)}) for this beat"
+    if not cfg.get("commentary_templates_on", False):
+        # owner 2026-11-30: "the textual zoom has to stop" - the static commentary templates (T_DataWall and the Blender
+        # wall) blow up the beat's own words on a still; the walk goes on to a rung that shows something
+        return None, "text-wall commentary templates are off (they only blow up the narration's words)"
     if name == "unreal":
         clip = unreal_mrq.render_beat(spec, dest, cfg=cfg, log=ctx["log"])
     else:
         clip = blender_templates.render_beat(spec, dest, cfg=cfg, log=ctx["log"])
     return clip, f"{spec['template']} commentary illustration"
+
+
+def _src_video(job):
+    from . import render
+    return render._source_video(job)
 
 
 def short_fallback(job, plan, cfg, wg, log, stop, dbg=None):
@@ -196,7 +205,8 @@ def short_fallback(job, plan, cfg, wg, log, stop, dbg=None):
         visual = {"id": "director_" + bid, "type": "motion", "prompt": section.get("still_prompt") or vo}
         ctx = {"cfg": cfg, "job": job, "visual": visual, "prompt": vo, "section_vo": vo,
                "log": log, "wg": wg, "stop": stop, "slot_id": bid, "work": work,
-               "director": True, "width": 1080, "height": 1920, "duration": timings[bid]["dur"]}
+               "director": True, "width": 1080, "height": 1920, "duration": timings[bid]["dur"],
+               "src_mp4": _src_video(job)}   # 2026-11-30: the Meta chain's snapshot (it read a missing none.mp4 and went off)
         ctx["render_unreal"] = lambda c: template_clip(c, "unreal")
         selected, attempts = {}, []
         def attempt(name):

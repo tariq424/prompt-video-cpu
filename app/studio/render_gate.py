@@ -26,8 +26,9 @@ Answer with JSON only:
   scene, a person, an object or a chart. A chart, map or diagram with labels is NOT mostly text.,
  "cut_text": true if big words run off the frame's edges, cut in the middle (a zoomed-in fragment of a sentence),
  "collage": true if the frame is several separate pictures stacked or in a grid (panels, a comic page, a contact sheet),
- "seen": "one sentence: what the frame shows - the people (how many, men or women, how they look), vehicles, damage,
-  wreckage, fire, the place",
+ "seen": "one or two sentences: what the frame shows - the people (how many, men or women, apparent origin or ethnicity,
+  clothing, uniforms, flags or badges), vehicles (airliner or military/fighter jet, airline colours, make if visible), damage,
+  wreckage, fire, hospital, the place",
  "why": "a few words"}}"""
 
 # the small vision model describes; the script AI (better at meaning) compares the description with the story facts
@@ -36,10 +37,14 @@ A rendered shot for one of its lines shows: "{seen}"
 Line: "{vo}"
 Does the shot CLEARLY contradict the facts? Only these count:
  - it shows an EVENT or object listed under "Never show" (a crash, wreckage, fire, a weapon...);
- - it shows the story's own people (the ones under "People", e.g. the two pilots at the controls) as a different sex or number;
- - it shows a different make of vehicle or aircraft than the facts name.
-Other people (passengers, controllers, officials, crowds) may be anyone. Uniforms, faces, angles and generic scenes the facts
-don't rule out do NOT contradict. When unsure, answer false. Reply with JSON only: {{"contradicts": true or false, "why": "a few words"}}"""
+ - it shows the story's own people (the ones under "People"/"Looks", e.g. the two pilots) as a different sex, number or
+   origin than the facts give (e.g. European-looking men or Ukrainian/Russian flags when the facts say an Indian and an
+   Omani pilot), or in the wrong uniform (military flight suits for airline pilots);
+ - it shows a different kind or make of vehicle than the facts name (a fighter jet or another airline's livery for a
+   flydubai Boeing 737), or something that did not happen (a hospital stretcher when nobody was hospitalised, a crash).
+Anything the line itself says happened (e.g. "both were hospitalized") does NOT contradict.
+Other people (passengers, controllers, officials, crowds) may be anyone. Angles and generic scenes the facts don't rule out
+do NOT contradict. When unsure, answer false. Reply with JSON only: {{"contradicts": true or false, "why": "a few words"}}"""
 _JUDGED = {}
 
 # graphic rungs draw designed cards with headlines on purpose: only a cut-off text fragment is a fault there
@@ -126,8 +131,9 @@ def check(cfg, path, vo, name="", work=None, log=print):
     if not frames or not cfg.get("render_gate_vision", True):
         return True, ""
     facts = cfg.get("story_facts") or ""
-    ask = ASK.format(vo=str(vo or "")[:500].replace('"', "'"),
-                     facts=(f"Story facts: {facts[:700]}" if facts else "Story facts: (none given; answer contradicts=false)"))
+    # the describer never sees the facts: shown them, it repeated them back ("an Indian and an Omani pilot") over a picture of
+    # two European men in flight suits; only the judge compares
+    ask = ASK.format(vo=str(vo or "")[:500].replace('"', "'"), facts="")
     try:
         from . import footage
         from .llm import parse_json
