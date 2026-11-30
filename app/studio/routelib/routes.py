@@ -36,6 +36,7 @@ HOME_URLS = {
     "flow": "https://flow.google.com/",
     "marble": "https://marble.worldlabs.ai/",
     "copilot": "https://copilot.com/chat",   # describes images for the Meta chain (Bing's chat; Microsoft sign-in)
+    "grok": "https://grok.com/imagine",      # Grok Imagine stills + videos (owner's account, 2026-11-29)
 }
 
 
@@ -129,6 +130,7 @@ WALL_URL_MARKERS = {
              "flow.google.com/about"),   # signed out, flow.google.com/ redirects to the /about marketing page
     "marble": ("auth.worldlabs.ai", "accounts.google.com/SignIn", "accounts.google.com/ServiceLogin"),
     "copilot": ("login.live.com", "login.microsoftonline.com", "signup.live.com"),
+    "grok": ("accounts.x.ai", "grok.com/sign-in", "x.com/i/flow/login", "x.com/login"),
 }
 
 # Positive signed-in signals per site: (evidence label, check fn -> bool). Two independent
@@ -153,6 +155,10 @@ POSITIVE_SIGNALS = {
     "marble": [
         ("world prompt input visible", lambda p: _any_visible(p, ["input[placeholder*='world']", "input[placeholder*='Imagine']", "[placeholder*='Imagine a world']"])),
         ("Marble world gallery visible", lambda p: _any_visible(p, ["img[src*='world']", "nav", "button:has-text('Create')"])),
+    ],
+    "grok": [      # signed out, grok.com/imagine sends you to accounts.x.ai or shows only "Sign in"
+        ("Imagine prompt box visible", lambda p: _any_visible(p, ["textarea[placeholder*='magine' i]", "textarea", "div[contenteditable='true']"])
+            and not _visible(p, "a:has-text('Sign in'), button:has-text('Sign in')", 600)),
     ],
     "copilot": [   # signed out, copilot.com is a marketing page with "Sign in" and no composer
         ("Copilot composer visible", lambda p: _any_visible(p, ["textarea#userInput", "textarea[placeholder*='Message']", "textarea", "[contenteditable='true']"])),
@@ -509,7 +515,7 @@ def _poll_generation(page, ctx, rid, site, evidence, selectors, out_name, deadli
         except Exception:
             found = []
         n = len(found)
-        known = ("oaiusercontent", "backend-api", "estuary", "scontent", "th.bing", "bing.net", "OIG")
+        known = ("oaiusercontent", "backend-api", "estuary", "scontent", "th.bing", "bing.net", "OIG", "assets.grok.com", "imagine-public", "x.ai")
         srcs = [s for s in dict.fromkeys(found) if not (baseline and s in baseline)]   # new since the prompt only
         srcs.sort(key=lambda s: not any(k in s for k in known))
         for s in srcs:
@@ -1506,6 +1512,180 @@ def r13_meta_chain(desc, aspect, image_path, ctx):
 
 
 # ------------------------------------------------------------------ registry
+# ------------------------------------------------------------- Grok Imagine (owner, 2026-11-29: the owner's Grok account, driven
+# in its own signed-in Chrome profile like meta.ai - no API, nothing billed per picture). grok.com/imagine makes several stills
+# per prompt and ~6 s videos (from a prompt, or from an uploaded picture). Sign in once: scripts\media-login.ps1 grok.
+GROK_BOX = ["textarea[placeholder*='magine' i]", "textarea[placeholder*='describe' i]", "textarea",
+            "div[contenteditable='true']", "[role='textbox']"]
+GROK_SEND = ["button[type='submit']", "button[aria-label*='Submit' i]", "button[aria-label*='Send' i]",
+             "button[aria-label*='Generate' i]", "button:has-text('Generate')"]
+GROK_VIDEO_MODE = ["button:has-text('Video')", "[role='tab']:has-text('Video')", "[role='radio']:has-text('Video')",
+                   "button[aria-label*='Video' i]"]
+GROK_MAKE_VIDEO = ["button:has-text('Make video')", "button:has-text('Make Video')", "button[aria-label*='Make video' i]",
+                   "button:has-text('Animate')"]
+GROK_LIMIT = ("rate limit", "limit reached", "reached your limit", "upgrade to", "out of credits", "try again later",
+              "too many requests")
+
+
+def _grok_open(rid, ctx):
+    pw, cctx, page, prefs = _browser("grok")
+    ctx["_page"] = page
+    _note(ctx, f"prefs: {prefs}")
+    _goto(page, HOME_URLS["grok"]); page.wait_for_timeout(5000)
+    state, evidence = _signin_state(page, "grok")
+    _note(ctx, f"signin={state}; evidence: {evidence}")
+    if state == "login_wall":
+        cctx.close(); pw.stop(); _not_signed_in("grok")
+    if state == "unknown":
+        try: _blocker_unknown("grok", page, ctx, rid, state, evidence)
+        finally: cctx.close(); pw.stop()
+    _dismiss_popups(page, ctx)
+    return pw, cctx, page, evidence
+
+
+def _grok_limit(page):
+    try:
+        body = page.locator("body").inner_text()[-3000:].lower()
+    except Exception:
+        return ""
+    return next((k for k in GROK_LIMIT if k in body), "")
+
+
+def _moved(page):
+    return page.url.rstrip("/") != HOME_URLS["grok"].rstrip("/")
+
+
+def _box_text(box):
+    try:
+        return (box.input_value(timeout=500) if box.evaluate("e => 'value' in e") else box.inner_text(timeout=500)).strip()
+    except Exception:
+        return "?"
+
+
+def _grok_shape(aspect):
+    return "vertical 9:16 frame" if aspect == "9:16" else ("square frame" if aspect == "1:1" else "wide 16:9 frame")
+
+
+def _grok_dump(page, rid):
+    try:
+        page.screenshot(path=str(OUT / f"{rid}_grok_state.png"))
+        (OUT / f"{rid}_grok_state.html").write_text(page.content(), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def r15_grok_image(desc, aspect, image_path, ctx):
+    pw, cctx, page, evidence = _grok_open("r15", ctx)
+    try:
+        before = _img_srcs(page)
+        box = _pick(page, GROK_BOX)
+        try:
+            _type_like_human(page, box, _prompt(desc, f"photorealistic, {_grok_shape(aspect)}, no text, no logos"), submit=False)
+        except Exception:
+            _grok_dump(page, "r15"); _gen_fail(ctx, "grok", evidence, "prompt box not usable")
+        _submit(page, GROK_SEND, ctx, evidence, "grok", lambda p: len(_img_srcs(p) - before) > 0 or _moved(p) or not _box_text(box))
+        t0 = time.time()
+        while time.time() - t0 < 240:   # Grok serves results from assets.grok.com/.../generated/..., only with the account's cookies
+            page.wait_for_timeout(6000)
+            for src in _grok_generated(page, before):
+                try: data = cctx.request.get(src, timeout=60000).body()
+                except Exception: data = None
+                if data and len(data) >= 30000 and _is_image(data):
+                    _note(ctx, f"image in {int(time.time() - t0)}s")
+                    return _save(data, "r15_grok_image.jpg")
+            why = _grok_limit(page)
+            if why:
+                _grok_dump(page, "r15"); raise Blocker(f"Grok limit: {why}")
+        _grok_dump(page, "r15")
+        _gen_fail(ctx, "grok", evidence, "no generated image within 240s")
+    finally:
+        cctx.close(); pw.stop()
+
+
+def _grok_generated(page, before):
+    """New, fully loaded generated pictures on the page (biggest first)."""
+    try:
+        found = page.evaluate("""() => [...document.images]
+            .filter(i => i.complete && i.naturalWidth >= 400 && (i.currentSrc || i.src).includes('/generated/'))
+            .sort((a, b) => b.naturalWidth * b.naturalHeight - a.naturalWidth * a.naturalHeight)
+            .map(i => i.currentSrc || i.src)""")
+    except Exception:
+        found = []
+    return [x for x in dict.fromkeys(found) if x not in before and x.startswith("http")]
+
+
+def _video_srcs(page):
+    try:
+        return set(page.evaluate("""() => [...document.querySelectorAll('video, video source')]
+            .map(v => v.currentSrc || v.src).filter(s => s && !s.startsWith('data:'))"""))
+    except Exception:
+        return set()
+
+
+def r16_grok_video(desc, aspect, image_path, ctx):
+    pw, cctx, page, evidence = _grok_open("r16", ctx)
+    try:
+        before = _video_srcs(page)
+        src = image_path if image_path and Path(image_path).is_file() else None
+        attached = False
+        if src:
+            try:
+                page.set_input_files("input[type='file']", src, timeout=5000); page.wait_for_timeout(5000); attached = True
+            except Exception:
+                _note(ctx, "no picture upload on the page; making the video from the prompt")
+        if not attached:   # text-to-video: switch the composer to Video mode when it offers one
+            for sel in GROK_VIDEO_MODE:
+                try:
+                    b = page.locator(sel).first
+                    if b.is_visible(timeout=800): b.click(timeout=3000); _note(ctx, f"video mode ({sel})"); page.wait_for_timeout(1000); break
+                except Exception:
+                    continue
+        prompt = (("Animate this picture: a slow cinematic camera push-in, natural motion only. People keep their mouths closed. "
+                   "Keep the picture's look exactly. " + desc) if attached else
+                  _prompt(desc, f"photorealistic, slow cinematic camera move, {_grok_shape(aspect)}, no text"))
+        box = _pick(page, GROK_BOX)
+        try:
+            _type_like_human(page, box, prompt, submit=False)
+        except Exception:
+            _grok_dump(page, "r16"); _gen_fail(ctx, "grok", evidence, "prompt box not usable")
+        _submit(page, GROK_SEND, ctx, evidence, "grok", lambda p: _moved(p) or not _box_text(box) or len(_video_srcs(p) - before) > 0)
+        t0, made_still = time.time(), False
+        while time.time() - t0 < 300:
+            page.wait_for_timeout(8000)
+            new = [s for s in _video_srcs(page) - before if s.startswith("http") or s.startswith("blob:")]
+            for s in new:
+                data = None
+                if s.startswith("http"):
+                    try: data = cctx.request.get(s, timeout=120000).body()
+                    except Exception: data = None
+                if not _is_video(data):
+                    try:
+                        b64 = page.evaluate("""async (s) => { const r = await fetch(s); const b = new Uint8Array(await r.arrayBuffer());
+                            let bin = ''; for (let i = 0; i < b.length; i += 32768) bin += String.fromCharCode.apply(null, b.subarray(i, i + 32768));
+                            return btoa(bin); }""", s)
+                        data = base64.b64decode(b64) if b64 else None
+                    except Exception:
+                        data = None
+                if _is_video(data):
+                    _note(ctx, ("image-to-video" if attached else "text-to-video") + f" in {int(time.time() - t0)}s")
+                    return _save(data, "r16_grok_video.mp4")
+            if not made_still and not attached and time.time() - t0 > 40 and _img_srcs(page):
+                # the prompt made stills, not a video: open the first and ask for its video
+                for sel in GROK_MAKE_VIDEO:
+                    try:
+                        b = page.locator(sel).first
+                        if b.is_visible(timeout=800): b.click(timeout=3000); made_still = True; _note(ctx, f"asked for a video of the first still ({sel})"); break
+                    except Exception:
+                        continue
+            why = _grok_limit(page)
+            if why:
+                _grok_dump(page, "r16"); raise Blocker(f"Grok limit: {why}")
+        _grok_dump(page, "r16")
+        _gen_fail(ctx, "grok", evidence, "no video within 300s")
+    finally:
+        cctx.close(); pw.stop()
+
+
 ROUTES = [
     {"id": "r1", "name": "cloudflare-flux", "proves": "Cloudflare Workers AI REST image (FLUX.1-schnell)", "fn": r1_cloudflare_flux},
     {"id": "r2", "name": "hf-flux", "proves": "Hugging Face FLUX.1-schnell via gradio_client (free; HF_TOKEN raises quota)", "fn": r2_hf_flux},
@@ -1521,6 +1701,8 @@ ROUTES = [
     {"id": "r12", "name": "copilot-describe", "proves": "Copilot (Bing chat) describes an image -> recreate prompt, people kept anonymous", "fn": r12_copilot_describe, "needs_image": True},
     {"id": "r13", "name": "meta-chain", "proves": "meta.ai one chat: image from the description, then animate that image -> video", "fn": r13_meta_chain},
     {"id": "r14", "name": "flow-image", "proves": "Google Flow agent -> one still, approved only at 0 credits", "fn": r14_flow_image},
+    {"id": "r15", "name": "grok-image", "proves": "grok.com Imagine still (owner's Grok account, signed-in profile)", "fn": r15_grok_image},
+    {"id": "r16", "name": "grok-video", "proves": "grok.com Imagine ~6 s video (from a picture when given, else the prompt)", "fn": r16_grok_video},
 ]
 
-assert len(ROUTES) == 14
+assert len(ROUTES) == 16

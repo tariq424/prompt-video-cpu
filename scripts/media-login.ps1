@@ -1,12 +1,12 @@
 # Sign in to one media-route site for the visual ladder (studio/routelib): opens real Chrome on Video Studio's own profile for it.
-#   scripts\media-login.ps1 meta        (sites: meta, chatgpt, bing, copilot, flow, marble)
+#   scripts\media-login.ps1 meta        (sites: meta, chatgpt, bing, copilot, flow, marble, grok)
 # Sign in, accept the site's own first-run prompts, then CLOSE the window: two Chromes cannot share one profile, and a route
 # fails while this window is open. Profiles live in <media_routes data>\profiles (default F:\videos_test\media_routes).
-param([Parameter(Mandatory = $true)][ValidateSet('meta', 'chatgpt', 'bing', 'copilot', 'flow', 'marble')][string]$Site,
+param([Parameter(Mandatory = $true)][ValidateSet('meta', 'chatgpt', 'bing', 'copilot', 'flow', 'marble', 'grok')][string]$Site,
       [string]$Data = 'F:\videos_test\media_routes')
 $ErrorActionPreference = 'Stop'
 $Home_ = @{ meta = 'https://meta.ai/'; chatgpt = 'https://chatgpt.com/'; bing = 'https://www.bing.com/images/create';
-            copilot = 'https://copilot.com/chat'; flow = 'https://flow.google.com/'; marble = 'https://marble.worldlabs.ai/' }
+            copilot = 'https://copilot.com/chat'; flow = 'https://flow.google.com/'; marble = 'https://marble.worldlabs.ai/'; grok = 'https://grok.com/imagine' }
 $Profile = Join-Path $Data "profiles\$Site"
 New-Item -ItemType Directory -Force $Profile | Out-Null
 $Chrome = @("$env:ProgramFiles\Google\Chrome\Application\chrome.exe", "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe",

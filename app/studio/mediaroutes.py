@@ -190,7 +190,8 @@ def blender_rung(cfg, sd, sec, key, log, aspect="16:9"):
 
 
 def video_rung(cfg, sd, sec, key, log, aspect="16:9"):
-    """Visual ladder rung 5 for a beat nothing above could fill: 5a Meta video (meta.ai, free) -> 5b Google Flow (paid credits,
+    """Visual ladder rung 5 for a beat nothing above could fill: 5a Meta video (meta.ai, free) -> 5b Grok video (grok.com, free
+    with the owner's account) -> 5c Google Flow (paid credits,
     capped by flow_max_per_video). -> (clip path, tag, rung) or (None, None, None). Never raises (cancel aside)."""
     from . import media
     from .flow import visual_prompt
@@ -204,6 +205,14 @@ def video_rung(cfg, sd, sec, key, log, aspect="16:9"):
         prompt = prompt or visual_prompt(cfg, sec, log)
         r = run(cfg, "r7", prompt, aspect, out, log, timeout=600)
         if r and media.ok(out): return out, "GENERATED · META", "meta video"
+    grok_cap = int(cfg.get("grok_video_max_per_video", 4))
+    grok_made = len([x for x in d.glob("*_grok.mp4") if media.ok(x)])
+    if cfg.get("grok_video_on", True) and available(cfg, "r16") and (grok_made < grok_cap or media.ok(d / f"{key}_grok.mp4")):
+        out = d / f"{key}_grok.mp4"   # 5b: grok.com Imagine (owner's Grok account, free; owner 2026-11-29)
+        if media.ok(out): return out, "GENERATED · GROK", "grok video"
+        prompt = prompt or visual_prompt(cfg, sec, log)
+        r = run(cfg, "r16", prompt, aspect, out, log, timeout=480)
+        if r and media.ok(out): return out, "GENERATED · GROK", "grok video"
     if cfg.get("flow_on", True):
         out = d / f"{key}.mp4"
         if media.ok(out): return out, "GENERATED · FLOW", "flow"

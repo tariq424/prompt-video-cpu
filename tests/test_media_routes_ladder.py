@@ -38,7 +38,7 @@ class Ladder(unittest.TestCase):
                 calls.append(route)
                 if route == "r7": return None                      # Meta video fails
                 _fake_clip(out); return {"output": Path(out), "note": "approved (12 credits)"}
-            cfg = {"flow_on": True, "meta_video_on": True, "flow_via_routes": True, "flow_max_per_video": 1}
+            cfg = {"flow_on": True, "meta_video_on": True, "flow_via_routes": True, "flow_max_per_video": 1, "grok_video_on": False}
             with patch.object(mediaroutes, "available", return_value=True), patch.object(mediaroutes, "run", side_effect=fake_run), \
                     patch("studio.flow.visual_prompt", return_value="a jet"), patch("studio.media.ok", side_effect=lambda p: Path(p).exists()):
                 clip, tag, rung = mediaroutes.video_rung(cfg, sd, {"id": "b0"}, "a", lambda _: None)
@@ -179,7 +179,7 @@ class Ladder(unittest.TestCase):
                 calls.append(route); _fake_clip(out); return {"output": Path(out), "note": ""}
             with patch.object(mediaroutes, "available", return_value=True), patch.object(mediaroutes, "run", side_effect=fake_run), \
                     patch("studio.flow.visual_prompt", return_value="x"), patch("studio.media.ok", side_effect=lambda p: Path(p).exists()):
-                clip, tag, rung = mediaroutes.video_rung({"flow_on": True, "flow_max_per_video": 1}, sd, {"id": "b"}, "new", lambda _: None)
+                clip, tag, rung = mediaroutes.video_rung({"flow_on": True, "flow_max_per_video": 1, "grok_video_on": False}, sd, {"id": "b"}, "new", lambda _: None)
             self.assertEqual(calls, ["r8"])
             self.assertEqual(rung, "flow")
 

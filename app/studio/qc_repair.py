@@ -386,11 +386,12 @@ def _rung_blender(ctx):
 
 
 def _rung_video(ctx):
-    """Rung 5: Meta video (free), then Google Flow (paid, capped by flow_max_per_video)."""
+    """Rung 5: Meta video (free), Grok video (free with the owner's account), then Google Flow (paid, capped by flow_max_per_video)."""
     if not ctx["vo"]: return None, None, "no narration for the span"
     from . import mediaroutes
     clip, tag, rung = mediaroutes.video_rung(ctx["cfg"], _space(ctx, "video"), _sec(ctx), f"{ctx['key']}_video", ctx["log"], aspect=_aspect(ctx))
-    return _checked(ctx, clip, "Flow video" if rung == "flow" else "Meta video") if clip else (None, None, "no AI video (Meta, Flow)")
+    label = {"flow": "Flow video", "grok video": "Grok video"}.get(rung, "Meta video")
+    return _checked(ctx, clip, label) if clip else (None, None, "no AI video (Meta, Grok, Flow)")
 
 
 def _prompt(ctx):

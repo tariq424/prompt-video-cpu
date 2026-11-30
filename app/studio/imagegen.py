@@ -59,7 +59,7 @@ CAPTCHA = re.compile(r"(captcha|unusual traffic|verify (that )?you('| a)re (a )?
 REFUSED = re.compile(r"(can.t (create|generate|make) (images|that|this)|couldn.t (create|generate)|i can.t help with (that|this)|"
                      r"against (my|our) (policies|guidelines)|unable to (create|generate))", re.I)
 
-PROVIDERS = ("gemini", "chatgpt", "bing", "hf", "cloudflare", "meta", "flow")
+PROVIDERS = ("gemini", "chatgpt", "bing", "hf", "cloudflare", "meta", "flow", "grok")
 CF_MODEL = "@cf/black-forest-labs/flux-1-schnell"   # Cloudflare Workers AI (REST; account id + API token in settings / vault)
 GOOGLE_IMAGE_PROVIDERS = ("gemini",)
 FIT_AUDIT = "fit_audit.json"
@@ -726,6 +726,23 @@ def _session_meta(cfg, sec, aspect, out, timeout, log, evidence, extras=()):
     return prompt
 
 
+def _session_grok(cfg, sec, aspect, out, timeout, log, evidence, extras=()):
+    """grok.com Imagine still (route r15 in studio/routelib, the owner's signed-in Grok profile; owner 2026-11-29)."""
+    from . import mediaroutes
+    if not mediaroutes.available(cfg, "r15"): raise Skip("no signed-in Grok profile (scripts/media-login.ps1 grok)")
+    prompt = _text_prompt(cfg, sec, log)
+    _pause(cfg, log, "this beat's image", "grok")
+    log(f"  grok: prompt ({len(prompt.split())} words): \"{prompt[:140]}...\"")
+    tmp = Path(out).with_suffix(".grok_raw")
+    r = mediaroutes.run(cfg, "r15", prompt, aspect, tmp, log, timeout=max(timeout, 300))
+    if not r: raise RuntimeError("Grok made no image (see the line above)")
+    from PIL import Image
+    with Image.open(r["output"]) as im: im.convert("RGB").save(out, "JPEG", quality=93)
+    tmp.unlink(missing_ok=True)
+    _answered("grok")
+    return prompt
+
+
 LOGO_CHECK = ('Does this image show any readable text, letters, a logo, a newspaper masthead, a brand name or a sign with words? '
               'Reply with JSON only: {"text": "yes" or "no", "what": "<the words or logo, a few words>"}')
 
@@ -1033,14 +1050,14 @@ def generate_many(cfg, sd, sec, key, log, aspect="9:16", image=None, count=1):
                 prompt = _session(cfg, image, aspect, vo, out, timeout, log, evidence, extras)
             elif site == "chatgpt":
                 prompt = _session_chatgpt(cfg, image, aspect, vo, out, timeout, log, evidence, extras)
-            elif site in ("hf", "bing", "cloudflare", "meta", "flow"):
+            elif site in ("hf", "bing", "cloudflare", "meta", "flow", "grok"):
                 if image and described is None:
                     described = describe_local(cfg, image, vo, log)
                     if described and people.rebuilds_layout(described):   # a split screen / video call of strangers: not a scene
                         log("  the screenshot description rebuilds the show's screen layout; the prompt comes from the narration"); described = ""
                 s2 = dict(sec, described_prompt=described, person_in_frame=people.shows_person(described)) if described else sec
                 fn = {"hf": _session_hf, "bing": _session_bing, "cloudflare": _session_cloudflare, "meta": _session_meta,
-                      "flow": _session_flow}[site]
+                      "flow": _session_flow, "grok": _session_grok}[site]
                 prompt = fn(cfg, s2, aspect, out, timeout, log, evidence, extras)
         except Skip as s_:
             cool = int(float(cfg.get("imagegen_cooldown_hours", 6)) * 3600) if s_.cool == -1 else s_.cool

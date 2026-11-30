@@ -36,7 +36,7 @@ DEFAULTS = {
     # fixed priority, every beat (2026-10-22): Hugging Face (free) -> ChatGPT -> Bing -> Gemini only when all three fail,
     # to keep automation away from Tariq's main Google account. imagegen_rotate: true brings back the per-video rotation.
     # 2026-11-06: Cloudflare Workers AI (FLUX.1-schnell, cheapest, ~5 s) first; Meta (meta.ai, via the media routes) before Gemini.
-    "imagegen_providers": ["cloudflare", "hf", "flow", "chatgpt", "bing", "meta", "gemini"],   # flow: 0-credit stills (route r14)
+    "imagegen_providers": ["cloudflare", "hf", "flow", "chatgpt", "grok", "bing", "meta", "gemini"],   # flow: 0-credit stills (route r14)
     "cloudflare_account_id": "",
     "cloudflare_api_token": "",       # a permanent Cloudflare API token (Account > Workers AI); kept in the Windows vault
     "sketchfab_api_token": "",        # optional (sketchfab.com > Settings > API): CC0 / CC-BY models for the 3D studio; Windows vault
@@ -52,6 +52,8 @@ DEFAULTS = {
                                       # the Publisher declares YouTube "Altered content"). False = skip those beats (old behaviour)
     "meta_chain_max_per_video": 3,    # snapshot -> Meta clips per output (~6 min each)
     "meta_video_max_per_video": 3,    # Meta video clips per output
+    "grok_video_on": True,            # rung 5b: grok.com Imagine video (owner's account, free) after Meta, before Flow
+    "grok_video_max_per_video": 4,    # Grok video clips per output
     "meta_video_on": True,            # rung 5a: meta.ai video (free) for a beat nothing above filled, before Flow
     "flow_via_routes": True,          # rung 5b: Flow through the proven route (flow.google.com) instead of flow.py (old labs.google URL)
     "unreal_on": True,                # rung immediately ahead of Blender: UE 5.8 Movie Render Queue (shared RUNGS registry)
