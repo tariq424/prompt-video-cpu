@@ -784,6 +784,11 @@ def verify(cfg, c, sheet_path, log, subject=None, ref=None, avoid=None, narratio
         if avoid and yes("forbidden", False): return False, "shows something the story is about, but not the right one", seen
         ok2, why2 = make_check(cfg, c, sheet_path, guard, narration, log)
         if not ok2: return False, why2, seen
+        if str(j.get("main_visible", "")).strip().lower() == "unclear" and mv.get("main"):
+            # owner 2026-11-30: the stills can't tell; Gemini watches the clip itself (sparingly: capped per video and day)
+            from . import gemini_check
+            v = gemini_check.second_opinion(cfg, c, narration or c.get("query", ""), mv.get("main"), Path(sheet_path).parent, log)
+            if v: return False, v[1], seen
         c["shows"] = str(j.get("main_visible", "")).strip().lower()
         return True, "", seen
     if yes("platform", False): return False, "copyright: screen capture / thumbnail / channel watermark", seen

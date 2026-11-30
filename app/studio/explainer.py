@@ -455,6 +455,7 @@ def _render_chunked(job, cfg, log, stop, rdir, tmp, total, k, cmd):
         log(f"  rendering {len(todo)} piece(s), up to {k_eff} at a time: " + ", ".join(f"{a}-{b}" for a, b in todo[:6])
             + (" ..." if len(todo) > 6 else ""))
         pending = list(todo); running = {}; t_log = time.time(); ram_note = 0.0
+        rendered = 0; t_start = time.time()   # progress counts THIS round (2026-11-30: a second round logged 39138/7131)
         while pending or running:
             if stop():
                 for r in running.values(): _kill_tree(r["p"])
