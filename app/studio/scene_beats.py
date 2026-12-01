@@ -1,0 +1,151 @@
+"""Scene beats (owner, 2026-11-30): "The Style Card is a visual grammar (how things look), not a set design (what things are)."
+
+The fill-in templates poured every narration into one pre-built set: a Flydubai line about "truth assembled from fragments"
+became the reference card's glass bottles with FRAGMENTS printed on them. Here the script AI writes a SCENE for the beat (the
+story's own things as 3D objects, and what each one does) and picks a LOOK for it by context. stage_kit/templates/scene-beat.js
+builds whatever scene it is given and applies the look's materials, light, camera and grade. No look has any object in it.
+
+The scene is a validated description, not code: the 2026-11-28 version let the AI rewrite a 300-line style per beat and ~40% of
+those crashed. `clean()` repairs the description so the template can always draw it, and drops what it cannot draw."""
+import re
+
+LOOKS = {
+    "glass": "back-lit glass on a dark table, cool and tense: technology, signals, aviation, security, science, money moving",
+    "paper": "warm cut paper on a wooden desk: history, places, people's stories, everyday things, how something is made",
+    "blueprint": "white line-work on a navy drafting grid: engineering, routes, how a machine or system works, investigations",
+    "clay": "soft matte clay in daylight: light or funny commentary, simple comparisons, family and consumer topics",
+    "neon": "glowing tubes in the dark: the internet, rumours, social media, nightlife, crypto, conspiracy talk",
+    "model": "a clean white architect's model: cities, buildings, institutions, courts, policy, calm explanation",
+}
+KINDS = {
+    "airliner": "a passenger jet",
+    "fragments": 'shards that fly together into a shape: "into": "airliner"|"sphere"|"sheet"|"ring" (or "assemble": false to break apart)',
+    "path": 'a line that draws itself with a moving marker: "points": [[x, z, height 0-1], ...] (a route, a descent, a trend)',
+    "document": "a report / file / letter",
+    "screen": 'a display showing a short code or number: "text": up to 8 characters (e.g. "7500")',
+    "globe": "the world, turning",
+    "pin": "a map pin (a place)",
+    "tower": "an airport control tower",
+    "building": "a block of buildings (a city, a company, an institution)",
+    "person": "an abstract figure (a pilot, an official, a passenger); never a face",
+    "phone": "a phone (posts, calls, social media)",
+    "box": "a box / crate / block", "cylinder": "a drum / tank / column", "sphere": "a ball", "ring": "a turning ring",
+    "bars": 'bars that grow: "values": 2-6 numbers the narration says',
+    "gauge": 'a dial whose needle sweeps to "value" 0-1 (pressure, risk, speed)',
+    "clock": "a clock (time passing, a deadline)",
+    "arrow": 'an arrow; "turn": degrees', "question": "a question mark (unknown, unconfirmed)", "check": "a tick (confirmed)",
+    "cross": "a cross (denied, ruled out)", "signal": "pulsing rings (a broadcast, an alarm, a transponder)",
+    "extrude": 'YOUR OWN flat shape with thickness: "points": [[x, y], ...] outline (6-20 points), "depth": 0.02-0.2',
+    "lathe": 'YOUR OWN turned shape: "profile": [[radius, height], ...] bottom to top (4-16 points) - a bottle, a rocket, a vase, a bell',
+}
+COLORS = ["amber", "blue", "teal", "red", "green", "violet", "pink", "gold", "cyan", "grey", "white", "orange", "navy", "ink"]
+MOTIONS = ["rise", "drop", "fly", "grow", "fade"]
+CAMERAS = ["dolly", "orbit", "crane", "track"]
+_LAST = {}
+
+
+def system(duration, portrait, last_look=""):
+    looks = "\n".join(f'  "{k}": {v}' for k, v in LOOKS.items())
+    kinds = "\n".join(f'  "{k}": {v}' for k, v in KINDS.items())
+    return f"""You design ONE {duration:.0f}-second 3D shot for a news explainer. You decide WHAT is on the stage: 3D objects that
+stand for the things THIS line and THIS story are about. You also pick the LOOK, which only decides how things are lit and what
+they are made of. Reply with ONLY JSON:
+{{"look": one of the looks, "kicker": "<2-3 words>", "title": "<max 26 chars>", "line": "<max 52 chars, from the narration>",
+  "camera": one of {CAMERAS},
+  "objects": [{{"kind": ..., "label": "<1-2 words, max 12 chars, or ''>", "color": one of the colors, "at": [x, z],
+               "size": "s"|"m"|"l", "enter": <seconds>, "motion": one of {MOTIONS}, ...the kind's own fields}}]}}
+Looks (pick by what the STORY is about{'; the previous shot used "' + last_look + '", so prefer another when two fit' if last_look else ''}):
+{looks}
+Object kinds:
+{kinds}
+Colors: {", ".join(COLORS)}
+Rules:
+- 2 to 5 objects. Each one is a real thing from the narration or the story facts (its vehicle, its place, its documents, its
+  signal, its people as abstract figures). NEVER a stand-in prop that is not in the story (no bottles, beakers, jars, books or
+  scales for an event). If the story has an aircraft, show an airliner, not another vehicle.
+- Show what the line SAYS HAPPENS: things assembling ("fragments" into the thing), a route or a fall ("path"), a code on a
+  "screen", a place ("pin", "tower", "building"), what is known ("check") against what is not ("question").
+- When no listed kind fits a thing, DRAW it yourself with "extrude" (an outline) or "lathe" (a turned profile).
+- The stage: x from -1 (left) to 1 (right), z from -1 (back) to 1 (front). Spread the objects out; the main one near [0, 0]
+  and "l".{' The frame is TALL: keep x between -0.7 and 0.7.' if portrait else ''}
+- "enter" times run from 0.3 to {max(1.0, duration - 2.0):.1f}, in the order the narration mentions things.
+- Words: only short labels taken from the narration. No sentences on objects, no new facts, no numbers the narration lacks."""
+
+
+def _txt(v, n):
+    """Text of at most n characters, cut at a word (2026-11-30: captions ended "...and e")."""
+    s = re.sub(r"\s+", " ", str(v or "")).strip()
+    if len(s) <= n:
+        return s
+    cut = s[:n + 1].rsplit(" ", 1)[0] if " " in s[:n + 1] else s[:n]
+    return cut.rstrip(" ,;:-") + "…"
+
+
+def _num(v, lo, hi, default):
+    try: return min(hi, max(lo, float(v)))
+    except (TypeError, ValueError): return default
+
+
+def _pts(v, dims, lo, hi, n):
+    out = []
+    for p in (v if isinstance(v, list) else [])[:n]:
+        if isinstance(p, (list, tuple)) and len(p) >= dims[0]:
+            try: out.append([round(min(hi, max(lo, float(x))), 3) for x in list(p)[:dims[1]]])
+            except (TypeError, ValueError): continue
+    return out
+
+
+def clean(content, duration, narration="", portrait=False):
+    """Repair the AI's scene into one the template can always draw. Raises only when there is nothing to show."""
+    c = content if isinstance(content, dict) else {}
+    said = {m for m in re.findall(r"\d+(?:[.,]\d+)?", str(narration))}
+    out = {"look": c.get("look") if c.get("look") in LOOKS else "glass", "kicker": _txt(c.get("kicker"), 28), "title": _txt(c.get("title"), 30),
+           "line": _txt(c.get("line"), 96), "camera": c.get("camera") if c.get("camera") in CAMERAS else "dolly", "objects": []}
+    xmax = 0.7 if portrait else 1.0
+    for i, o in enumerate((c.get("objects") or [])[:6]):
+        if not isinstance(o, dict) or o.get("kind") not in KINDS:
+            continue   # a thing the template can't draw: dropped, never replaced by a wrong object
+        at = o.get("at") if isinstance(o.get("at"), list) and len(o.get("at")) >= 2 else [(-0.8 + i * 0.8), 0]
+        row = {"kind": o["kind"], "label": _txt(o.get("label"), 14), "color": o.get("color") if o.get("color") in COLORS else "",
+               "at": [round(_num(at[0], -xmax, xmax, 0), 2), round(_num(at[1], -1, 1, 0), 2)],
+               "size": o.get("size") if o.get("size") in ("s", "m", "l") else "m",
+               "enter": round(_num(o.get("enter"), 0.2, max(0.4, duration - 1.6), 0.3 + i * 0.7), 2),
+               "motion": o.get("motion") if o.get("motion") in MOTIONS else ""}
+        k = o["kind"]
+        if k == "fragments":
+            row["into"] = o.get("into") if o.get("into") in ("airliner", "sphere", "sheet", "ring") else "sphere"
+            row["assemble"] = o.get("assemble") is not False
+        elif k == "path":
+            row["points"] = _pts(o.get("points"), (2, 3), -1, 1, 8)
+            if len(row["points"]) < 2: continue
+        elif k == "screen":
+            row["text"] = _txt(o.get("text") or o.get("label"), 8).upper()
+            digits = re.findall(r"\d+(?:[.,]\d+)?", row["text"])
+            if not row["text"] or any(d not in said for d in digits):   # a number the narration never says is not shown
+                continue
+        elif k == "bars":
+            vals = [float(v) for v in (o.get("values") or []) if isinstance(v, (int, float))][:6]
+            if len(vals) < 2 or any(str(int(v)) not in said and str(v) not in said for v in vals): continue
+            row["values"] = vals
+        elif k == "gauge":
+            row["value"] = round(_num(o.get("value"), 0, 1, 0.7), 2)
+        elif k == "arrow":
+            row["turn"] = round(_num(o.get("turn"), -180, 180, 0))
+        elif k == "extrude":
+            row["points"] = _pts(o.get("points"), (2, 2), -100, 100, 24); row["depth"] = round(_num(o.get("depth"), 0.01, 0.2, 0.04), 3)
+            if len(row["points"]) < 3: continue
+        elif k == "lathe":
+            row["profile"] = _pts(o.get("profile"), (2, 2), -100, 100, 24)
+            if len(row["profile"]) < 2: continue
+        out["objects"].append(row)
+    if not out["objects"]:
+        raise ValueError("no object the scene template can draw")
+    return out
+
+
+def last_look(key):
+    return _LAST.get(str(key), "")
+
+
+def remember(key, look):
+    _LAST[str(key)] = look

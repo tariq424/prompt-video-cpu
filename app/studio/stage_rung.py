@@ -234,12 +234,32 @@ def render(cfg, prompt, narration, out_mp4, width=1920, height=1080, duration=6.
         else:
             from .llm import LLM
             user = f"Visual idea: {prompt}\nNarration heard over it: {narration}" + context_block(cfg)
-            with LLM(cfg, log) as llm:
-                if tpl == "glass-beat":
-                    content = clean_glass(parse_json(llm.chat(_glass_system(duration), user, max_tokens=1200)), duration)
-                else:
-                    names = icons(tpl)
-                    content = clean(parse_json(llm.chat(_system(names, duration), user, max_tokens=1500)), names, duration)
+            content = None
+            if cfg.get("stage_scene_on", True):
+                # owner 2026-11-30: the style card is a visual grammar, not a set design. The AI writes the SCENE for this
+                # beat (the story's own objects) and picks the look by context; scene-beat.js builds it. The fill-in sets
+                # (pop-up book, glassware) remain only as the fallback when no scene can be drawn.
+                from . import scene_beats
+                jobkey = Path(work or Path(out_mp4).parent).parent
+                portrait = int(height) > int(width)
+                try:
+                    with LLM(cfg, log) as llm:
+                        raw = parse_json(llm.chat(scene_beats.system(duration, portrait, scene_beats.last_look(jobkey)), user, max_tokens=1600))
+                    content = scene_beats.clean(raw, duration, prompt + " " + narration, portrait)
+                    if cfg.get("stage_look") in scene_beats.LOOKS: content["look"] = cfg["stage_look"]
+                    scene_beats.remember(jobkey, content["look"]); tpl = "scene-beat"
+                    log(f"  {slot}: STAGE scene in the {content['look']} look: " + ", ".join(
+                        o["kind"] + (f" ({o['label']})" if o.get("label") else "") for o in content["objects"]))
+                except Exception as e:
+                    log(f"  {slot}: no scene could be written ({' '.join(str(e).split())[:120]}); a fill-in template instead")
+                    content = None
+            if content is None:
+                with LLM(cfg, log) as llm:
+                    if tpl == "glass-beat":
+                        content = clean_glass(parse_json(llm.chat(_glass_system(duration), user, max_tokens=1200)), duration)
+                    else:
+                        names = icons(tpl)
+                        content = clean(parse_json(llm.chat(_system(names, duration), user, max_tokens=1500)), names, duration)
         slug = f"_gen_{key}"
         page = []
         if atlas:
@@ -277,7 +297,7 @@ def render(cfg, prompt, narration, out_mp4, width=1920, height=1080, duration=6.
         got = media.dur(out_mp4)
         if got < duration - 0.5:
             raise RuntimeError(f"the clip is {got:.1f}s, wanted {duration:.1f}s")
-        what = (f"{len(content['data'])} value(s) in {content.get('unit') or 'units'}" if "data" in content else f"{content.get('story')}, {content.get('main')}") if atlas else f"{len(content['points'])} published readings" if "points" in content else f"{len(content['pieces'])} piece(s)" if "pieces" in content else f"{len(content['pours'])} pour(s)" + (", mix" if content.get("mix") else "") + (" -> " + content["result"]["label"] if content.get("result") else "")
+        what = (f"{len(content['data'])} value(s) in {content.get('unit') or 'units'}" if "data" in content else f"{content.get('story')}, {content.get('main')}") if atlas else f"{len(content['points'])} published readings" if "points" in content else f"{content['look']} look, {len(content['objects'])} object(s)" if "objects" in content else f"{len(content['pieces'])} piece(s)" if "pieces" in content else f"{len(content['pours'])} pour(s)" + (", mix" if content.get("mix") else "") + (" -> " + content["result"]["label"] if content.get("result") else "")
         log(f"  {slot}: STAGE scene ({tpl}: {what}) rendered {got:.1f}s in {time.time() - t0:.0f}s")
         return out_mp4
     except subprocess.TimeoutExpired:

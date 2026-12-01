@@ -82,7 +82,8 @@ def test_a_failed_slot_is_never_tried_again(tmp_path, monkeypatch):
     out = tmp_path / "beat.mp4"
     assert sr.render({}, "money flows", "money flows", out, log=logs.append, slot="s2", work=tmp_path) is None
     assert sr.render({}, "money flows", "money flows", out, log=logs.append, slot="s2", work=tmp_path) is None
-    assert len(calls) == 1 and any("already failed" in m for m in logs)
+    # first try: the scene writer, then the fill-in fallback (2 calls); the second try is not made at all
+    assert len(calls) == 2 and any("already failed" in m for m in logs)
 
 
 def test_each_slot_ends_on_its_latest_piece():
