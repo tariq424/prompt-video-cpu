@@ -115,18 +115,20 @@
           for (let i = 0; i < 900; i++) { ctx.strokeStyle = `rgba(190,215,255,${0.05 + rnd() * 0.12})`; const x = rnd() * w, y = rnd() * h, a = rnd() * 6.3, l = 4 + rnd() * 18; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); ctx.stroke(); }
           ctx.strokeStyle = 'rgba(200,225,255,0.16)'; ctx.lineWidth = 1; for (let i = 0; i <= 32; i++) { ctx.beginPath(); ctx.moveTo(i * w / 32, 0); ctx.lineTo(i * w / 32, h); ctx.moveTo(0, i * h / 32); ctx.lineTo(w, i * h / 32); ctx.stroke(); }
           ctx.strokeStyle = 'rgba(127,166,238,0.45)'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(w / 2, 0); ctx.lineTo(w / 2, h); ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2); ctx.stroke(); });   // the folds
-        const paperM = new T.Mesh(new T.PlaneGeometry(30, 22), new T.MeshStandardMaterial({ map: sheet, roughness: 0.86, metalness: 0 })); paperM.rotation.x = -Math.PI / 2; paperM.position.set(0, 0.01, -1); paperM.receiveShadow = true; scene.add(paperM);
+        const paperM = new T.Mesh(new T.PlaneGeometry(64, 46), new T.MeshStandardMaterial({ map: sheet, roughness: 0.86, metalness: 0 })); paperM.rotation.x = -Math.PI / 2; paperM.position.set(0, 0.01, -2); paperM.receiveShadow = true; scene.add(paperM);
         const wood = KA.canvasTex(512, 512, (ctx, w, h) => { ctx.fillStyle = '#3a2414'; ctx.fillRect(0, 0, w, h); for (let i = 0; i < 1500; i++) { ctx.fillStyle = `rgba(10,5,2,${0.1 + rnd() * 0.3})`; ctx.fillRect(rnd() * w, rnd() * h, 6 + rnd() * 40, 1); } }, { repeat: [6, 3] });
-        const table = new T.Mesh(new T.PlaneGeometry(80, 80), new T.MeshStandardMaterial({ map: wood, roughness: 0.55 })); table.rotation.x = -Math.PI / 2; table.position.y = -0.006; table.receiveShadow = true; scene.add(table);
+        const table = new T.Mesh(new T.PlaneGeometry(160, 160), new T.MeshStandardMaterial({ map: wood, roughness: 0.55 })); table.rotation.x = -Math.PI / 2; table.position.y = -0.006; table.receiveShadow = true; scene.add(table);
         KA.env(S, { top: '#9aa6bd', horizon: '#7f8aa3', bottom: '#1c2c4d', intensity: 0.3, panels: [{ pos: [9, 9, -7], size: [9, 9], color: '#fff2df', power: 3.5 }, { pos: [-8, 5, 9], size: [8, 6], color: '#cfe0ff', power: 1.2 }] });
-        KA.spot(S, { pos: [5.2 * 2.2, 8.6 * 2.2, -4.6 * 2.2], target: [0, 0.6, 0.2], color: '#fff3e2', power: 420 * 4.8, angle: 0.36, penumbra: 1, soft: 1.2, mapSize: 4096, near: 4, far: 60 });
-        KA.spot(S, { pos: [-11, 13, 20], target: [0, 1, 0], color: '#dfe9ff', power: 60 * 4.8, angle: 0.5, penumbra: 1, shadow: false });
-        const built = new T.MeshStandardMaterial({ color: '#e9eef7', roughness: 0.86, metalness: 0, transparent: true, opacity: 0.55 });
-        const inkLine = new T.LineBasicMaterial({ color: '#ffffff' }), hidden = new T.LineDashedMaterial({ color: '#cfe0ff', dashSize: 0.012, gapSize: 0.01, transparent: true, opacity: 0.5, depthFunc: T.GreaterDepth });
-        mat = (color, role) => (role === 'solid' ? new T.MeshStandardMaterial({ color: '#ffd27a', roughness: 0.7, metalness: 0, emissive: '#ffcf8a', emissiveIntensity: 0.15 }) : built);
-        decorate = (m, geo) => {   // crisp white linework: visible edges solid, edges behind something dashed
-          const e = new T.EdgesGeometry(geo, 24); const a = new T.LineSegments(e, inkLine); a.renderOrder = 4; m.add(a);
-          const b = new T.LineSegments(e, hidden); b.computeLineDistances(); b.renderOrder = 3; m.add(b); };
+        // the reference lamp: one warm pool across the sheet, falling off to the edges (no object shadows: this is a drawing)
+        KA.spot(S, { pos: [11, 19, -10], target: [0, 0, 0], color: '#fff3e2', power: 2000, angle: 0.55, penumbra: 1, soft: 1.2, mapSize: 1024, near: 4, far: 70, shadow: false });
+        KA.spot(S, { pos: [-11, 13, 20], target: [0, 0, 0], color: '#dfe9ff', power: 290, angle: 0.6, penumbra: 1, shadow: false });
+        // the drawing: a whisper of white fill so overlapping parts read, and crisp white ink on every edge
+        const bpFill = new T.MeshBasicMaterial({ color: '#dfeaff', transparent: true, opacity: 0.07, depthWrite: false, side: T.DoubleSide });
+        const inkLine = new T.LineBasicMaterial({ color: '#ffffff' }), accentLine = new T.LineBasicMaterial({ color: '#ffd98a' });
+        S.bp = { fill: bpFill, ink: inkLine, accent: accentLine };
+        mat = () => bpFill;
+        decorate = (m, geo, color, role) => { m.castShadow = false; m.receiveShadow = false;
+          m.add(new T.LineSegments(new T.EdgesGeometry(geo, 24), role === 'solid' ? accentLine : inkLine)); m.userData.inked = true; };
       } else if (LOOKNAME === 'clay') {                              // soft-clay.js
         KA.env(S, { top: '#f6f2ea', horizon: '#b9d2d0', bottom: '#3f6466', intensity: 0.22, panels: [{ pos: [-9, 12, 10], size: [16, 12], color: '#fff2df', power: 2.4 }] });
         KA.spot(S, { pos: [-7.5, 11, 9.5], target: [0.4, 1.3, -0.6], color: '#fff0dc', power: 1400, angle: 0.52, penumbra: 1, soft: 1.3, near: 6, far: 40, bias: -0.0003 });
@@ -197,7 +199,7 @@
         const t = String(text || '').toUpperCase().slice(0, 14); if (!t) return null;
         const tex = K.canvas(512, 128, (g, cw, ch) => { g.clearRect(0, 0, cw, ch); let s = 78; g.font = `800 ${s}px ${SANS}`; while (g.measureText(t).width > cw * 0.92 && s > 20) { s -= 4; g.font = `800 ${s}px ${SANS}`; }
           g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = L.text; g.fillText(t, cw / 2, ch / 2); });
-        const m = new T.Mesh(new T.PlaneGeometry(w, w / 4), new T.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false })); m.rotation.x = -Math.PI / 2; return m;
+        const m = new T.Mesh(new T.PlaneGeometry(w, w / 4), new T.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false })); m.rotation.x = -Math.PI / 2; m.userData.plate = true; return m;
       };
 
       // ---------------------------------------------------------------- GEOMETRY: built from the scene description
@@ -267,7 +269,7 @@
         path: (g, o) => {
           let pts = (Array.isArray(o.points) ? o.points : []).filter((p) => Array.isArray(p)).slice(0, 8).map((p) => new T.Vector3((Number(p[0]) || 0) * SPREAD, 0.06 + K.clamp(Number(p[2]) || 0, 0, 1) * 0.5, (Number(p[1]) || 0) * DEPTH));
           if (pts.length < 2) pts = [new T.Vector3(-0.5 * SPREAD, 0.45, 0), new T.Vector3(0, 0.3, 0.1), new T.Vector3(0.5 * SPREAD, 0.08, 0)];
-          const curve = new T.CatmullRomCurve3(pts), tube = mesh(new T.TubeGeometry(curve, 120, 0.008, 10, false), o.color || 'amber', 'solid'); g.add(tube);
+          const curve = new T.CatmullRomCurve3(pts), tube = mesh(new T.TubeGeometry(curve, 120, 0.008, 10, false), o.color || 'amber', 'solid'); tube.userData.path = true; g.add(tube);
           const dot = mesh(new T.SphereGeometry(0.026, 20, 14), o.accent || 'red', 'solid'); g.add(dot);
           const total = tube.geometry.index ? tube.geometry.index.count : 0; g.userData.absolute = true;
           g.userData.tick = (t) => { const u = K.ease(K.seg(t - (g.userData.t0 || 0), 0, Math.max(1.5, D - (g.userData.t0 || 0) - 1.2)));
@@ -373,6 +375,33 @@
       }
 
       // frame whatever is there: the middle and the spread of the objects decide the camera, for both orientations
+      if (LOOKNAME === 'blueprint' && S.bp) {
+        // everything is drawn: screens, documents and shards lose their printed faces and become white linework; a route is a
+        // single ink line; plates (the labels) stay
+        world.traverse((o) => {
+          if (o.isMesh && o.userData.path) {   // a route is one white ink line (its tube's edge lines removed)
+            o.material = new T.MeshBasicMaterial({ color: '#ffffff' }); o.castShadow = false; o.children.filter((c) => c.isLineSegments).forEach((c) => o.remove(c)); return; }
+          if (!o.isMesh || o.userData.plate || o.userData.inked || o.parent && o.parent.userData.plate) return;
+          o.material = S.bp.fill; o.castShadow = false; o.receiveShadow = false;
+          o.add(new T.LineSegments(new T.EdgesGeometry(o.geometry, 24), S.bp.ink)); o.userData.inked = true;
+        });
+        // dimension lines under each object: extension lines, a dimension line with arrowheads, the object's name as the note
+        const dim = new T.LineBasicMaterial({ color: '#cfe0ff' }), dimG = new T.Group(); world.add(dimG);
+        solid.forEach((it) => { const f = foot(it), y = 0.004, zz = f.z1 + 0.07, pts = [];
+          pts.push(f.x0, y, f.z1 + 0.01, f.x0, y, zz + 0.025, f.x1, y, f.z1 + 0.01, f.x1, y, zz + 0.025, f.x0, y, zz, f.x1, y, zz);
+          const a = 0.022; pts.push(f.x0, y, zz, f.x0 + a, y, zz - a * 0.45, f.x0, y, zz, f.x0 + a, y, zz + a * 0.45, f.x1, y, zz, f.x1 - a, y, zz - a * 0.45, f.x1, y, zz, f.x1 - a, y, zz + a * 0.45);
+          const gg = new T.BufferGeometry(); gg.setAttribute('position', new T.Float32BufferAttribute(pts, 3)); const ln = new T.LineSegments(gg, dim); ln.userData.t0 = it.t0; dimG.add(ln); });
+        S.bpDims = dimG;
+        // the title block, lower right of the sheet, as on a real drawing
+        const tb = KA.canvasTex(1024, 384, (ctx, w, h) => { ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 5; ctx.strokeRect(6, 6, w - 12, h - 12);
+          ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(6, h * 0.58); ctx.lineTo(w - 6, h * 0.58); ctx.moveTo(w * 0.62, h * 0.58); ctx.lineTo(w * 0.62, h - 6); ctx.stroke();
+          ctx.fillStyle = '#ffffff'; ctx.textBaseline = 'middle'; ctx.font = '700 70px "Inter", sans-serif';
+          let tt = String(C.title || C.kicker || 'Explainer').toUpperCase(); while (ctx.measureText(tt).width > w - 60 && tt.length > 4) tt = tt.slice(0, -1);
+          ctx.fillText(tt, 30, h * 0.3); ctx.font = '500 40px "Inter", sans-serif'; ctx.fillText(String(C.kicker || '').toUpperCase().slice(0, 26), 30, h * 0.79);
+          ctx.fillText('SHEET 1 OF 1', w * 0.65, h * 0.79); }, {});
+        const tbm = new T.Mesh(new T.PlaneGeometry(0.72, 0.27), new T.MeshBasicMaterial({ map: tb, transparent: true, depthWrite: false }));
+        tbm.rotation.x = -Math.PI / 2; tbm.userData.plate = true; const xr = Math.max(...solid.map((it) => foot(it).x1), 0.3); tbm.position.set(xr - 0.3, 0.003, DEPTH + 0.36); world.add(tbm);
+      }
       const fs = solid.map(foot), cx = fs.length ? (Math.min(...fs.map((f) => f.x0)) + Math.max(...fs.map((f) => f.x1))) / 2 : 0;
       const span = fs.length ? Math.max(...fs.map((f) => f.x1)) - Math.min(...fs.map((f) => f.x0)) : 0.6, topY = Math.max(0.35, ...items.map((it) => it.top));
       const R = RENDER[LOOKNAME], fov = PORTRAIT ? R.fov + 6 : R.fov, lens = Math.tan(15 * Math.PI / 180) / Math.tan(fov * Math.PI / 360);
@@ -395,13 +424,17 @@
           }
           if (g.userData.tick) g.userData.tick(t);
         });
-        const u = K.ease(K.seg(t, 0.2, D)), drift = Math.sin(t * 0.3) * 0.03, ty = Math.min(0.34, topY * 0.58);
+        if (S.bpDims) S.bpDims.children.forEach((ln) => { ln.visible = t >= ln.userData.t0 + 0.6; });
+        const u = K.ease(K.seg(t, 0.2, D)), drift = Math.sin(t * 0.3) * 0.03; let ty = Math.min(0.34, topY * 0.58);
         const yy = (PORTRAIT ? 0.12 : 0) + K.lerp(HEIGHT[0], HEIGHT[1], u);
         let x = cx + drift + K.lerp(0, 0.08, u), y = yy, z = K.lerp(dist0, dist0 * 0.8, u);
         if (CAM === 'orbit') { const a = K.lerp(-0.3, 0.3, u); x = cx + Math.sin(a) * dist0 * 0.9; z = Math.cos(a) * dist0 * 0.9; }
         else if (CAM === 'crane') { y = K.lerp(yy + 0.9, yy, u); z = dist0 * 0.9; }
         else if (CAM === 'track') { x = cx + K.lerp(-0.35, 0.35, u); z = dist0 * 0.88; }
-        KA.look(camera, [x * U, y * U, z * U], [cx * U, ty * U, 0], fov);
+        if (LOOKNAME === 'blueprint') {   // looking down onto the sheet, a slow crane in, like reading a drawing on the table
+          ty = 0.04; y = K.lerp(dist0 * 1.25, dist0 * 1.05, u); z = K.lerp(dist0 * 0.62, dist0 * 0.5, u) + 0.15; x = cx + drift;
+        }
+        KA.look(camera, [x * U, y * U, z * U], [cx * U, ty * U, 0.12 * U], fov);
         KA.focus(camera, [cx * U, ty * U, 0], LOOKNAME === 'blueprint' ? 0 : 0.03);
       };
       const overlay = (g, t, w, h) => {                                // a small caption, lower left, on a panel; never a wall of words

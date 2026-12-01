@@ -76,3 +76,21 @@ def test_the_stage_rung_renders_scenes_on_the_atlas_player():
     src = Path(stage_rung.__file__).read_text(encoding="utf-8")
     i = src.index('elif tpl == "scene-beat" and cfg.get("stage_scene_atlas", True):')
     assert "scene-atlas.js" in src[i:i + 900] and "atlas/player.html" in src[i:i + 900]
+
+
+def test_the_blueprint_look_is_a_drawing():
+    src = ATLAS.read_text(encoding="utf-8")
+    i = src.index("LOOKNAME === 'blueprint') {")
+    bp = src[i:src.index("} else if (LOOKNAME === 'clay')", i)]
+    assert "EdgesGeometry" in bp and "opacity: 0.07" in bp and "m.castShadow = false" in bp and "GreaterDepth" not in bp
+    assert "dimension lines" in src and "title block" in src and "looking down onto the sheet" in src
+
+
+def test_designed_renders_are_never_cropped_by_punch_ins():
+    from studio import cutting
+    data = {"beats": [{"dur": 12.0, "bgs": [{"type": "video", "src": "vid/s2_0.mp4", "tag": "GENERATED · BLENDER", "from": 0},
+                                            {"type": "video", "src": "vid/px1.mp4", "from": 6.0}]}]}
+    cutting.split(data, 4.0, lambda src: 6.0, log=lambda m: None)
+    chart = [b for b in data["beats"][0]["bgs"] if b["src"] == "vid/s2_0.mp4"]
+    stock = [b for b in data["beats"][0]["bgs"] if b["src"] == "vid/px1.mp4"]
+    assert len(chart) == 1 and "punch" not in chart[0] and len(stock) >= 1

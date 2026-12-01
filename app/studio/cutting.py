@@ -29,8 +29,18 @@ def still_ok(bg):
     return bool(bg.get("src"))
 
 
+# designed renders: a chart, a STAGE / Blender scene, motion graphics, Unreal, HyperFrames, three.js. Their framing IS the
+# design; a punch-in crops into it (owner 2026-11-30: the PBS 4.8 GW chart played as a blown-up "4.8")
+DESIGNED = ("BLENDER", "STAGE", "UNREAL", "MOTION", "HYPERFRAMES", "THREEJS", "STUDIO3D", "PHYSICS", "CHART", "GRAPHIC", "ATLAS", "CARD")
+
+
+def designed(bg):
+    tag = str(bg.get("tag") or "").upper()
+    return any(k in tag for k in DESIGNED)
+
+
 def clip_ok(bg):
-    return bg.get("type") == "video" and not _own(bg) and bool(bg.get("src"))
+    return bg.get("type") == "video" and not _own(bg) and not designed(bg) and bool(bg.get("src"))
 
 
 def split(data, sub_secs, clip_len, log=print):
