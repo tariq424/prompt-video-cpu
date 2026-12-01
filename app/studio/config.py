@@ -51,7 +51,7 @@ DEFAULTS = {
     "meta_chain_named_people": True,  # the snapshot -> Meta chain may run on beats about named public figures (clip tagged GENERATED;
                                       # the Publisher declares YouTube "Altered content"). False = skip those beats (old behaviour)
     "meta_chain_max_per_video": 3,    # snapshot -> Meta clips per output (~6 min each)
-    "meta_video_max_per_video": 3,    # Meta video clips per output
+    "meta_video_max_per_video": 10,   # Meta video clips per output (owner 2026-12-01: raised from 3; counted over the whole video)
     "grok_video_on": True,            # rung 5b: grok.com Imagine video (owner's account, free) after Meta, before Flow
     "grok_video_max_per_video": 4,    # Grok video clips per output
     "video_seed_required": True,      # owner 2026-12-01: the video rung animates a seed picture (the beat's Flow picture), never text

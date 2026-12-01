@@ -71,7 +71,9 @@ def main():
         tv.log(f"Flow project: {res['project']}")
         ctx_line = str(data.get("context") or "").strip()   # the story facts, once for the whole message
         msg = tv.SCENE_PREAMBLE + (f"\nEvery scene stays true to these story facts: {ctx_line}" if ctx_line else "") \
-            + "\n\n" + tv._scene_lines(rows)
+            + "\n\n" + tv._scene_lines(rows) \
+            + ("\n\nIMPORTANT: start every item's title with its scene label, exactly S01, S02 ... (for example \"S04 server hall\"). "
+               "Untitled or renamed items cannot be used.")   # 2026-12-01: a 9-scene batch came back titled "Man standing in data center"
         before = {x["key"] for x in tv._tiles(page)}
         tv.log(f"Flow message: {len(rows)} scene(s) in one Agent message")
         tv._send(page, msg)

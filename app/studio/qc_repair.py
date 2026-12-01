@@ -270,6 +270,15 @@ def _img_rung(ctx, img, tag):
             good, why = clip_ok(ctx["cfg"], clip, ctx["work"], f"{img.stem}_seed")
             if good: return Path(clip), img, f"{tag} -> {rung} (seeded)"
             _log(ctx["log"], f"    seeded {rung} failed the frame check ({why}); the picture keeps its camera move")
+    if str(tag).startswith("Asset Bible") and ctx["cfg"].get("atlas_plate_on", True):
+        # owner 2026-12-01: the Asset Bible still moves in Atlas (a flat plane under a dolly / pan / crane / orbit, headless
+        # Chrome), not the CPU depth parallax
+        from . import stage_rung
+        clip = stage_rung.render_plate(ctx["cfg"], img, ctx["work"] / f"{img.stem}_{ctx['key']}_plate.mp4", ctx["W"], ctx["H"],
+                                       max(3.0, float(ctx["need"] or 6.0)), None, ctx["log"], ctx["key"])
+        if clip:
+            good, why = clip_ok(ctx["cfg"], clip, ctx["work"], f"{img.stem}_plate")
+            if good: return Path(clip), img, f"{tag} -> Atlas plate"
     out = ctx["work"] / f"{img.stem}_i2v.mp4"
     clip = image_to_video(img, out, ctx["need"], ctx["W"], ctx["H"], ctx["log"])
     good, why = clip_ok(ctx["cfg"], clip, ctx["work"], img.stem)
@@ -397,7 +406,8 @@ def _rung_blender(ctx):
         from . import stage_rung
         sd = _space(ctx, "blender")
         clip = stage_rung.render(ctx["cfg"], ctx["vo"], ctx["vo"], sd / f"{ctx['key']}_stage.mp4", ctx["W"], ctx["H"],
-                                 max(3.0, float(ctx["need"] or 3.0)), ctx["log"], ctx["key"], sd)
+                                 max(3.0, float(ctx["need"] or 3.0)), ctx["log"], ctx["key"], sd,
+                                 plate=ctx.get("seed"), plate_kind=ctx.get("seed_kind"))
         if clip: return _checked(ctx, clip, "STAGE scene")
     return _checked(ctx, clip, "Blender scene") if clip else (None, None, "no complete Blender scene or STAGE scene")
 

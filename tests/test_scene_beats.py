@@ -75,7 +75,7 @@ def test_crossing_lines_move_beside_the_subject_not_behind_it():
 def test_the_stage_rung_renders_scenes_on_the_atlas_player():
     src = Path(stage_rung.__file__).read_text(encoding="utf-8")
     i = src.index('elif tpl == "scene-beat" and cfg.get("stage_scene_atlas", True):')
-    assert "scene-atlas.js" in src[i:i + 900] and "atlas/player.html" in src[i:i + 900]
+    assert "scene-atlas.js" in src[i:i + 2400] and "atlas/player.html" in src[i:i + 2400]
 
 
 def test_the_blueprint_look_is_a_drawing():

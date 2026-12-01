@@ -169,7 +169,8 @@ def template_clip(ctx, name):
         from . import stage_rung
         sdest = Path(ctx["work"]) / f"stage_{key}.mp4"
         clip = stage_rung.render(cfg, prompt, ctx.get("section_vo") or prompt, sdest, width, height,
-                                 ctx.get("duration", 6.0), ctx["log"], ctx["slot_id"], ctx["work"])
+                                 ctx.get("duration", 6.0), ctx["log"], ctx["slot_id"], ctx["work"],
+                                 plate=ctx.get("seed"), plate_kind=ctx.get("seed_kind"))   # the beat's Asset Bible picture
         if clip:
             return clip, f"STAGE scene ({stage_rung.pick_style(prompt, cfg)}) for this beat"
     if not cfg.get("commentary_templates_on", False):
@@ -327,7 +328,7 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                    "src_mp4": render._source_video(job)}
             ctx["render_unreal"] = lambda c: template_clip(c, "unreal")
             ent = asset_bible.match(bible, vo)
-            if ent: ctx["seed"] = str(job / ent["file"])   # the video rung animates the entity's reference picture
+            if ent: ctx["seed"], ctx["seed_kind"] = str(job / ent["file"]), ent["kind"]   # video seed + Atlas photo board
             def attempt(name, visual=visual, bid=bid, vo=vo, work=work, ctx=ctx):   # bound now: pass 2 calls it later
                 if name == "source":
                     if not visual["director"]["source_allowed"]:

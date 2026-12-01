@@ -26,6 +26,9 @@
     canvas: (w, h, draw) => KA.canvasTex(w, h, draw),
   });
   const C = window.STAGE_CONTENT || {};
+  // owner 2026-12-01: an Asset Bible picture (C.photo) stands in the scene as a lit photo board; loaded before the render
+  const PHOTO = C.photo && C.photo.src ? new Image() : null;
+  if (PHOTO) { (window.STAGE_PRELOAD = window.STAGE_PRELOAD || []).push(new Promise((ok) => { PHOTO.onload = ok; PHOTO.onerror = ok; })); PHOTO.src = C.photo.src; }
   const SANS = '"Inter", "Segoe UI", sans-serif';
   const D = Math.max(3, Math.min(12, Number(C.duration) || 6));
   const W = Number(C.width) || 1920, H = Number(C.height) || 1080, PORTRAIT = H > W;
@@ -249,6 +252,16 @@
         ring: (u) => { const a = u[0] * Math.PI * 2; return [Math.cos(a) * 0.18, 0.22 + Math.sin(a) * 0.18, (u[1] - 0.5) * 0.03]; },
       };
       const BUILD = {
+        photo: (g, o) => {   // the Asset Bible picture on a framed board; a location's board is the backdrop, set back and large
+          if (!PHOTO || !PHOTO.naturalWidth) return BUILD.box(g, o);
+          const asp = PHOTO.naturalWidth / PHOTO.naturalHeight, back = C.photo.kind === 'location';
+          const w = back ? SPREAD * 2.3 : 0.46, h = w / asp, tex = new T.Texture(PHOTO); tex.colorSpace = T.SRGBColorSpace; tex.anisotropy = 8; tex.needsUpdate = true;
+          const frame = mesh(new T.BoxGeometry(w + 0.03, h + 0.03, 0.02), 'ink', 'solid'); frame.position.y = h / 2 + (back ? 0 : 0.08); g.add(frame);
+          const face = new T.Mesh(new T.PlaneGeometry(w, h), new T.MeshBasicMaterial({ map: tex, toneMapped: false })); face.position.set(0, frame.position.y, 0.0115); g.add(face);
+          if (back) { g.userData.absolute = true; g.userData.backdrop = true; g.userData.bw = w; g.userData.bh = h; }   // placed with the camera below
+          else { const leg = mesh(new T.BoxGeometry(0.02, 0.1, 0.02), 'grey', 'solid'); leg.position.y = 0.05; g.add(leg); g.rotation.y = 0.22; }
+          return frame.position.y + h / 2;
+        },
         airliner: (g, o) => airliner(g, o.color || 'white'),
         fragments: (g, o) => {
           const n = 150, r = K.rng(11 + OBJ.indexOf(o) * 7), into = SHAPES[o.into] ? o.into : 'sphere', parts = [];
@@ -365,7 +378,7 @@
         // a line or route that crosses the subject moves into the free space beside it (narrowed to fit), never behind it:
         // a glass subject shows what is behind it, and the line then looks as if it ran through the tail
         const xs0 = Math.min(-SPREAD, ...solid.map((s2) => foot(s2).x0)), xs1 = Math.max(SPREAD, ...solid.map((s2) => foot(s2).x1));
-        items.filter((it) => it.g.userData.absolute).forEach((it) => {
+        items.filter((it) => it.g.userData.absolute && !it.g.userData.backdrop).forEach((it) => {
           const f = foot(it);
           if (!(f.x0 < fm.x1 + GAP && f.x1 > fm.x0 - GAP)) return;
           const left = [xs0, fm.x0 - GAP], right = [fm.x1 + GAP, xs1], side = (right[1] - right[0]) >= (left[1] - left[0]) ? right : left;
@@ -407,6 +420,12 @@
       const R = RENDER[LOOKNAME], fov = PORTRAIT ? R.fov + 6 : R.fov, lens = Math.tan(15 * Math.PI / 180) / Math.tan(fov * Math.PI / 360);
       const dist0 = ((PORTRAIT ? 1.2 : 0.85) + span * (PORTRAIT ? 1.9 : 1.05)) * lens;
       const CAM = ['dolly', 'orbit', 'crane', 'track'].includes(C.camera) ? C.camera : 'dolly';
+      // an Asset Bible location stands behind the whole scene, centred on the framing and big enough to fill the view
+      items.filter((it) => it.g.userData.backdrop).forEach((it) => {
+        const zb = -DEPTH * 2.6, vw = 2 * (dist0 + Math.abs(zb)) * Math.tan(fov * Math.PI / 360) * (W / H) * 1.2;
+        const s = Math.max(1, vw / it.g.userData.bw); it.g.scale.setScalar(s);
+        it.g.position.set(cx, Math.min(0, 0.3 - it.g.userData.bh * s / 2), zb);
+      });
       // each look's camera habit, from its reference: glass at eye level (the band shines through), paper and clay a little
       // above, blueprint and the white model looking down onto the sheet / board
       const HEIGHT = { glass: [0.42, 0.36], paper: [0.62, 0.5], clay: [0.55, 0.45], neon: [0.48, 0.42], blueprint: [1.0, 0.82], model: [0.85, 0.7] }[LOOKNAME];

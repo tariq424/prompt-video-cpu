@@ -241,6 +241,7 @@ def _repair_ctx(ctx):
         "a": 0.0, "b": 6.0, "need": 6.0, "key": str(ctx.get("slot_id") or "slot"),
         "images": ctx.setdefault("images", []),
         "seed": ctx.get("seed"),   # the Asset Bible picture the video rung animates
+        "seed_kind": ctx.get("seed_kind"),
     }
 
 

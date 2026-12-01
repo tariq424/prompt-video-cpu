@@ -24,6 +24,7 @@ const name = qs.get('style') || 'data-skyline';
 const W = Number(qs.get('w')) || 1920, H = Number(qs.get('h')) || 1080;
 const canvas = document.getElementById('c'); canvas.width = W; canvas.height = H;
 await load('lib/stage.js'); await load('lib/sound.js'); await load(`styles/${name}.js`);
+if (window.STAGE_PRELOAD) await Promise.all(window.STAGE_PRELOAD);   // pictures a style draws (Asset Bible plates) are loaded first
 const style = window.STYLES[window.STYLES.length - 1];
 // the families the style asks for, from Google Fonts (K.run then waits for each spec)
 const fams = [...new Set((style.fonts || []).map((f) => (f.match(/"([^"]+)"/) || [])[1]).filter(Boolean))];

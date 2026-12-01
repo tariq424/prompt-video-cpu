@@ -193,9 +193,9 @@ def _blank(img_or_mp4, ffmpeg="ffmpeg"):
         return False
 
 
-def render(cfg, prompt, narration, out_mp4, width=1920, height=1080, duration=6.0, log=print, slot="beat", work=None):
+def render(cfg, prompt, narration, out_mp4, width=1920, height=1080, duration=6.0, log=print, slot="beat", work=None, plate=None, plate_kind=None):
     """-> out_mp4 (Path) or None. Never raises."""
-    t0 = time.time(); failed = None; gen = None
+    t0 = time.time(); failed = None; gen = None; plate_path = None
     try:
         if not cfg.get("stage_on", True):
             return None
@@ -206,7 +206,7 @@ def render(cfg, prompt, narration, out_mp4, width=1920, height=1080, duration=6.
         from . import flight_path   # a flight's descent: the chart of its published readings, no AI writing (owner, 2026-11-29)
         profile = flight_path.profile_for(f"{prompt}\n{narration}")
         style = pick_style(f"{prompt}\n{narration}", cfg); tpl = "profile-beat" if profile else template_for(style)
-        key = hashlib.sha256(json.dumps([tpl, prompt, narration, width, height, duration], sort_keys=True).encode()).hexdigest()[:12]
+        key = hashlib.sha256(json.dumps([tpl, prompt, narration, width, height, duration, str(plate or "")], sort_keys=True).encode()).hexdigest()[:12]
         wd = Path(work or Path(out_mp4).parent) / "stage"; wd.mkdir(parents=True, exist_ok=True)
         out_mp4 = Path(out_mp4)
         if out_mp4.exists() and out_mp4.stat().st_size > 10000:
@@ -271,6 +271,13 @@ def render(cfg, prompt, narration, out_mp4, width=1920, height=1080, duration=6.
             # owner 2026-11-30: each look is its reference atlas style's own rig (lights, materials, bloom, tone), so the scene
             # renders on the atlas runtime (templates/scene-atlas.js); the STAGE-runtime scene-beat.js stays as the fallback
             content.update(name=slug, duration=duration, width=int(width), height=int(height))
+            if plate and Path(plate).is_file() and cfg.get("atlas_bible_photo", True):
+                # owner 2026-12-01: the beat's Asset Bible picture stands in the scene (a location as the backdrop board)
+                psrc, pasp, plate_path = _plate_file(plate, key)
+                content["photo"] = {"src": psrc, "aspect": pasp, "kind": plate_kind or "character"}
+                spot = [0, -1] if plate_kind == "location" else [-0.75, -0.3]
+                content["objects"] = [{"kind": "photo", "at": spot, "motion": "fade" if plate_kind == "location" else "rise"}] + list(content.get("objects") or [])[:6]
+                log(f"  {slot}: Asset Bible picture in the scene ({plate_kind or 'character'})")
             src = "window.STAGE_CONTENT = " + json.dumps(content, ensure_ascii=False) + ";\n" + (KIT / "templates" / "scene-atlas.js").read_text(encoding="utf-8")
             gen = KIT / "atlas" / "styles" / f"{slug}.js"
             page = ["--page", "atlas/player.html", "--w", str(int(width)), "--h", str(int(height))]
@@ -314,6 +321,8 @@ def render(cfg, prompt, narration, out_mp4, width=1920, height=1080, duration=6.
     finally:
         if gen is not None:
             gen.unlink(missing_ok=True)
+        if plate_path is not None:
+            plate_path.unlink(missing_ok=True)
     try:
         Path(out_mp4).unlink(missing_ok=True)
         if failed is not None:
@@ -322,3 +331,54 @@ def render(cfg, prompt, narration, out_mp4, width=1920, height=1080, duration=6.
         pass
     log(f"  {slot}: STAGE scene failed ({why}); next rung")
     return None
+
+
+PLATE_MOVES = ("dolly", "pan", "crane", "orbit")
+
+
+def _plate_file(image, key):
+    """The picture copied (at most 2400 px wide) under the kit, where the render server can serve it. -> (src, aspect, path)."""
+    from PIL import Image
+    d = KIT / "atlas" / "styles" / "_plates"; d.mkdir(parents=True, exist_ok=True)
+    p = d / f"{key}.jpg"
+    im = Image.open(image).convert("RGB")
+    if im.width > 2400: im = im.resize((2400, round(im.height * 2400 / im.width)), Image.LANCZOS)
+    im.save(p, quality=93)
+    return f"styles/_plates/{p.name}", im.width / im.height, p
+
+
+def render_plate(cfg, image, out_mp4, width=1920, height=1080, duration=6.0, move=None, log=print, slot="beat"):
+    """Owner 2026-12-01: an Asset Bible picture as a flat plane in 3D under an Atlas camera move (dolly, pan, crane, orbit),
+    rendered by headless Chrome - not the CPU depth parallax. -> out_mp4 or None. Never raises."""
+    t0 = time.time(); gen = plate = None
+    try:
+        node = shutil.which("node")
+        if not node or not (KIT / "tools" / "render.mjs").exists():
+            log(f"  {slot}: Atlas plate unavailable (Node or the kit is missing)"); return None
+        out_mp4 = Path(out_mp4)
+        if out_mp4.exists() and out_mp4.stat().st_size > 10000: return out_mp4
+        key = hashlib.sha256(json.dumps([str(image), Path(image).stat().st_size, move, width, height, duration, slot]).encode()).hexdigest()[:12]   # slot: each beat its own move
+        move = move if move in PLATE_MOVES else PLATE_MOVES[int(key, 16) % len(PLATE_MOVES)]
+        src, aspect, plate = _plate_file(image, key)
+        slug = f"_plate_{key}"
+        content = {"name": slug, "src": src, "aspect": aspect, "move": move, "duration": round(float(duration), 2),
+                   "width": int(width), "height": int(height)}
+        gen = KIT / "atlas" / "styles" / f"{slug}.js"
+        gen.write_text("window.STAGE_CONTENT = " + json.dumps(content) + ";" + chr(10) + (KIT / "templates" / "plate-atlas.js").read_text(encoding="utf-8"),
+                       encoding="utf-8")
+        r = subprocess.run([node, "tools/render.mjs", "--page", "atlas/player.html", "--w", str(int(width)), "--h", str(int(height)),
+                            "--style", slug, "--video", str(out_mp4.resolve()), "--samples", "1"],
+                           cwd=str(KIT), capture_output=True, text=True, timeout=int(cfg.get("atlas_plate_timeout_s", 240)))
+        if r.returncode != 0 or not out_mp4.exists() or out_mp4.stat().st_size < 10000:
+            raise RuntimeError(" ".join(((r.stdout or "") + (r.stderr or "")).split()[-30:])[:240])
+        log(f"  {slot}: Atlas plate ({move}) rendered in {time.time() - t0:.0f}s")
+        return out_mp4
+    except Exception as e:
+        log(f"  {slot}: Atlas plate failed ({' '.join(str(e).split())[:160]})")
+        return None
+    finally:
+        for f in (gen, plate):
+            try:
+                if f: f.unlink(missing_ok=True)
+            except OSError:
+                pass

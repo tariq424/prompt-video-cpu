@@ -192,6 +192,15 @@ def blender_rung(cfg, sd, sec, key, log, aspect="16:9"):
 _vfails = {}   # (job video folder, route) -> failures this job
 
 
+def _made_in_video(d, name):
+    """Clips of this service already made for the whole video. Each beat has its own folder (build/director/<beat>/...),
+    so counting one folder capped per BEAT, not per video (found 2026-12-01)."""
+    from . import media
+    root = next((p for p in Path(d).parents if p.name == "director"), None)
+    pool = root.glob(f"*/**/flow/*_{name}.mp4") if root else Path(d).glob(f"*_{name}.mp4")
+    return len([x for x in pool if media.ok(x)])
+
+
 def video_rung(cfg, sd, sec, key, log, aspect="16:9", image=None):
     """Visual ladder rung 5: an AI video. Owner 2026-12-01: ONE attempt per beat on ONE service, seeded with a picture
     (the beat's Google Flow picture) so the clip is anchored, never guessed from text; a failure or a timeout moves on at once.
@@ -212,7 +221,7 @@ def video_rung(cfg, sd, sec, key, log, aspect="16:9", image=None):
         if media.ok(out): return out, f"GENERATED · {name.upper()}", f"{name} video"
         if not cfg.get(on, True) or not available(cfg, route): continue
         if _vfails.get((str(d), route), 0) >= 2: continue
-        if len([x for x in d.glob(f"*_{name}.mp4") if media.ok(x)]) >= cap: continue
+        if _made_in_video(d, name) >= cap: continue
         desc = (sec.get("vo") or sec.get("narration") or "") if isinstance(sec, dict) else str(sec or "")
         t0 = time.time()
         r = run(cfg, route, desc[:600], aspect, out, log, image=seed, timeout=limit)
