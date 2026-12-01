@@ -95,49 +95,102 @@
     build(S) {
       const T = S.THREE, scene = S.scene, R = S.renderer;
       // ---------------------------------------------------------------- the look: backdrop, light, floor, materials
-      scene.background = new T.Color(L.bg);
-      const envScene = new T.Scene(); envScene.background = new T.Color(L.bg).multiplyScalar(0.4);
-      const glow = (w, h, x, y, z, ry, c, k) => { const m = new T.Mesh(new T.PlaneGeometry(w, h), new T.MeshBasicMaterial({ color: new T.Color(c).multiplyScalar(k), side: T.DoubleSide })); m.position.set(x, y, z); m.rotation.y = ry; envScene.add(m); };
-      glow(30, 2.2, 0, 0.8, -8, 0, L.env[0][0], L.env[0][1]); glow(2.4, 4, -5, 2, 1, Math.PI / 2, L.env[1][0], L.env[1][1]); glow(2.4, 4, 5, 2, 1, -Math.PI / 2, L.env[2][0], L.env[2][1]); glow(3, 1.5, 0, 4, 4, Math.PI, '#ffffff', 1.2);
-      scene.environment = new T.PMREMGenerator(R).fromScene(envScene, 0.03).texture;
-      const floorTex = K.canvas(1024, 1024, (g, w, h) => {
-        g.fillStyle = L.floor; g.fillRect(0, 0, w, h);
-        const r = K.rng(7);
-        if (L.grid) { g.strokeStyle = 'rgba(160,215,255,0.35)'; g.lineWidth = 2; for (let i = 0; i <= 16; i++) { g.beginPath(); g.moveTo(i * w / 16, 0); g.lineTo(i * w / 16, h); g.moveTo(0, i * h / 16); g.lineTo(w, i * h / 16); g.stroke(); } }
-        else for (let i = 0; i < 7000; i++) { const v = r() * 22 - 11; g.fillStyle = `rgba(${128 + v},${128 + v},${128 + v},0.05)`; g.fillRect(r() * w, r() * h, 1 + r() * 3, 1 + r() * 3); }
-      });
-      floorTex.wrapS = floorTex.wrapT = T.RepeatWrapping; floorTex.repeat.set(3, 3);
-      const floor = new T.Mesh(new T.PlaneGeometry(14, 9.6), new T.MeshStandardMaterial({ map: floorTex, roughness: L.floorRough, metalness: LOOKNAME === 'neon' ? 0.6 : 0, envMapIntensity: L.floorEnv != null ? L.floorEnv : LOOKNAME === 'neon' ? 1.2 : 0.25 }));
-      floor.rotation.x = -Math.PI / 2; floor.position.z = 2.4; floor.receiveShadow = true; scene.add(floor);   // ends at the backdrop (z -2.4)
-      if (L.band) {   // the look's back light: a soft horizontal band on a wall behind the stage, just above the floor line
-        const bt = K.canvas(1024, 1024, (g, w, h) => {
-          const gr = g.createLinearGradient(0, 0, 0, h);            // the wall spans y -0.5 .. 5.5, so the floor line is at 0.917
-          gr.addColorStop(0, '#000000'); gr.addColorStop(0.7, '#030406'); gr.addColorStop(0.83, '#14181f'); gr.addColorStop(0.856, L.band);
-          gr.addColorStop(0.868, 'rgb(150,160,178)'); gr.addColorStop(0.886, '#1a1d24'); gr.addColorStop(1, '#050608');
+      const pools = [];   // caustic light pools under glass objects (glass look)
+      let lamp = null, lampXZ = null;
+      if (LOOKNAME === 'glass') {
+        // Glass and Light, the reference card's own rig (templates/glass-beat.js): a dark stone table, a back-lit wall with one bright
+        // band, a moving lamp behind the subject, hard rims, and caustic pools where light comes through the glass.
+        scene.background = new T.Color('#050608');
+        const envScene = new T.Scene(); envScene.background = new T.Color('#020203');
+        const glow = (w, h, x, y, z, ry, c, k) => { const m = new T.Mesh(new T.PlaneGeometry(w, h), new T.MeshBasicMaterial({ color: new T.Color(c).multiplyScalar(k), side: T.DoubleSide })); m.position.set(x, y, z); m.rotation.y = ry; envScene.add(m); };
+        glow(30, 2.2, 0, 0.6, -8, 0, '#fff3e0', 2.2); glow(2.2, 4, -5, 2, 1, Math.PI / 2, '#ffffff', 6); glow(2.2, 4, 5, 2, 1, -Math.PI / 2, '#ffffff', 5); glow(3, 1.5, 0, 4, 4, Math.PI, '#ffffff', 1.5);
+        scene.environment = new T.PMREMGenerator(R).fromScene(envScene, 0.03).texture;
+        const back = new T.Mesh(new T.PlaneGeometry(14, 6), new T.MeshBasicMaterial({ map: K.canvas(1024, 512, (g, w, h) => {
+          const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#010102'); gr.addColorStop(0.5, '#040508'); gr.addColorStop(0.585, '#2c3340'); gr.addColorStop(0.635, '#fff1dc'); gr.addColorStop(0.675, '#8d98aa'); gr.addColorStop(0.73, '#14171d'); gr.addColorStop(1, '#050608');
           g.fillStyle = gr; g.fillRect(0, 0, w, h);
-          const v = g.createRadialGradient(w / 2, h * 0.85, 10, w / 2, h * 0.85, w * 0.62); v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.9)');
-          g.fillStyle = v; g.fillRect(0, 0, w, h); });
-        const back = new T.Mesh(new T.PlaneGeometry(18, 6), new T.MeshBasicMaterial({ map: bt })); back.position.set(0, 2.5, -2.4); scene.add(back);
-        [-1, 0, 1].forEach((k) => { const sp = new T.SpotLight('#fff3e0', 1.4, 6, 0.34, 0.9, 1.6); sp.position.set(k * 1.0, 2.6, 0.6); sp.target.position.set(k * 0.8, 0, 0); sp.castShadow = k === 0; scene.add(sp); scene.add(sp.target); });
+          for (let k = 0; k < 9; k++) { const x = w * (0.1 + k * 0.1) + (k % 2) * 20; g.fillStyle = k % 3 === 0 ? 'rgba(0,0,0,0.55)' : 'rgba(0,0,0,0.25)'; g.fillRect(x, h * 0.45, 10 + (k % 3) * 8, h * 0.35); }
+          const v = g.createRadialGradient(w / 2, h * 0.64, 10, w / 2, h * 0.64, w * 0.6); v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.7)'); g.fillStyle = v; g.fillRect(0, 0, w, h);
+        }) }));
+        back.position.set(0, 1.2, -2.6); scene.add(back);
+        const stone = K.canvas(1024, 1024, (g, w, h) => {
+          g.fillStyle = '#0c0d0f'; g.fillRect(0, 0, w, h);
+          const r = K.rng(3); for (let k = 0; k < 9000; k++) { const v = 12 + r() * 18; g.fillStyle = `rgba(${v},${v},${v + 3},${0.25 + r() * 0.3})`; g.fillRect(r() * w, r() * h, 1 + r() * 3, 1 + r() * 3); }
+          for (let k = 0; k < 30; k++) { g.strokeStyle = `rgba(90,92,98,${0.04 + r() * 0.06})`; g.lineWidth = 1 + r() * 2; g.beginPath(); let x = r() * w, y = r() * h; g.moveTo(x, y); for (let q = 0; q < 8; q++) { x += (r() - 0.5) * 160; y += (r() - 0.3) * 120; g.lineTo(x, y); } g.stroke(); }
+        });
+        stone.wrapS = stone.wrapT = T.RepeatWrapping; stone.repeat.set(3, 3);
+        const table = new T.Mesh(new T.PlaneGeometry(10, 10), new T.MeshStandardMaterial({ map: stone, color: '#5a5e66', roughness: 0.42, metalness: 0, envMapIntensity: 0.06 }));
+        table.rotation.x = -Math.PI / 2; table.receiveShadow = true; scene.add(table);
+        lamp = new T.SpotLight('#fff1dc', 26, 0, 0.42, 0.8, 2);
+        lamp.castShadow = true; lamp.shadow.mapSize.set(2048, 2048); lamp.shadow.bias = -0.0004; lamp.shadow.normalBias = 0.02;
+        scene.add(lamp, lamp.target); lamp.target.position.set(0, 0.15, 0.1); S.softLight(lamp, 0.25); lampXZ = new T.Vector2();
+        scene.add(new T.HemisphereLight('#a8b8d0', '#050505', 0.07));
+        const rimL = new T.DirectionalLight('#ffffff', 0.6); rimL.position.set(-3, 1.2, 0.4); scene.add(rimL);
+        const rimR = new T.DirectionalLight('#ffffff', 0.5); rimR.position.set(3, 1.2, 0.2); scene.add(rimR);
+        const front = new T.DirectionalLight('#fff4e6', 0.3); front.position.set(0.3, 1.0, 3); scene.add(front);
+        const caustic = K.canvas(512, 512, (g, w, h) => {
+          const rg = g.createRadialGradient(w / 2, h / 2, 4, w / 2, h / 2, w / 2); rg.addColorStop(0, 'rgba(255,255,255,0.9)'); rg.addColorStop(0.45, 'rgba(255,255,255,0.35)'); rg.addColorStop(1, 'rgba(255,255,255,0)');
+          g.fillStyle = rg; g.fillRect(0, 0, w, h); const r = K.rng(11); g.globalCompositeOperation = 'lighter';
+          for (let k = 0; k < 16; k++) { const rr = w * (0.12 + r() * 0.3), a0 = r() * 6.28, sp = 0.6 + r() * 1.4; g.strokeStyle = `rgba(255,255,255,${0.25 + r() * 0.45})`; g.lineWidth = 1.5 + r() * 3;
+            g.beginPath(); for (let q = 0; q <= 40; q++) { const a = a0 + (q / 40) * sp, wob = Math.sin(q * 0.7 + k) * w * 0.02; g.lineTo(w / 2 + Math.cos(a) * (rr + wob), h / 2 + Math.sin(a) * (rr + wob) * 0.8); } g.stroke(); } });
+        S.pool = (c) => { const m = new T.Mesh(new T.PlaneGeometry(1, 1), new T.MeshBasicMaterial({ map: caustic, color: '#ffffff', transparent: true, blending: T.AdditiveBlending, depthWrite: false }));
+          m.rotation.x = -Math.PI / 2; m.position.y = 0.002; scene.add(m); pools.push({ m, c }); return m; };
+      } else {
+        scene.background = new T.Color(L.bg);
+        const envScene = new T.Scene(); envScene.background = new T.Color(L.bg).multiplyScalar(0.4);
+        const glow = (w, h, x, y, z, ry, c, k) => { const m = new T.Mesh(new T.PlaneGeometry(w, h), new T.MeshBasicMaterial({ color: new T.Color(c).multiplyScalar(k), side: T.DoubleSide })); m.position.set(x, y, z); m.rotation.y = ry; envScene.add(m); };
+        glow(30, 2.2, 0, 0.8, -8, 0, L.env[0][0], L.env[0][1]); glow(2.4, 4, -5, 2, 1, Math.PI / 2, L.env[1][0], L.env[1][1]); glow(2.4, 4, 5, 2, 1, -Math.PI / 2, L.env[2][0], L.env[2][1]); glow(3, 1.5, 0, 4, 4, Math.PI, '#ffffff', 1.2);
+        scene.environment = new T.PMREMGenerator(R).fromScene(envScene, 0.03).texture;
+        const floorTex = K.canvas(1024, 1024, (g, w, h) => {
+          g.fillStyle = L.floor; g.fillRect(0, 0, w, h);
+          const r = K.rng(7);
+          if (L.grid) { g.strokeStyle = 'rgba(160,215,255,0.35)'; g.lineWidth = 2; for (let i = 0; i <= 16; i++) { g.beginPath(); g.moveTo(i * w / 16, 0); g.lineTo(i * w / 16, h); g.moveTo(0, i * h / 16); g.lineTo(w, i * h / 16); g.stroke(); } }
+          else for (let i = 0; i < 7000; i++) { const v = r() * 22 - 11; g.fillStyle = `rgba(${128 + v},${128 + v},${128 + v},0.05)`; g.fillRect(r() * w, r() * h, 1 + r() * 3, 1 + r() * 3); }
+        });
+        floorTex.wrapS = floorTex.wrapT = T.RepeatWrapping; floorTex.repeat.set(3, 3);
+        const floor = new T.Mesh(new T.PlaneGeometry(14, 9.6), new T.MeshStandardMaterial({ map: floorTex, roughness: L.floorRough, metalness: LOOKNAME === 'neon' ? 0.6 : 0, envMapIntensity: L.floorEnv != null ? L.floorEnv : LOOKNAME === 'neon' ? 1.2 : 0.25 }));
+        floor.rotation.x = -Math.PI / 2; floor.position.z = 2.4; floor.receiveShadow = true; scene.add(floor);   // ends at the backdrop (z -2.4)
+        if (L.band) {   // the look's back light: a soft horizontal band on a wall behind the stage, just above the floor line
+          const bt = K.canvas(1024, 1024, (g, w, h) => {
+            const gr = g.createLinearGradient(0, 0, 0, h);            // the wall spans y -0.5 .. 5.5, so the floor line is at 0.917
+            gr.addColorStop(0, '#000000'); gr.addColorStop(0.7, '#030406'); gr.addColorStop(0.83, '#14181f'); gr.addColorStop(0.856, L.band);
+            gr.addColorStop(0.868, 'rgb(150,160,178)'); gr.addColorStop(0.886, '#1a1d24'); gr.addColorStop(1, '#050608');
+            g.fillStyle = gr; g.fillRect(0, 0, w, h);
+            const v = g.createRadialGradient(w / 2, h * 0.85, 10, w / 2, h * 0.85, w * 0.62); v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.9)');
+            g.fillStyle = v; g.fillRect(0, 0, w, h); });
+          const back = new T.Mesh(new T.PlaneGeometry(18, 6), new T.MeshBasicMaterial({ map: bt })); back.position.set(0, 2.5, -2.4); scene.add(back);
+          [-1, 0, 1].forEach((k) => { const sp = new T.SpotLight('#fff3e0', 1.4, 6, 0.34, 0.9, 1.6); sp.position.set(k * 1.0, 2.6, 0.6); sp.target.position.set(k * 0.8, 0, 0); sp.castShadow = k === 0; scene.add(sp); scene.add(sp.target); });
+        }
+        const key = new T.DirectionalLight(L.key[0], L.key[1]); key.position.set(-1.6, 3.2, 2.2); key.castShadow = true;
+        key.shadow.mapSize.set(2048, 2048); Object.assign(key.shadow.camera, { left: -2.4, right: 2.4, top: 2.4, bottom: -2.4, near: 0.5, far: 9 }); key.shadow.bias = -0.0004; scene.add(key);
+        scene.add(new T.AmbientLight('#ffffff', L.fill));
+        if (LOOKNAME === 'glass' || LOOKNAME === 'neon') { const rim = new T.PointLight(L.accent, 3.5, 6); rim.position.set(0, 1.6, -1.8); scene.add(rim); }
       }
-      const key = new T.DirectionalLight(L.key[0], L.key[1]); key.position.set(-1.6, 3.2, 2.2); key.castShadow = true;
-      key.shadow.mapSize.set(2048, 2048); Object.assign(key.shadow.camera, { left: -2.4, right: 2.4, top: 2.4, bottom: -2.4, near: 0.5, far: 9 }); key.shadow.bias = -0.0004; scene.add(key);
-      scene.add(new T.AmbientLight('#ffffff', L.fill));
-      if (LOOKNAME === 'glass' || LOOKNAME === 'neon') { const rim = new T.PointLight(L.accent, 3.5, 6); rim.position.set(0, 1.6, -1.8); scene.add(rim); }
 
       // one material per look: THE SAME geometry reads as glass, paper, blueprint line-work, clay, neon or a white model
       const mat = (color, role) => {
         const c = new T.Color(hex(color, PAL[L.base]));
         if (LOOKNAME === 'glass') return role === 'solid'
-          ? new T.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0.55, roughness: 0.25, metalness: 0.1 })
-          : new T.MeshPhysicalMaterial({ color: c.clone().lerp(new T.Color('#ffffff'), 0.55), transmission: 0.92, thickness: 0.25, ior: 1.48, roughness: 0.04, attenuationColor: c, attenuationDistance: 0.5, envMapIntensity: 1.8, clearcoat: 1, emissive: c, emissiveIntensity: 0.12 });
+          // an accent is tinted glass, like the reference card's liquids (never opaque plastic)
+          ? new T.MeshPhysicalMaterial({ color: c.clone().lerp(new T.Color('#ffffff'), 0.5), transmission: 0.9, thickness: 0.3, ior: 1.4, attenuationColor: c, attenuationDistance: 0.35, roughness: 0.03, envMapIntensity: 1.4, specularIntensity: 1, clearcoat: 1, clearcoatRoughness: 0.03 })
+          // everything else is clear glass, made as the reference card makes it (glass-beat.js glassShell)
+          : new T.MeshPhysicalMaterial({ color: '#000000', roughness: 0.04, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.03, envMapIntensity: 2.4,
+              transparent: true, blending: T.AdditiveBlending, depthWrite: false, side: T.DoubleSide, specularIntensity: 1 });
         if (LOOKNAME === 'paper') return new T.MeshStandardMaterial({ color: c.clone().lerp(new T.Color('#f6ead6'), role === 'solid' ? 0.15 : 0.45), roughness: 0.92, metalness: 0 });
         if (LOOKNAME === 'blueprint') return new T.MeshBasicMaterial({ color: c.clone().lerp(new T.Color('#bfe6ff'), 0.5), wireframe: role !== 'solid', transparent: true, opacity: role === 'solid' ? 0.9 : 0.75 });
         if (LOOKNAME === 'clay') return new T.MeshStandardMaterial({ color: c.clone().lerp(new T.Color('#f2e2d0'), 0.3), roughness: 0.98, metalness: 0 });
         if (LOOKNAME === 'neon') return new T.MeshStandardMaterial({ color: new T.Color('#0b0b14'), emissive: c, emissiveIntensity: role === 'solid' ? 2.4 : 1.1, roughness: 0.35, metalness: 0.4 });
         return new T.MeshStandardMaterial({ color: role === 'solid' ? c.clone().lerp(new T.Color('#ffffff'), 0.25) : new T.Color('#f3f4f6'), roughness: 0.85, metalness: 0 });
       };
-      const mesh = (geo, color, role) => { const m = new T.Mesh(geo, mat(color, role)); m.castShadow = true; m.receiveShadow = true; return m; };
+      const glassBody = (color) => new T.MeshPhysicalMaterial({ color: '#ffffff', transmission: 1, thickness: 0.3, ior: 1.52, roughness: 0.0, dispersion: 0.8,
+        envMapIntensity: 0.9, specularIntensity: 1,
+        attenuationColor: (hex(color, '') && color !== 'white' && color !== 'grey' ? new T.Color(hex(color, '#bfe9ff')).lerp(new T.Color('#ffffff'), 0.35) : new T.Color('#d6f1fb')), attenuationDistance: 1.1 });
+      const mesh = (geo, color, role) => {
+        if (LOOKNAME === 'glass' && role !== 'solid') {   // the reference card's glass: a refractive body with the clearcoated shell over it
+          const body = new T.Mesh(geo, glassBody(color)); body.castShadow = false; body.receiveShadow = false;
+          const shell = new T.Mesh(geo, mat(color, role)); shell.renderOrder = 2; body.add(shell);
+          return body;
+        }
+        const m = new T.Mesh(geo, mat(color, role)); m.castShadow = true; m.receiveShadow = true; return m; };
       const plate = (text, w = 0.34) => {                 // a small name plate, the only words on an object
         const t = String(text || '').toUpperCase().slice(0, 14); if (!t) return null;
         const tex = K.canvas(512, 128, (g, cw, ch) => { g.clearRect(0, 0, cw, ch); let s = 78; g.font = `800 ${s}px ${SANS}`; while (g.measureText(t).width > cw * 0.92 && s > 20) { s -= 4; g.font = `800 ${s}px ${SANS}`; }
@@ -158,11 +211,22 @@
           const sh = new T.Shape(); pts.forEach(([x, z], i) => (i ? sh.lineTo(x, z * side) : sh.moveTo(x, z * side))); sh.closePath();
           const geo = new T.ExtrudeGeometry(sh, { depth: thick, bevelEnabled: false }); geo.rotateX(Math.PI / 2); geo.translate(0, y + thick / 2, 0);
           const m = mesh(geo, col); m.material.side = T.DoubleSide; g.add(m); });
-        flat([[0.07, R * 0.6], [-0.03, R * 0.6], [-0.13, 0.27], [-0.085, 0.27]], Y - 0.016, color);        // swept main wings
+        // main wings: a wide root (0.15) tapering to a narrow tip (0.045), swept ~25 degrees, 5 degrees of dihedral, a winglet
+        const wingPts = [[0.085, 0], [-0.065, 0], [-0.135, 0.255], [-0.09, 0.255]];
+        [1, -1].forEach((side) => {
+          const sh = new T.Shape(); wingPts.forEach(([x, z], k) => (k ? sh.lineTo(x, z) : sh.moveTo(x, z))); sh.closePath();
+          const geo = new T.ExtrudeGeometry(sh, { depth: 0.008, bevelEnabled: true, bevelThickness: 0.002, bevelSize: 0.002, bevelSegments: 1 });
+          geo.rotateX(Math.PI / 2);                  // the outline's second axis now runs out along +z
+          const w = mesh(geo, color); w.material.side = T.DoubleSide;
+          const pivot = new T.Group(); pivot.position.set(0, Y - 0.018, side * R * 0.75); pivot.add(w);
+          pivot.scale.z = side;                       // the mirror is applied to the pivot, before any rotation
+          pivot.rotation.x = -side * 0.087;           // dihedral: the tip rises
+          g.add(pivot);
+          const wl = mesh(new T.BoxGeometry(0.04, 0.035, 0.004), color); wl.position.set(-0.115, 0.017, 0.255); wl.rotation.z = 0.35; pivot.add(wl);   // winglet
+          const e = mesh(new T.CylinderGeometry(0.018, 0.015, 0.08, 24), color); e.rotation.z = Math.PI / 2; e.position.set(0.06, -0.03, 0.09); pivot.add(e);   // engine, ahead of the leading edge
+          const py = mesh(new T.BoxGeometry(0.035, 0.02, 0.006), color); py.position.set(0.035, -0.012, 0.09); pivot.add(py);
+        });
         flat([[-0.225, R * 0.3], [-0.27, R * 0.3], [-0.31, 0.1], [-0.285, 0.1]], Y + 0.012, color, 0.005);   // tailplanes
-        [1, -1].forEach((side) => {                                                                          // engines under the wings
-          const e = mesh(new T.CylinderGeometry(0.017, 0.015, 0.075, 20), 'grey', 'solid'); e.rotation.z = Math.PI / 2; e.position.set(0.035, Y - 0.04, side * 0.1); g.add(e);
-          const py = mesh(new T.BoxGeometry(0.03, 0.02, 0.006), 'grey', 'solid'); py.position.set(0.025, Y - 0.025, side * 0.1); g.add(py); });
         const fin = new T.Shape(); fin.moveTo(-0.2, 0); fin.lineTo(-0.29, 0); fin.lineTo(-0.325, 0.12); fin.lineTo(-0.285, 0.12); fin.closePath();   // vertical fin
         const fg = new T.ExtrudeGeometry(fin, { depth: 0.007, bevelEnabled: false }); fg.translate(0, Y + R * 0.6, -0.0035);
         g.add(mesh(fg, 'orange', 'solid'));
@@ -260,6 +324,7 @@
 
       const items = OBJ.map((o, i) => {
         const g = new T.Group(), kind = BUILD[o.kind] ? o.kind : 'box';
+        if (S.pool && !['path'].includes(o.kind)) g.userData.pool = S.pool(o.color || 'white');
         const top = BUILD[kind](g, o) || 0.3, sc = SCALE * K.clamp(({ s: 0.75, m: 1, l: 1.35 })[o.size] || Number(o.size) || 1, 0.5, 1.6);
         const home = g.userData.absolute ? new T.Vector3(0, 0, 0) : new T.Vector3(px(o), 0, pz(o));
         if (!g.userData.absolute) { g.scale.setScalar(sc); const p = plate(o.label); if (p) { p.position.set(0, 0.004, 0.24 / sc + 0.02); p.scale.setScalar(1 / sc * (PORTRAIT ? 0.8 : 1)); g.add(p); } }
@@ -272,6 +337,7 @@
       const dist0 = (PORTRAIT ? 2.8 : 1.6) + span * (PORTRAIT ? 1.5 : 0.6), CAM = ['dolly', 'orbit', 'crane', 'track'].includes(C.camera) ? C.camera : 'dolly';
 
       return function update(t) {
+        if (lamp && lampXZ) { const sw = Math.sin(t * 0.38 + 0.4) * 0.9; lampXZ.set(sw, -1.7); }
         items.forEach((it) => {
           const u = K.easeOut(K.seg(t, it.t0, it.t0 + 0.8)), g = it.g; g.visible = t >= it.t0 - 0.02;
           if (!g.userData.absolute) {
@@ -282,9 +348,16 @@
             else if (it.motion === 'grow') { const s = Math.max(0.001, K.back(K.seg(t, it.t0, it.t0 + 0.8))); g.scale.setScalar(s * SCALE * K.clamp(({ s: 0.75, m: 1, l: 1.35 })[it.o.size] || Number(it.o.size) || 1, 0.5, 1.6)); }
           }
           if (g.userData.tick) g.userData.tick(t);
+          const pl = g.userData.pool;                    // light through the glass lands on the table, away from the lamp
+          if (pl) { const o = new T.Vector2(g.position.x, g.position.z), dir = o.clone().sub(lampXZ).normalize(), rad = 0.09 * g.scale.x, cc = o.clone().add(dir.clone().multiplyScalar(rad + 0.2));
+            pl.position.x = cc.x; pl.position.z = cc.y; pl.rotation.z = -Math.atan2(dir.y, dir.x) + Math.PI / 2; pl.scale.set(rad * 3.2, rad * 4.6, 1);
+            const k = g.visible ? K.clamp((t - it.t0) / 0.8) : 0; pl.material.color.set(hex(it.o.color, '#ffffff')).multiplyScalar(0.55 * k); pl.visible = k > 0.01; }
         });
-        const u = K.ease(K.seg(t, 0.2, D)), drift = Math.sin(t * 0.3) * 0.03, ty = Math.min(0.3, topY * 0.5);
-        let x = cx + drift, y = PORTRAIT ? 0.8 : 0.5, z = K.lerp(dist0, dist0 * 0.82, u);
+        if (lamp) { const sw = Math.sin(t * 0.38 + 0.4) * 0.9; lamp.position.set(sw, 2.3, -1.7); lampXZ.set(sw, -1.7); }
+        const u = K.ease(K.seg(t, 0.2, D)), drift = Math.sin(t * 0.3) * 0.03, ty = LOOKNAME === 'glass' ? Math.min(0.34, topY * 0.62) : Math.min(0.3, topY * 0.5);
+        // glass: eye level with the subject, so the back-lit band is BEHIND it and shines through; other looks look down a little
+        const gl = LOOKNAME === 'glass';
+        let x = cx + drift + K.lerp(0, 0.08, u), y = PORTRAIT ? K.lerp(gl ? 0.6 : 0.95, gl ? 0.5 : 0.8, u) : K.lerp(gl ? 0.44 : 0.68, gl ? 0.38 : 0.56, u), z = K.lerp(dist0, dist0 * 0.78, u);
         if (CAM === 'orbit') { const a = K.lerp(-0.28, 0.28, u); x = cx + Math.sin(a) * dist0 * 0.9; z = Math.cos(a) * dist0 * 0.9; }
         else if (CAM === 'crane') { y = K.lerp(1.7, 0.6, u); z = dist0 * 0.92; }
         else if (CAM === 'track') { x = cx + K.lerp(-0.35, 0.35, u); z = dist0 * 0.9; }
