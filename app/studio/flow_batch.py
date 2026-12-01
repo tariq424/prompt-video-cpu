@@ -47,7 +47,7 @@ def switch_off(cfg, why, log):
         f"(delete {_off_file(cfg)} to allow it again)")
 
 
-def run(cfg, job, beats, log, stop=lambda: False):
+def run(cfg, job, beats, log, stop=lambda: False, sub="flow_batch"):
     """beats: [{"id", "prompt", "narration"}] -> {id: Path to its picture}. Never raises."""
     on, why = enabled(cfg)
     if not on:
@@ -55,7 +55,7 @@ def run(cfg, job, beats, log, stop=lambda: False):
     beats = beats[: int(cfg.get("flow_batch_max", 20))]
     if len(beats) < int(cfg.get("flow_batch_min", 3)):
         log(f"Flow batch: only {len(beats)} beat(s) left without a picture; not worth a Flow batch"); return {}
-    wd = Path(job) / "build" / "flow_batch"
+    wd = Path(job) / "build" / sub   # "asset_bible": the pre-production reference pictures
     wd.mkdir(parents=True, exist_ok=True)
     have = {p.stem: p for p in wd.glob("*.jpg")}
     if all(b["id"] in have for b in beats):

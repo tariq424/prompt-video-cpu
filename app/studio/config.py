@@ -56,6 +56,9 @@ DEFAULTS = {
     "grok_video_max_per_video": 4,    # Grok video clips per output
     "video_seed_required": True,      # owner 2026-12-01: the video rung animates a seed picture (the beat's Flow picture), never text
     "video_rung_timeout": 180,        # one attempt per beat on one service, then the next rung
+    "asset_bible_on": True,           # owner 2026-12-01: pre-production reference pictures of recurring entities (one Flow message)
+    "asset_bible_max": 8,
+    "asset_bible_max_uses": 3,        # times one reference picture may be a beat's picture (variety)
     "animate_flow_pictures": True,    # a Flow batch picture gets ONE seeded Meta/Grok try; a miss keeps its camera move
     "meta_video_on": True,            # rung 5a: meta.ai video (free) for a beat nothing above filled, before Flow
     "flow_via_routes": True,          # rung 5b: Flow through the proven route (flow.google.com) instead of flow.py (old labs.google URL)

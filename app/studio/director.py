@@ -307,6 +307,11 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
     from . import flow_batch
     batch_on, _why = flow_batch.enabled(cfg)
     pending, flow_pics = [], {}
+    # owner 2026-12-01: pre-production first - the Asset Bible (recurring characters, places, objects; one Flow message)
+    # is finished before a single beat is walked; beats that name an entity reuse its reference picture as picture and seed
+    from . import asset_bible
+    bible = asset_bible.build(cfg, job, plan, log, stop) if batch_on else {}
+    bible_uses, bible_cap = {}, int(cfg.get("asset_bible_max_uses", 3))
     for section in plan["sections"]:
         for visual in section.get("visuals", []):
             if visual.get("edit_bgs") or visual.get("edit_clip"):
@@ -321,6 +326,8 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                    "slot_id": bid, "log": log, "wg": wg, "stop": stop, "work": work, "director": True,
                    "src_mp4": render._source_video(job)}
             ctx["render_unreal"] = lambda c: template_clip(c, "unreal")
+            ent = asset_bible.match(bible, vo)
+            if ent: ctx["seed"] = str(job / ent["file"])   # the video rung animates the entity's reference picture
             def attempt(name, visual=visual, bid=bid, vo=vo, work=work, ctx=ctx):   # bound now: pass 2 calls it later
                 if name == "source":
                     if not visual["director"]["source_allowed"]:
@@ -376,13 +383,23 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
         for visual, vo, attempt, rest, ctx in pending:
             bid = visual["id"]
             def second(name, attempt=attempt, bid=bid, ctx=ctx):
+                if name == "asset_bible":
+                    ent = asset_bible.match(bible, vo)
+                    if not ent:
+                        return "skipped", "no Asset Bible entity in this line", None
+                    if bible_uses.get(ent["id"], 0) >= bible_cap:
+                        return "skipped", f"{ent['id']} already shown {bible_cap} times", None
+                    r = rung_walk.picture_attempt(ctx, job / ent["file"], f"Asset Bible {ent['id']}", name="asset_bible")
+                    if r[0] == "fired": bible_uses[ent["id"]] = bible_uses.get(ent["id"], 0) + 1
+                    return r
                 if name == "flow_batch":
                     pic = flow_pics.get(bid)
                     if not pic:
                         return "skipped", "no Flow batch picture for this beat", None
                     return rung_walk.picture_attempt(ctx, pic, "Flow batch picture")
                 return attempt(name)
-            rung = rung_walk.climb(bid, vo, vo, second, log, stop, names=["flow_batch"] + rest, guard=rung_guard.for_job(job))
+            first = (["asset_bible"] if bible.get("entities") else []) + ["flow_batch"]
+            rung = rung_walk.climb(bid, vo, vo, second, log, stop, names=first + rest, guard=rung_guard.for_job(job))
             _finish_long(job, visual, bid, rung, log, save, plan)
     if kept:
         log(f"Director: {kept} beat(s) kept from the last run (their ladder already fired); only the rest were walked")

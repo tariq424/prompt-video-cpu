@@ -255,7 +255,7 @@ def _gen_image(ctx, text, key, cfg):
 
 
 def _img_rung(ctx, img, tag):
-    if str(tag).startswith("Flow batch") and ctx["cfg"].get("animate_flow_pictures", True) and ctx.get("vo"):
+    if str(tag).startswith(("Flow batch", "Asset Bible")) and ctx["cfg"].get("animate_flow_pictures", True) and ctx.get("vo"):
         # owner 2026-12-01: the Flow picture is the seed of ONE cloud image-to-video try (Meta, else Grok); on a miss the
         # picture keeps its local camera move below - no retries, no waiting
         from . import mediaroutes

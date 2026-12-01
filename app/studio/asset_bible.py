@@ -1,0 +1,154 @@
+"""Asset Bible (owner 2026-12-01): pre-production for a whole video, before the director walks a single beat.
+
+1. Read the whole script (every beat's narration) plus the fact sheet (story_facts: who is who, what they look like).
+2. Pick the RECURRING entities - characters, locations, objects - that appear in two or more beats.
+3. Make ONE reference picture of each in a single Google Flow message (whole batch, never prompt by prompt).
+4. Save them tagged in <job>/assets/ (character_steve_eisman.jpg, location_data_center.jpg) with assets/bible.json.
+
+The beat walk then reuses them: a beat that names an entity is offered its reference picture (the "asset_bible" rung)
+and the video rung animates that picture (the seed), so the same man is the same man in every shot.
+Real people: the picture is drawn from the fact sheet's appearance, never the name (Flow refuses names), and is tagged
+GENERATED like every AI picture.
+"""
+import json
+import re
+import shutil
+from pathlib import Path
+
+KINDS = ("character", "location", "object")
+
+ASK = """Below is the full narration of a video, beat by beat, and its fact sheet.
+List the RECURRING visual entities: the characters (people), locations and specific objects that the narration refers to
+in TWO OR MORE beats and that a viewer should recognise as the same one each time. At most {n}. Skip abstract ideas
+(the economy, AI in general), companies as such (a logo is not an entity) and anything shown only once.
+
+For each give:
+- "kind": "character" | "location" | "object"
+- "name": what the narration calls it ("Steve Eisman", "the data center")
+- "words": the words or short phrases in the narration that refer to it, lower case (names, surnames, roles, pronoun-free
+  aliases such as "eisman", "the investor"); each must actually occur in the narration
+- "look": one sentence describing how it LOOKS, from the fact sheet when it has the person: age, build, hair, clothes,
+  setting. Never the person's name, never a celebrity comparison.
+- "beats": the beat ids that refer to it
+
+FACT SHEET:
+{facts}
+
+NARRATION:
+{beats}
+
+Reply with JSON only: {{"entities": [...]}}"""
+
+
+def slug(s):
+    return re.sub(r"[^a-z0-9]+", "_", str(s).lower()).strip("_")[:40] or "x"
+
+
+def _beats(plan):
+    out = []
+    for sec in plan.get("sections", []):
+        for v in sec.get("visuals", []):
+            vo = ((v.get("director") or {}).get("vo") or v.get("vo") or "").strip()
+            if vo: out.append((v["id"], vo))
+    return out
+
+
+def _clean(j, beats, n):
+    text = " \n".join(vo.lower() for _, vo in beats)
+    ids = {b for b, _ in beats}
+    out, seen = [], set()
+    for e in (j or {}).get("entities", []) if isinstance(j, dict) else []:
+        if not isinstance(e, dict): continue
+        kind = str(e.get("kind") or "").lower()
+        name = " ".join(str(e.get("name") or "").split())[:60]
+        look = " ".join(str(e.get("look") or "").split())[:300]
+        words = [w for w in (" ".join(str(x).lower().split()) for x in e.get("words") or []) if len(w) >= 3 and w in text]
+        if kind not in KINDS or not name or not look or not words: continue
+        hit = [b for b, vo in beats if any(_has(vo, w) for w in words)]
+        if len(hit) < 2: continue   # recurring only
+        sid = f"{kind}_{slug(name)}"
+        if sid in seen: continue
+        seen.add(sid)
+        out.append({"id": sid, "kind": kind, "name": name, "words": words[:8], "look": look,
+                    "beats": [b for b in hit if b in ids]})
+    return out[:n]
+
+
+def _has(vo, w):
+    return re.search(r"(?<![a-z0-9])" + re.escape(w) + r"(?![a-z0-9])", vo.lower()) is not None
+
+
+def prompt_of(e):
+    frame = {"character": "Medium shot, eye level, the person centred and in sharp focus, neutral expression",
+             "location": "Wide establishing shot, no people in the foreground",
+             "object": "Clean product-style shot, the object centred and whole"}[e["kind"]]
+    return (f"Reference picture. {e['look']} {frame}. Photorealistic, 16:9, natural light, cinematic, "
+            f"no text, no captions, no logos, no watermark.")
+
+
+def load(job):
+    """-> the bible dict ({"entities": [...]}) with only the entities whose picture exists; {} when there is none."""
+    f = Path(job) / "assets" / "bible.json"
+    try:
+        b = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    b["entities"] = [e for e in b.get("entities", []) if e.get("file") and (Path(job) / e["file"]).is_file()]
+    return b
+
+
+def build(cfg, job, plan, log=print, stop=lambda: False):
+    """Pre-production: make the Asset Bible for this job (kept in <job>/assets/, made once). -> the bible dict."""
+    job = Path(job)
+    if not cfg.get("asset_bible_on", True):
+        return {}
+    have = load(job)
+    if have.get("done"):
+        log(f"Asset Bible: {len(have['entities'])} reference picture(s) already made for this job"); return have
+    beats = _beats(plan)
+    if len(beats) < 2:
+        return {}
+    from . import story_facts, flow_batch
+    from .llm import LLM
+    facts = story_facts.line(cfg, job, log) or "(none)"
+    n = int(cfg.get("asset_bible_max", 8))
+    ask = ASK.format(n=n, facts=facts[:3000], beats="\n".join(f"[{b}] {vo}" for b, vo in beats)[:24000])
+    try:
+        with LLM(cfg, log, stop) as llm:
+            ents = _clean(llm.chat_json("You plan the recurring visuals of a video. Reply with JSON only.", ask, max_tokens=2500),
+                          beats, n)
+    except RuntimeError:
+        raise
+    except Exception as e:
+        log(f"Asset Bible: entities not found ({str(e)[:100]}); beats make their own pictures"); return {}
+    adir = job / "assets"; adir.mkdir(parents=True, exist_ok=True)
+    if not ents:
+        log("Asset Bible: no recurring character, place or object in this script")
+        (adir / "bible.json").write_text(json.dumps({"done": True, "entities": []}, indent=1), encoding="utf-8")
+        return {"done": True, "entities": []}
+    log("Asset Bible: " + "; ".join(f"{e['id']} ({len(e['beats'])} beats)" for e in ents))
+    pics = flow_batch.run(dict(cfg, flow_batch_min=1), job, [{"id": e["id"], "prompt": prompt_of(e), "narration": e["look"]}
+                                                             for e in ents], log, stop, sub="asset_bible")
+    for e in ents:
+        p = pics.get(e["id"])
+        if p and Path(p).is_file():
+            dst = adir / f"{e['id']}{Path(p).suffix or '.jpg'}"
+            shutil.copyfile(p, dst)
+            e["file"] = str(dst.relative_to(job)).replace("\\", "/")
+    made = [e for e in ents if e.get("file")]
+    log(f"Asset Bible: {len(made)} of {len(ents)} reference picture(s) made in assets/"
+        + ("" if made else " (Flow made none; beats make their own pictures)"))
+    bible = {"done": bool(pics), "entities": ents}
+    (adir / "bible.json").write_text(json.dumps(bible, indent=1, ensure_ascii=False), encoding="utf-8")
+    return load(job)
+
+
+def match(bible, vo):
+    """-> the entity this line names (characters first, then the one with the most mentions), or None."""
+    best = None
+    for e in (bible or {}).get("entities", []):
+        k = sum(1 for w in e.get("words", []) if _has(vo or "", w))
+        if not k: continue
+        rank = (e["kind"] == "character", k)
+        if best is None or rank > best[0]: best = (rank, e)
+    return best[1] if best else None
