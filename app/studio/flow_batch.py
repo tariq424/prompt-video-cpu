@@ -13,6 +13,7 @@ Settings: flow_batch_on (true), flow_batch_min (3 beats, else not worth a batch)
 flow_batch_wait_min (30), flow_factory_dir (F:\\code\\video-flow), flow_batch_python ("python").
 """
 import json
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -94,5 +95,88 @@ def run(cfg, job, beats, log, stop=lambda: False, sub="flow_batch"):
     elif res.get("error"):
         log(f"Flow batch: {res['error'][:200]}")
     got = {p.stem: p for p in wd.glob("*.jpg") if p.stem in {b["id"] for b in beats}}
+    missing = [b for b in beats if b["id"] not in got]
+    extras = [x for x in res.get("extras") or [] if (wd / x.get("file", "")).is_file()]
+    if missing and extras:
+        try:
+            placed = place(cfg, missing, extras, wd, log)
+        except RuntimeError:
+            raise
+        except Exception as e:
+            placed = {}; log(f"Flow batch: placing by content failed ({str(e)[:120]})")
+        for bid, f in placed.items():
+            dst = wd / f"{bid}.jpg"; shutil.copyfile(wd / f, dst); got[bid] = dst
+        if placed: log(f"Flow batch: {len(placed)} untitled picture(s) placed by what they show")
     log(f"Flow batch: {len(got)} of {len(beats)} picture(s) back in {(time.time() - t0) / 60:.0f} min")
     return got
+
+
+STOP = set("a an the and or of to in on at for with from by is are was were be this that it its as into over under about "
+           "photorealistic cinematic natural light shot wide medium close picture image photo scene showing shows there".split())
+
+
+def _words(t):
+    import re
+    return {w for w in re.findall(r"[a-z]{3,}", str(t).lower()) if w not in STOP}
+
+
+def place(cfg, beats, extras, wd, log=print):
+    """Pictures Flow made but did not title -> {beat id: extra file}. The local vision model describes each picture; DeepSeek
+    assigns descriptions to scenes (sure ones only); if its reply can't be read, word overlap decides. Every placed picture
+    still passes the beat's own subject check before it is used (rung_walk.picture_attempt)."""
+    from . import llm as L
+    desc = []
+    for i, x in enumerate(extras):
+        try:
+            d = L.vision(dict(cfg, qa_provider="local"), wd / x["file"],
+                         "Describe this picture in one or two plain sentences: who or what is in it, what they are doing, "
+                         "and the setting. Do not guess names.")
+        except Exception as e:
+            d = ""; log(f"  flow place: P{i} not described ({str(e)[:80]})")
+        desc.append(" ".join(f"{x.get('label', '')}. {d}".split())[:400])
+    ids = {b["id"] for b in beats}
+    out = {}
+    try:
+        nl = "\n"
+        ask = ("Each PICTURE below was made from one of the SCENE prompts. Match pictures to scenes by the details the prompt asks "
+               "for (people present or not, foreground objects, framing). Leave out any you cannot tell apart." + nl
+               + "PICTURES:" + nl + nl.join(f"P{i}: {d}" for i, d in enumerate(desc)) + nl + nl + "SCENES:" + nl
+               + nl.join(f"{b['id']}: {str(b['prompt'])[:600]} (said over it: {str(b.get('narration') or '')[:120]})" for b in beats)
+               + nl + nl + 'Reply with ONLY a JSON object: {"<scene id>": "P<number>", ...}')
+        def one(j):
+            got, used = {}, set()
+            for bid, pid in (j or {}).items():
+                k = str(pid).strip().upper().lstrip("P")
+                if bid in ids and k.isdigit() and int(k) < len(extras) and int(k) not in used:
+                    used.add(int(k)); got[bid] = extras[int(k)]["file"]
+            return got
+        with L.LLM(cfg, log, lambda: False) as llm:   # asked three times: a placement two answers agree on is kept
+            runs = []
+            for _ in range(3):
+                try: runs.append(one(llm.chat_json("You match pictures to scenes. Reply with one JSON object only.", ask, max_tokens=800)))
+                except Exception as e: log(f"  flow place: one answer unreadable ({str(e)[:60]})")
+        from collections import Counter
+        votes = Counter((bid, f) for r in runs for bid, f in r.items())
+        used_f = set()
+        for (bid, f), n in votes.most_common():
+            if n >= 2 and bid not in out and f not in used_f: out[bid] = f; used_f.add(f)
+        if not runs: raise RuntimeError("no readable answer")
+        how = f"DeepSeek, {len(runs)} answers, 2 must agree"
+    except Exception as e:
+        log(f"  flow place: DeepSeek could not match ({str(e)[:80]}); matching by shared words")
+        how = "shared words"
+    if not out:   # word overlap, best pairs first, a real overlap only
+        pairs = []
+        for i, d in enumerate(desc):
+            dw = _words(d)
+            for b in beats:
+                bw = _words(f"{b.get('narration', '')} {b['prompt']}")
+                if dw and bw: pairs.append((len(dw & bw) / len(dw | bw), b["id"], i))
+        used_b, used_p = set(), set()
+        for sc, bid, i in sorted(pairs, reverse=True):
+            if sc < 0.08: break
+            if bid in used_b or i in used_p: continue
+            used_b.add(bid); used_p.add(i); out[bid] = extras[i]["file"]
+        how = "shared words"
+    log(f"  flow place: {len(out)} of {len(extras)} picture(s) placed ({how})")
+    return out

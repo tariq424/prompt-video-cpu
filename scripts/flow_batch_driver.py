@@ -92,6 +92,17 @@ def main():
                 (out / f"{r['asset']}.jpg").write_bytes(img)
                 res["saved"].append(r["asset"])
         tv.log(f"Flow: saved {len(res['saved'])} picture(s)")
+        # 2026-12-01 (Asset Bible test): Flow titled 9 pictures "Man standing in data center" with no scene numbers and all
+        # 9 were dropped. A picture no title placed is kept as extra_NN.jpg; Video Studio places it by what it shows.
+        used = {m["key"] for m in matched.values()}
+        res["extras"] = []
+        for k, t in enumerate(x for x in got if x["key"] not in used):
+            img = fa._download(t["key"], ctx, page, "image")
+            if img:
+                (out / f"extra_{k:02d}.jpg").write_bytes(img)
+                res["extras"].append({"file": f"extra_{k:02d}.jpg", "label": t.get("label", "")})
+        if res["extras"]:
+            tv.log(f"Flow: {len(res['extras'])} picture(s) kept for placing by content")
     except fa.AutomationFlagged as e:
         res["error"] = f"FLAGGED: {e}"; code = 3
     except fa.Blocker as e:
