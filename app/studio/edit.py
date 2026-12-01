@@ -288,10 +288,16 @@ def _tl_json(job, k): return json.loads((_tl_pub(job, k) / "teaser.json").read_t
 def _fr(x): return max(1, math.floor(x * FPS_S + 0.5))   # Math.round in the Teaser composition (halves round up)
 
 def _slots(beat):
-    """[(slot, [bg indexes])] of a Teaser beat: bgs that replaced one visual slot carry its number ("slot"); untouched bgs are their own slot."""
-    out = []
+    """[(slot, [bg indexes])] of a Teaser beat: bgs that replaced one visual slot carry its number ("slot"); a sub-shot the
+    camera-move cutter made ("cut": a new angle on the same picture, cutting.py) belongs to the slot before it; every other
+    bg is the next slot. (2026-12-01: sub-shots counted as slots of their own, so "s1_8" had no ladder and read "Nothing
+    fired", and every later shot was matched to the wrong visual.)"""
+    out, nxt = [], 0
     for i, bg in enumerate(beat["bgs"]):
-        sl = bg.get("slot", i)
+        if "slot" in bg: sl = bg["slot"]
+        elif bg.get("cut") and out: sl = out[-1][0]
+        else: sl = nxt
+        if not isinstance(sl, int) or sl >= nxt: nxt = (sl + 1) if isinstance(sl, int) else nxt + 1
         if out and out[-1][0] == sl: out[-1][1].append(i)
         else: out.append((sl, [i]))
     return out
@@ -477,6 +483,7 @@ def _split_why(why):
 def _planned(v):
     """What a slot shows when no rung ran for it (planned by the script, or a source/stock match): one plain line."""
     if not v: return ""
+    if v.get("id") == "_title": return "Title card (designed from the video's title and first picture)"
     t = str(v.get("type") or "")
     if t == "chart":
         c = v.get("chart") or {}
@@ -493,7 +500,7 @@ def _vid(b):
     """The id the job log uses for a long-video slot: the plan visual's id (section 0's slots are one on from it: the title
     card comes first), else the layout id."""
     v = b.get("visual") or {}
-    return v["id"] if v.get("id") and not str(v["id"]).startswith("_") else b["id"]
+    return v["id"] if v.get("id") else b["id"]   # "_title" for the title card (it used to borrow the first visual's ladder)
 
 
 def _bubble(slots):
@@ -530,15 +537,15 @@ def ladder(job, bid, k=None, visual=None):
         if not m: continue
         sl = slots.setdefault(m.group(1), {"slot": m.group(1), "used": None, "failed": [], "_walk": set()})
         msg = _clean(m.group(2))
-        named = re.match(r"^([A-Za-z][\w_]*): (failed|skipped|fired): (.*)$", msg)
+        named = re.match(r"^([A-Za-z][\w_]*): (failed|skipped|fired): (.*)$", _clean(m.group(2), 4000))
         if named:
             rung, status, why = named.group(1), named.group(2), named.group(3)
             if rung in sl["_walk"]:   # owner 2026-11-29: the ladder ran again (a resume): show only the latest walk
-                sl.update(used=None, failed=[], _walk=set(), _won=None)
+                sl.update(used=None, failed=[], _walk=set(), _won=None, rung=None, used_full=None)
             sl["_walk"].add(rung)
-            if status == "fired": sl["used"] = _clean(f"{rung}: {why}", 90); sl["_won"] = sl["used"]
-            else: sl["failed"].append([rung, _clean(f"{status}: {why}")])
-        elif _FAILWORD.search(msg): sl["failed"].append(["", msg])
+            if status == "fired": sl["used"] = _clean(f"{rung}: {why}", 90); sl["_won"] = sl["used"]; sl["rung"] = rung; sl["used_full"] = _clean(why, 2000)
+            else: sl["failed"].append([rung, _clean(f"{status}: {why}"), _clean(f"{status}: {why}", 2000)])
+        elif _FAILWORD.search(msg): sl["failed"].append(["", msg, _clean(m.group(2), 2000)])
         else: sl["used"] = (sl["_won"] + " · " if sl.get("_won") else "") + _clean(msg, 90)   # the rung first, then where it was placed
     # owner, 2026-11-19: every picture says where it came from, even when no rung ran for it (a planned chart, a source or
     # stock match) - "No ladder record" left the viewer guessing whether everything had failed
@@ -582,6 +589,7 @@ def beats(job, want=None):
             idx = next((ix for sl, ix in _slots(tb) if sl == b["vi"]), []) if tb else []
             return any(_is_own(tb["bgs"][i]) for i in idx)
         out = [dict({k2: b[k2] for k2 in ("id", "start", "dur", "label", "vo", "editable")}, own=own(b), source=_vis_source(b.get("visual")),
+                    n=b.get("si", 0) + 1, pic=_vid(b),
                     rungs=_beat_rungs([b.get("visual") or {}]), ladder=ladder(job, _vid(b), k, visual=b.get("visual") or {})) for b in long_layout(job)]
         if tz:   # your inserts (insert.py): shown in the strip, taken out with undo
             out += [{"id": f"{b['id']}_0", "start": b["start"], "dur": b["dur"], "label": "Your insert", "vo": "", "editable": False,

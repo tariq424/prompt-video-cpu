@@ -70,8 +70,9 @@ def test_the_beat_shows_only_the_latest_walk_winner_first_failures_bubbling_up(t
     ])
     (sl,) = edit.ladder(tmp_path, "s1_0", "long")
     assert sl["used"].startswith("ai_image: AI image (chatgpt)") and "11.5s slot" in sl["used"]
-    assert [r for r, _ in sl["failed"]] == ["meta_chain", "stock", "source"]          # nearest first, up to the top rung
-    assert not any("TypeError" in w or "already fired" in w for _, w in sl["failed"])  # the old walk and the noise are gone
+    assert [f[0] for f in sl["failed"]] == ["meta_chain", "stock", "source"]          # nearest first, up to the top rung
+    assert not any("TypeError" in f[1] or "already fired" in f[1] for f in sl["failed"])  # the old walk and the noise are gone
+    assert sl["rung"] == "ai_image" and all(len(f) == 3 for f in sl["failed"])       # 2026-12-01: the rung that fired, full reasons
 
 
 def test_the_picture_source_is_the_rung_that_won():
@@ -108,3 +109,11 @@ def test_resume_keeps_beats_whose_ladder_already_fired(tmp_path):
     assert not director.kept_from_last_run(tmp_path, {"id": "s1_0", "type": "still"})                                # never fired
     import inspect
     assert "save=j.save_plan" in inspect.getsource(sys.modules["studio.pipeline"]) if "studio.pipeline" in sys.modules else True
+
+
+def test_camera_move_subshots_belong_to_the_picture_they_were_cut_from():
+    """2026-12-01: "s1_8 - Nothing fired" was the 9th camera-move sub-shot of beat s1_2's Flow picture."""
+    beat = {"bgs": [{"src": "a.mp4"}, {"src": "b.mp4"}, {"src": "p.jpg"}] + [{"src": "p.jpg", "cut": True}] * 9 + [{"src": "c.mp4"}]}
+    assert [sl for sl, _ in edit._slots(beat)] == [0, 1, 2, 3] and len(edit._slots(beat)[2][1]) == 10
+    edited = {"bgs": [{"src": "x", "slot": 0}, {"src": "y", "slot": 0}, {"src": "z"}]}
+    assert [sl for sl, _ in edit._slots(edited)] == [0, 1]
