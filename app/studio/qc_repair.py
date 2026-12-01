@@ -255,6 +255,21 @@ def _gen_image(ctx, text, key, cfg):
 
 
 def _img_rung(ctx, img, tag):
+    if str(tag).startswith("Flow batch") and ctx["cfg"].get("animate_flow_pictures", True) and ctx.get("vo"):
+        # owner 2026-12-01: the Flow picture is the seed of ONE cloud image-to-video try (Meta, else Grok); on a miss the
+        # picture keeps its local camera move below - no retries, no waiting
+        from . import mediaroutes
+        try:
+            clip, _, rung = mediaroutes.video_rung(ctx["cfg"], _space(ctx, "video"), _sec(ctx), f"{ctx['key']}_seed", ctx["log"],
+                                                   aspect=_aspect(ctx), image=img)
+        except RuntimeError:
+            raise
+        except Exception as e:
+            clip, rung = None, None; _log(ctx["log"], f"    seeded video skipped ({str(e)[:100]})")
+        if clip:
+            good, why = clip_ok(ctx["cfg"], clip, ctx["work"], f"{img.stem}_seed")
+            if good: return Path(clip), img, f"{tag} -> {rung} (seeded)"
+            _log(ctx["log"], f"    seeded {rung} failed the frame check ({why}); the picture keeps its camera move")
     out = ctx["work"] / f"{img.stem}_i2v.mp4"
     clip = image_to_video(img, out, ctx["need"], ctx["W"], ctx["H"], ctx["log"])
     good, why = clip_ok(ctx["cfg"], clip, ctx["work"], img.stem)
@@ -391,9 +406,13 @@ def _rung_video(ctx):
     """Rung 5: Meta video (free), Grok video (free with the owner's account), then Google Flow (paid, capped by flow_max_per_video)."""
     if not ctx["vo"]: return None, None, "no narration for the span"
     from . import mediaroutes
-    clip, tag, rung = mediaroutes.video_rung(ctx["cfg"], _space(ctx, "video"), _sec(ctx), f"{ctx['key']}_video", ctx["log"], aspect=_aspect(ctx))
+    seed = ctx.get("seed")
+    if not seed and ctx["cfg"].get("video_seed_required", True):
+        return None, None, "no seed picture for this beat (text-to-video is off)"
+    clip, tag, rung = mediaroutes.video_rung(ctx["cfg"], _space(ctx, "video"), _sec(ctx), f"{ctx['key']}_video", ctx["log"],
+                                             aspect=_aspect(ctx), image=seed)
     label = {"flow": "Flow video", "grok video": "Grok video"}.get(rung, "Meta video")
-    return _checked(ctx, clip, label) if clip else (None, None, "no AI video (Meta, Grok, Flow)")
+    return _checked(ctx, clip, label) if clip else (None, None, "one seeded AI video attempt made nothing")
 
 
 def _prompt(ctx):

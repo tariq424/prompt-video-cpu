@@ -189,10 +189,44 @@ def blender_rung(cfg, sd, sec, key, log, aspect="16:9"):
     return out if media.ok(out) else None
 
 
-def video_rung(cfg, sd, sec, key, log, aspect="16:9"):
-    """Visual ladder rung 5 for a beat nothing above could fill: 5a Meta video (meta.ai, free) -> 5b Grok video (grok.com, free
-    with the owner's account) -> 5c Google Flow (paid credits,
-    capped by flow_max_per_video). -> (clip path, tag, rung) or (None, None, None). Never raises (cancel aside)."""
+_vfails = {}   # (job video folder, route) -> failures this job
+
+
+def video_rung(cfg, sd, sec, key, log, aspect="16:9", image=None):
+    """Visual ladder rung 5: an AI video. Owner 2026-12-01: ONE attempt per beat on ONE service, seeded with a picture
+    (the beat's Google Flow picture) so the clip is anchored, never guessed from text; a failure or a timeout moves on at once.
+    Meta video (meta.ai) first, then Grok (grok.com Imagine); a service that failed twice in this job, or needs a sign-in,
+    is skipped for the rest of the job. Without a seed nothing is tried (video_seed_required; off -> the old text-to-video
+    Meta -> Grok -> Flow walk). -> (clip path, tag, rung) or (None, None, None). Never raises (cancel aside)."""
+    from . import media
+    d = Path(sd) / "flow"; d.mkdir(parents=True, exist_ok=True)
+    seed = Path(image) if image and Path(image).is_file() else None
+    if seed is None and cfg.get("video_seed_required", True):
+        log("  video: no seed picture for this beat (text-to-video is off); next rung"); return None, None, None
+    if seed is None:
+        return _video_rung_text(cfg, sd, sec, key, log, aspect)
+    limit = int(cfg.get("video_rung_timeout", 180))
+    for route, name, on, cap in (("r7", "meta", "meta_video_on", int(cfg.get("meta_video_max_per_video", 3))),
+                                 ("r16", "grok", "grok_video_on", int(cfg.get("grok_video_max_per_video", 4)))):
+        out = d / f"{key}_{name}.mp4"
+        if media.ok(out): return out, f"GENERATED · {name.upper()}", f"{name} video"
+        if not cfg.get(on, True) or not available(cfg, route): continue
+        if _vfails.get((str(d), route), 0) >= 2: continue
+        if len([x for x in d.glob(f"*_{name}.mp4") if media.ok(x)]) >= cap: continue
+        desc = (sec.get("vo") or sec.get("narration") or "") if isinstance(sec, dict) else str(sec or "")
+        t0 = time.time()
+        r = run(cfg, route, desc[:600], aspect, out, log, image=seed, timeout=limit)
+        if r and media.ok(out):
+            log(f"  video: {name} animated the seed picture in {time.time() - t0:.0f}s"); return out, f"GENERATED · {name.upper()}", f"{name} video"
+        _vfails[(str(d), route)] = _vfails.get((str(d), route), 0) + 1
+        log(f"  video: {name} made nothing in {time.time() - t0:.0f}s (one attempt per beat); next rung")
+        return None, None, None   # exactly one attempt: never a second service for the same beat
+    log("  video: no video service free for this job (caps reached, failed twice or signed out); next rung")
+    return None, None, None
+
+
+def _video_rung_text(cfg, sd, sec, key, log, aspect="16:9"):
+    """The old text-to-video walk (only when video_seed_required is off)."""
     from . import media
     from .flow import visual_prompt
     d = Path(sd) / "flow"; d.mkdir(parents=True, exist_ok=True)

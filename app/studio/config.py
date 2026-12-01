@@ -54,6 +54,9 @@ DEFAULTS = {
     "meta_video_max_per_video": 3,    # Meta video clips per output
     "grok_video_on": True,            # rung 5b: grok.com Imagine video (owner's account, free) after Meta, before Flow
     "grok_video_max_per_video": 4,    # Grok video clips per output
+    "video_seed_required": True,      # owner 2026-12-01: the video rung animates a seed picture (the beat's Flow picture), never text
+    "video_rung_timeout": 180,        # one attempt per beat on one service, then the next rung
+    "animate_flow_pictures": True,    # a Flow batch picture gets ONE seeded Meta/Grok try; a miss keeps its camera move
     "meta_video_on": True,            # rung 5a: meta.ai video (free) for a beat nothing above filled, before Flow
     "flow_via_routes": True,          # rung 5b: Flow through the proven route (flow.google.com) instead of flow.py (old labs.google URL)
     "unreal_on": True,                # rung immediately ahead of Blender: UE 5.8 Movie Render Queue (shared RUNGS registry)

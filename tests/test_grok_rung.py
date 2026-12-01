@@ -39,7 +39,7 @@ def test_video_rung_tries_grok_after_meta_and_before_flow(tmp_path, monkeypatch)
     monkeypatch.setattr(mediaroutes, "available", lambda cfg, route=None: True)
     import studio.flow as flow
     monkeypatch.setattr(flow, "visual_prompt", lambda cfg, sec, log: "a 737 on final approach over the desert")
-    clip, tag, rung = mediaroutes.video_rung({"flow_on": True}, tmp_path, {"id": "s1", "vo": "x"}, "s1", lambda m: None)
+    clip, tag, rung = mediaroutes.video_rung({"video_seed_required": False, "flow_on": True}, tmp_path, {"id": "s1", "vo": "x"}, "s1", lambda m: None)
     assert calls == ["r7", "r16"] and rung == "grok video" and tag == "GENERATED · GROK" and media.ok(clip)
 
 
@@ -51,7 +51,7 @@ def test_grok_video_is_capped_per_video(tmp_path, monkeypatch):
     monkeypatch.setattr(mediaroutes, "available", lambda cfg, route=None: True)
     import studio.flow as flow
     monkeypatch.setattr(flow, "visual_prompt", lambda cfg, sec, log: "p")
-    mediaroutes.video_rung({"grok_video_max_per_video": 2, "flow_on": False, "meta_video_on": False}, tmp_path,
+    mediaroutes.video_rung({"video_seed_required": False, "grok_video_max_per_video": 2, "flow_on": False, "meta_video_on": False}, tmp_path,
                            {"id": "s9", "vo": "x"}, "s9", lambda m: None)
     assert "r16" not in calls
 
