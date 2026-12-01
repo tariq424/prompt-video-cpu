@@ -27,7 +27,7 @@ FPS = 30
 XF = 14                      # dissolve frames (0.47 s at 30 fps)
 TAIL = 0.5                   # seconds a framed shot keeps playing under the next one (>= the dissolve)
 DEFAULT_FOCUS = (0.5, 0.45)
-VERSION = 2                  # bump to invalidate cached renders when the maths changes
+VERSION = 3                  # bump to invalidate cached renders when the maths changes (3: depth parallax, continuous paths)
 
 # (start width, end width) of the window as a fraction of the full frame; path type. Owner-approved values (spec 2.2).
 MOVES = {
@@ -45,11 +45,31 @@ MOVES = {
     "low-angle": (0.70, 0.64, "low"),      # camera low, pitched up: the top recedes, a slow rise toward the subject
     "crane-down": (0.70, 0.66, "crane"),   # vertical move from the top of the picture to the bottom
     "hero":      (0.74, 0.52, "hero"),     # low three-quarter hero: keystone + slight roll, pushing in
+    # owner 2026-12-01: "what about other shots like overhead shot, dolly shot, crane shot" - shots that MOVE THROUGH the picture:
+    # the depth map makes near things travel faster than far ones (parallax), so these read as a camera in the scene
+    "orbit-l":   (0.74, 0.64, "orbit"),    # arc round the subject to the left: foreground slides past, background holds
+    "orbit-r":   (0.74, 0.64, "orbit"),
+    "pedestal-up": (0.72, 0.62, "pedestal"),   # the camera rises straight up: the foreground drops away below
+    "overhead":  (0.80, 0.56, "overhead"), # drone overhead: descending onto the subject with a slow turn and real depth
     # the subject is wider than the frame can hold (a 16:9 picture of a person in a 9:16 Short): the WHOLE picture over a blurred
     # copy of itself, a gentle push that never cuts into it (owner, 2026-11-17: a pan showed only his hands and tie)
     "whole":     (1.00, 0.94, "whole"),
 }
-ROTATION = ["wide", "push", "low-angle", "pan-lr", "pull", "crane-down", "dolly", "hero", "tilt-down", "close", "spin"]   # 11: coprime with the 3-beat share pattern, so every move comes round
+# owner 2026-12-01: "you are mostly showing the same, zoom and pan then zoom and pan again". 16 moves, ordered so that shot size
+# and direction change every time (wide -> close, left -> right, down -> up); 16 is coprime with the 3-beat share pattern, so
+# every move comes round (15 was not: "close" always met a scene picture and was swapped out)
+ROTATION = ["wide", "dolly", "orbit-r", "close", "crane-down", "pull", "low-angle", "orbit-l", "push", "pedestal-up", "hero",
+            "pan-lr", "overhead", "tilt-down", "pan-rl", "spin"]
+# how far the camera itself travels through the scene during a move (start, end), as parallax: X across, Y up, Z forward.
+# Near things move more than far ones; the subject's own depth stays put (the shot is aimed at it).
+TRAVEL = {"zoom-in": ((0, 0, 0), (0, 0, 0.45)), "zoom-out": ((0, 0, 0.45), (0, 0, 0)), "pan": ((-0.5, 0, 0), (0.5, 0, 0)),
+          "tilt": ((0, 0.6, 0), (0, -0.2, 0)), "dolly": ((0.35, 0, 0), (-0.35, 0, 1.0)), "crane": ((0, 0.45, 0), (0, -0.45, 0.2)),
+          "low": ((0, -0.5, 0), (0, 0, 0.3)), "hero": ((0.6, -0.4, 0), (0, 0, 0.8)), "orbit": ((1.0, 0, 0.1), (-1.0, 0, 0.25)),
+          "pedestal": ((0, -0.45, 0), (0, 0.45, 0.1)), "overhead": ((0, 0.4, 0), (0, 0, 1.0)), "spin": ((0, 0, 0), (0, 0, 0.6)),
+          "whole": ((0, 0, 0), (0, 0, 0))}
+PAR_XY = 0.045               # at full travel, the nearest things shift this fraction of the window more than the subject
+PAR_Z = 0.10                 # and grow this much more on a push
+MAX_TRAVEL = 0.07            # window-widths a second: the fastest a move's framing may travel across the picture
 # owner, 2026-11-17: "don't zoom so much that the subject is cropped ... zoom closer only for a close-up, and centred". The tight end
 # of every move is at least the subject's box plus this margin, centred on it; without a known subject a move zooms at most to
 # NO_SUBJECT_MIN of the frame (about 1.4x), centred.
@@ -130,9 +150,17 @@ def windows(move, n, img_w, img_h, W, H, focus=None, box=None):
                 if box: cy = min(cy, box[1] * img_h + wh / 2)   # the rise never starts below the subject's top
             elif kind == "dolly":
                 cx, cy = fx * img_w + (0.5 - p) * 0.08 * MW * (0.5 if box else 1.0), fy * img_h
+            elif kind == "orbit":                 # the frame drifts against the arc, so the subject stays centred
+                sgn = 1 if move == "orbit-l" else -1
+                cx, cy = fx * img_w + sgn * (0.5 - p) * 0.06 * MW, fy * img_h
+            elif kind == "pedestal":              # rising: the framing climbs from below the subject onto it
+                cx, cy = fx * img_w, fy * img_h + (1 - p) * 0.10 * wh
+                if box: cy = min(cy, box[1] * img_h + wh / 2)
+            elif kind == "overhead":
+                cx, cy = fx * img_w, fy * img_h
             else:
                 cx, cy = fx * img_w, fy * img_h
-            if kind == "spin":                    # keep a margin so the rotated corners stay inside the picture
+            if kind in ("spin", "overhead"):      # keep a margin so the rotated corners stay inside the picture
                 bw, bh = min(ww * 1.3, img_w), min(wh * 1.3, img_h)
                 bx = min(max(cx - bw / 2, 0.0), img_w - bw)
                 by = min(max(cy - bh / 2, 0.0), img_h - bh)
@@ -141,7 +169,7 @@ def windows(move, n, img_w, img_h, W, H, focus=None, box=None):
                 x0, y0 = cx - ww / 2, cy - wh / 2
         x0 = min(max(x0, 0.0), max(0.0, img_w - ww))   # the frame never shifts for the perspective (it would crop the subject):
         y0 = min(max(y0, 0.0), max(0.0, img_h - wh))
-        ang = -9.0 * p if kind == "spin" else (-2.5 + 1.5 * p if kind == "hero" else 0.0)
+        ang = -9.0 * p if kind == "spin" else (-2.5 + 1.5 * p if kind == "hero" else (6.0 - 10.0 * p if kind == "overhead" else 0.0))
         out.append((x0, y0, ww, ang))
     return out
 
@@ -200,41 +228,116 @@ def _ffmpeg():
         return "ffmpeg"
 
 
-def render_framed(still, seconds, move, out_mp4, focus=None, size=(1920, 1080), fps=FPS, box=None):
-    """Render a still (a path or a BGR array) as a rigid framed camera move -> out_mp4 (H.264, no audio)."""
+def travel(move):
+    """(start, end) camera travel (x, y, z) through the scene for a move (see TRAVEL)."""
+    w0, w1, kind = MOVES.get(move, MOVES["push"])
+    if kind == "zoom": kind = "zoom-in" if w1 < w0 else "zoom-out"
+    t0, t1 = TRAVEL.get(kind, TRAVEL["zoom-in"])
+    if move in ("pan-rl", "orbit-r"): t0, t1 = tuple((-t0[0], t0[1], t0[2])), tuple((-t1[0], t1[1], t1[2]))
+    return t0, t1
+
+
+_DEPTH = {}
+_DLOCK = threading.Lock()
+
+
+def _depth_of(m, key):
+    """The still's depth (Depth Anything V2 Small, CPU), soft, at the master's size; 1 = nearest. None when unavailable."""
+    with _DLOCK:
+        if key in _DEPTH: return _DEPTH[key]
+    try:
+        import cv2
+        from PIL import Image
+        from . import depth
+        h, w = m.shape[:2]; k = 640 / max(h, w)
+        small = cv2.resize(m, (int(w * k), int(h * k)), interpolation=cv2.INTER_AREA)
+        d = depth.depth_map(Image.fromarray(cv2.cvtColor(small, cv2.COLOR_BGR2RGB)), lambda _m: None).astype(np.float32)
+        d = cv2.resize(d, (w, h), interpolation=cv2.INTER_LINEAR)
+        d = cv2.GaussianBlur(d, (0, 0), sigmaX=w * 0.012)   # soft: near and far separate, edges stretch instead of tearing
+    except Exception:
+        d = None
+    with _DLOCK:
+        if len(_DEPTH) > 12: _DEPTH.clear()
+        _DEPTH[key] = d
+    return d
+
+
+def _state(move, which, mw, mh, W, H, focus, box):
+    """A move's start (which=0) or end (1) state: window (x0, y0, ww, angle), keystone, camera travel."""
+    win = windows(move, 2, mw, mh, W, H, focus, box)[which]
+    t = travel(move)[which]
+    return [win[0], win[1], win[2], win[3], keystone(move, float(which)), t[0], t[1], t[2]]
+
+
+def render_path(still, segs, out_mp4, focus=None, size=(1920, 1080), fps=FPS, box=None):
+    """Render a still as ONE continuous camera path through several moves -> out_mp4. segs = [(move, seconds), ...].
+    owner 2026-12-01 ("when you are rendering a picture from different angles there is a noticeable jerk"): the sub-shots of one
+    picture used to be separate renders, so the camera jumped from the end of one move to the start of the next on the same
+    image. Now each move starts exactly where the last one ended; the shot changes, the camera never teleports.
+    Every frame is the window of the move (zoom / pan / roll / keystone) plus depth parallax: near things travel more than far
+    ones as the camera moves through the scene (no depth -> the flat move, as before)."""
     import cv2
     W, H = size
     img = still if isinstance(still, np.ndarray) else cv2.imread(str(still), cv2.IMREAD_COLOR)
     if img is None:
         raise RuntimeError(f"cannot read {still}")
-    m = _whole_canvas(img, W, H) if MOVES.get(move, MOVES["push"])[2] == "whole" else _master(img, W, H)
-    n = max(2, int(round(seconds * fps)))
+    whole = MOVES.get(segs[0][0], MOVES["push"])[2] == "whole"
+    m = _whole_canvas(img, W, H) if whole else _master(img, W, H)
+    mh, mw = m.shape[:2]
+    dep = None if whole else _depth_of(m, (img.shape, img.tobytes()[::4099]))
+    fx, fy = focus or DEFAULT_FOCUS
+    if box: fx, fy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    if dep is not None:
+        dfoc = float(dep[min(mh - 1, int(fy * mh)), min(mw - 1, int(fx * mw))])
+        dep = (dep - dfoc).astype(np.float32)          # the subject's depth stays put
+    # the frames: each move eased from the previous move's end state to its own end state
+    states, prev = [], None
+    for k, (move, secs) in enumerate(segs):
+        n = max(2, int(round(secs * fps)))
+        a = prev if prev is not None else _state(move, 0, mw, mh, W, H, focus, box)
+        z = _state(move, 1, mw, mh, W, H, focus, box)
+        # a camera never sweeps faster than MAX_TRAVEL window-widths a second (a crane across the whole picture in 4 s raced)
+        lim = MAX_TRAVEL * secs * max(a[2], z[2])
+        dx, dy = z[0] - a[0], z[1] - a[1]
+        far = math.hypot(dx, dy)
+        if far > lim: z = [a[0] + dx * lim / far, a[1] + dy * lim / far] + z[2:]
+        for i in range(n):
+            if prev is not None and i == 0: continue   # the joint frame belongs to the move before
+            p = ease(i / (n - 1))
+            states.append([a[j] + (z[j] - a[j]) * p for j in range(8)])
+        prev = z
     out_mp4 = Path(out_mp4); out_mp4.parent.mkdir(parents=True, exist_ok=True)
     tmp = out_mp4.with_name(out_mp4.stem + ".part.mp4")
     ff = subprocess.Popen([_ffmpeg(), "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(fps),
                            "-i", "-", "-an", "-c:v", "libx264", "-preset", "medium", "-crf", "15", "-pix_fmt", "yuv420p",
                            "-g", str(fps), "-movflags", "+faststart", str(tmp)],
                           stdin=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    gx, gy = np.meshgrid(np.arange(W, dtype=np.float32), np.arange(H, dtype=np.float32))
+    G = np.stack([gx.ravel(), gy.ravel(), np.ones(W * H, np.float32)])
     err = b""
     try:
-        for i, (x0, y0, ww, ang) in enumerate(windows(move, n, m.shape[1], m.shape[0], W, H, focus, box)):
-            kk = keystone(move, ease(i / max(1, n - 1)))
-            kk = max(0.0, min(kk, x0 / ww, (m.shape[1] - x0 - ww) / ww))   # less perspective near the picture's edge, never a shift
+        for x0, y0, ww, ang, kk, tx, ty, tz in states:
+            wh = ww * H / W
+            kk = max(0.0, min(kk, x0 / ww, (mw - x0 - ww) / ww))
             if kk > 0.005:   # real perspective: a trapezoid of the picture (wider at the top) onto the frame
-                wh = ww * H / W
                 src = np.float32([[x0 - kk * ww, y0], [x0 + ww + kk * ww, y0], [x0 + ww, y0 + wh], [x0, y0 + wh]])
                 P = cv2.getPerspectiveTransform(src, np.float32([[0, 0], [W, 0], [W, H], [0, H]]))
-                if ang:
-                    R = np.vstack([cv2.getRotationMatrix2D((W / 2, H / 2), ang, 1.0), [0, 0, 1]])
-                    P = R @ P
-                frame = cv2.warpPerspective(m, P, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
-                ff.stdin.write(frame.tobytes()); continue
-            s = W / ww                              # master px -> output px
-            M = np.float32([[s, 0, -x0 * s], [0, s, -y0 * s]])
+            else:
+                sc = W / ww
+                P = np.float64([[sc, 0, -x0 * sc], [0, sc, -y0 * sc], [0, 0, 1]])
             if ang:
-                R = cv2.getRotationMatrix2D((W / 2, H / 2), ang, 1.0)
-                M = (np.vstack([R, [0, 0, 1]]) @ np.vstack([M, [0, 0, 1]]))[:2].astype(np.float32)
-            frame = cv2.warpAffine(m, M, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+                P = np.vstack([cv2.getRotationMatrix2D((W / 2, H / 2), ang, 1.0), [0, 0, 1]]) @ P
+            if dep is None or (abs(tx) + abs(ty) + abs(tz)) < 1e-3:
+                frame = cv2.warpPerspective(m, P, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+            else:   # where each output pixel looks in the master, then nudged by its own depth
+                Q = (np.linalg.inv(P).astype(np.float32) @ G)
+                X = (Q[0] / Q[2]).reshape(H, W); Y = (Q[1] / Q[2]).reshape(H, W)
+                d = cv2.remap(dep, X, Y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+                ccx, ccy = x0 + ww / 2, y0 + wh / 2
+                grow = 1.0 / (1.0 + PAR_Z * tz * d)               # nearer than the subject: grows as the camera pushes in
+                X = ccx + (X - ccx) * grow - PAR_XY * ww * tx * d  # the camera moves right: near things slide left
+                Y = ccy + (Y - ccy) * grow + PAR_XY * wh * ty * d  # the camera rises: near things drop
+                frame = cv2.remap(m, X, Y, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
             ff.stdin.write(frame.tobytes())
     finally:
         try: ff.stdin.close()
@@ -246,6 +349,11 @@ def render_framed(still, seconds, move, out_mp4, focus=None, size=(1920, 1080), 
         raise RuntimeError(f"framed render failed for {getattr(still, 'name', 'still')}: {err.decode(errors='replace')[-200:]}")
     os.replace(tmp, out_mp4)
     return out_mp4
+
+
+def render_framed(still, seconds, move, out_mp4, focus=None, size=(1920, 1080), fps=FPS, box=None):
+    """Render a still as one framed camera move -> out_mp4 (H.264, no audio)."""
+    return render_path(still, [(move, seconds)], out_mp4, focus=focus, size=size, fps=fps, box=box)
 
 
 # ------------------------------------------------------------------ stills from timeline backgrounds
@@ -483,6 +591,8 @@ def framed_copy(data, root, cfg, log=print, stop=lambda: False, roots=None):
     shots, oshots = _shots(data), _shots(out)
     index = _Index(_job_of(root))
     jobs, k, prev, last_spin = [], 0, None, -1e9
+    drop = []          # sub-shots folded into the path of the picture before them
+    last = None        # (beat id, picture src, the job, the output bg) of the last framed still
     for idx, ((b, bg, start, dur), (ob, obg, _, _)) in enumerate(zip(shots, oshots)):
         if stop(): raise RuntimeError("cancelled")
         if not eligible(bg):
@@ -503,24 +613,34 @@ def framed_copy(data, root, cfg, log=print, stop=lambda: False, roots=None):
             c = cue(shot_words(b, bg, dur))
             move = choose(k, prev, start, last_spin, share, ((nxt or {}).get("cam"),), c[1] if c else None, need=nd)
             bg["cam"] = move
-        if move == "spin": last_spin = start
-        secs = round(dur + TAIL, 3)
-        h = hashlib.sha1(img.tobytes()[::97] + json.dumps([VERSION, move, secs, focus, box, W, H]).encode()).hexdigest()[:16]
-        rel = f"framed/{h}.mp4"
-        jobs.append((img, secs, move, broot / rel, focus, box))
-        nb = {"type": "video", "src": rel, "framed": True, "move": move, "rate": 1.0, "from": bg.get("from", 0)}
+        if move in ("spin", "overhead"): last_spin = start
+        if bg.get("cut") and last and last[0] == b["id"] and last[1] == bg.get("src") and cfg.get("camera_paths", True):
+            # the next angle on the same picture: the camera carries on from where it is (one render, no jump)
+            j = last[2]; j[1].append([move, round(dur, 3)]); drop.append((ob, obg))
+            last[3]["moves"].append(move)
+            prev = move; k += 1
+            continue
+        nb = {"type": "video", "src": "", "framed": True, "move": move, "moves": [move], "rate": 1.0, "from": bg.get("from", 0)}
         for x in ("slot", "inset", "tag", "cut"):
             if x in bg: nb[x] = bg[x]
         ob["bgs"][ob["bgs"].index(obg)] = nb
+        job = [img, [[move, round(dur, 3)]], None, broot, focus, box, nb]
+        jobs.append(job); last = (b["id"], bg.get("src"), job, nb)
         prev = move; k += 1
-    todo = [j for j in jobs if not (j[3].exists() and j[3].stat().st_size > 1000)]
+    for ob, obg in drop: ob["bgs"].remove(obg)
+    for j in jobs:   # name each render by its picture + whole path, now that every path is complete
+        j[1][-1][1] = round(j[1][-1][1] + TAIL, 3)
+        h = hashlib.sha1(j[0].tobytes()[::97] + json.dumps([VERSION, j[1], j[4], j[5], W, H]).encode()).hexdigest()[:16]
+        j[6]["src"] = f"framed/{h}.mp4"; j[2] = j[3] / j[6]["src"]
+    jobs = [(j[0], j[1], j[2], j[4], j[5]) for j in jobs]
+    todo = [j for j in jobs if not (j[2].exists() and j[2].stat().st_size > 1000)]
     if todo:
         n = max(1, min(int(cfg.get("camera_moves_workers", 0) or 0) or max(2, (os.cpu_count() or 4) // 4), 8, len(todo)))
         log(f"Camera moves: rendering {len(todo)} framed still shot(s) at {W}x{H}, {n} at a time ({len(jobs) - len(todo)} cached)")
         errs, lock = [], threading.Lock()
         def one(j):
             if stop(): return
-            try: render_framed(j[0], j[1], j[2], j[3], focus=j[4], size=(W, H), box=j[5])
+            try: render_path(j[0], j[1], j[2], focus=j[3], size=(W, H), box=j[4])
             except Exception as e:
                 with lock: errs.append(str(e)[:160])
         with ThreadPoolExecutor(n) as ex: list(ex.map(one, todo))

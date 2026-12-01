@@ -34,7 +34,7 @@ def test_no_move_ever_cuts_into_the_subject():
         for box in ((0.42, 0.25, 0.58, 0.75), (0.30, 0.10, 0.70, 0.95), (0.05, 0.4, 0.25, 0.8)):
             nd = cm.need(box, iw, ih, W, H)
             for move in cm.MOVES:
-                if move in ("spin", "whole") or (nd > 1.0 and cm.MOVES[move][2] != "pan"): continue   # spin rotates; a too-wide subject is swept
+                if move in ("spin", "overhead", "whole") or (nd > 1.0 and cm.MOVES[move][2] != "pan"): continue   # spin rotates; a too-wide subject is swept
                 for x0, y0, ww, _ in cm.windows(move, 40, iw, ih, W, H, box=box):
                     wh = ww * H / W
                     if nd > 1.0: continue
@@ -173,3 +173,28 @@ def test_the_narration_picks_the_shot():
     assert cm.choose(0, None, 100, -1e9, None, said=["spin", "pull"]) == "spin"
     assert cm.choose(0, "spin", 100, 90, None, said=["spin", "pull"]) == "pull"          # never twice running, spin rationed
     assert cm.choose(3, "close", 100, -1e9, 0.3, said=["close", "hold"]) == "hold"       # the cue's next move, not the rotation
+
+
+
+def test_sub_shots_of_one_picture_are_one_continuous_path(tmp_path):
+    """owner 2026-12-01: 'a noticeable jerk' between angles of the same picture - each move now starts where the last ended."""
+    import cv2
+    img = (np.random.default_rng(3).random((720, 1280, 3)) * 255).astype(np.uint8)
+    img = cv2.GaussianBlur(img, (0, 0), 6)
+    out = cm.render_path(img, [["wide", 1.0], ["orbit-r", 1.0], ["crane-down", 1.0]], tmp_path / "p.mp4", size=(320, 180))
+    cap = cv2.VideoCapture(str(out)); fr = []
+    while True:
+        ok, f = cap.read()
+        if not ok: break
+        fr.append(f.astype(np.float32))
+    d = [float(np.mean(np.abs(a - b))) for a, b in zip(fr, fr[1:])]
+    assert len(fr) >= 88 and max(d[28:31] + d[57:61]) <= 3 * (float(np.median(d)) + 0.5)    # no jump at the joints
+
+
+def test_the_rotation_has_real_camera_moves_and_every_one_comes_round():
+    for m in ("orbit-l", "orbit-r", "pedestal-up", "overhead", "dolly", "crane-down"):
+        assert m in cm.ROTATION and cm.travel(m) != ((0, 0, 0), (0, 0, 0))
+    seen, prev = set(), None
+    for k in range(64):
+        m = cm.choose(k, prev, k * 70.0, -1e9, [None, 0.3, 0.0][k % 3] or None); seen.add(m); prev = m
+    assert len(seen) >= 14
