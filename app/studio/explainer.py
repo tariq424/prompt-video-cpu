@@ -419,14 +419,15 @@ def piece_flags(flags, cfg, k_now):
     return out + [f"{key}{int(per * 2**30)}"]
 
 
-def _render_chunked(job, cfg, log, stop, rdir, tmp, total, k, cmd):
+def _render_chunked(job, cfg, log, stop, rdir, tmp, total, k, cmd, pub=None, cdir=None):
+    """`pub` / `cdir`: the public folder and the pieces folder (default: the explainer's; the Short passes its own)."""
     import shutil, threading
     from collections import Counter
     from . import short
     from .render_media import fallback_failed_video
     nframes = int(round(total * FPS))
-    pub = job / "build" / "public"
-    cdir = job / "build" / "_chunks"; cdir.mkdir(parents=True, exist_ok=True)
+    pub = Path(pub) if pub else job / "build" / "public"
+    cdir = Path(cdir) if cdir else job / "build" / "_chunks"; cdir.mkdir(parents=True, exist_ok=True)
     props = Path(next(a.split("=", 1)[1] for a in cmd if a.startswith("--props=")))
     parts = segments(nframes, k)
     audio_sig = _file_sig(pub / "voice.wav") if (pub / "voice.wav").exists() else ""

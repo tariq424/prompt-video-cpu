@@ -1712,7 +1712,25 @@ def do_render(job, plan, cfg, meta, log, stop):
     videos = {b.get("src") for beat in data["beats"] for b in beat.get("bgs", []) if b.get("type") == "video"}
     browser_retries = 0
     from . import camera_moves
-    for attempt in range(2 * len(videos) + 3):
+    # owner 2026-11-30 ("what can be done to render faster"): the Short rendered in ONE piece at ~270 frames/min (26 min for
+    # 3:53) while the explainer's pieces, side by side, do ~560. The Short now renders the same way: bundled once, cut into
+    # render_parallel pieces, joined without re-encoding. If the pieces fail, the one-piece render below still runs.
+    chunked = False
+    k = int(cfg.get("render_parallel", 3) or 1) if cfg.get("short_render_parallel", True) else 1
+    if k > 1 and total >= float(cfg.get("short_parallel_min_secs", 60)):
+        from . import explainer
+        spub = job / "short" / "public"
+        try:
+            props = camera_moves.render_props(spub, cfg, log, stop) if camera_moves.mode(cfg) == "framed" else timeline
+            ccmd = [a for a in cmd if not a.startswith("--props=")] + [f"--props={props}"]
+            log(f"  rendering the Short in {k} pieces side by side")
+            explainer._render_chunked(job, cfg, log, stop, rdir, tmp, total, k, ccmd, pub=spub, cdir=job / "short" / "_chunks")
+            chunked = tmp.exists()
+        except Exception as e:
+            if str(e) == "cancelled" or type(e).__name__ == "Paused": raise
+            log(f"  the pieces did not finish ({' '.join(str(e).split())[:200]}); rendering the Short in one piece instead")
+            tmp.unlink(missing_ok=True)
+    for attempt in range(0 if chunked else 2 * len(videos) + 3):
         if camera_moves.mode(cfg) == "framed":   # framed camera moves: the stills pre-rendered, passed as props (teaser.json unchanged)
             pf = camera_moves.render_props(job / "short" / "public", cfg, log, stop)
             cmd = [a for a in cmd if not a.startswith("--props=")] + [f"--props={pf}"]
