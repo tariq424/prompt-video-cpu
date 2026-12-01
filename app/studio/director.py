@@ -388,9 +388,18 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                     if not ent:
                         return "skipped", "no Asset Bible entity in this line", None
                     if bible_uses.get(ent["id"], 0) >= bible_cap:
-                        return "skipped", f"{ent['id']} already shown {bible_cap} times", None
+                        # the still has been shown enough; a seeded animation is a new shot, so the entity stays the
+                        # same person/place (test 2026-12-01: s4_1 named Eisman after the cap and AI image drew a new man)
+                        from . import mediaroutes, qc_repair
+                        rc = rung_walk._repair_ctx(ctx)
+                        clip, _, vr = mediaroutes.video_rung(cfg, qc_repair._space(rc, "video"), qc_repair._sec(rc),
+                                                             f"{rc['key']}_seed", log, aspect=qc_repair._aspect(rc), image=job / ent["file"])
+                        good = bool(clip) and qc_repair.clip_ok(cfg, clip, rc["work"], f"{bid}_seed")[0]
+                        if not good:
+                            return "skipped", f"{ent['id']} still shown {bible_cap} times and no new animation of it", None
+                        return rung_walk._fire_picture(ctx, "asset_bible", clip, job / ent["file"], f"Asset Bible {ent['id']} -> {vr} (seeded)")
                     r = rung_walk.picture_attempt(ctx, job / ent["file"], f"Asset Bible {ent['id']}", name="asset_bible")
-                    if r[0] == "fired": bible_uses[ent["id"]] = bible_uses.get(ent["id"], 0) + 1
+                    if r[0] == "fired" and "(seeded)" not in str(r[1]): bible_uses[ent["id"]] = bible_uses.get(ent["id"], 0) + 1
                     return r
                 if name == "flow_batch":
                     pic = flow_pics.get(bid)
