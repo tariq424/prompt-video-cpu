@@ -634,7 +634,8 @@ Narration line: "{narration}"
 Clip shows: "{seen}"
 {facts}Is the clip clearly UNRELATED to the line and to the video's story (a washing machine, a spinning coin or wax seals over a line about an AI
 company's funding)? A clip of a different kind of event or place than the story's (a crime scene, police tape or a house in a story about an
-airliner; a crash or wreckage when the story has none) IS unrelated, even over a commentary line. Loosely related scenes are fine (offices, screens, money, documents, a city skyline for a business story;
+airliner; a crash or wreckage when the story has none) IS unrelated, even over a commentary line. So is a clip whose main person
+stands in for a named person of the story but looks different from the facts (another skin tone, age or sex). Loosely related scenes are fine (offices, screens, money, documents, a city skyline for a business story;
 people at work for a company story). Reply with JSON only: {{"unrelated": true or false, "why": "a few words"}}"""
 _RELATE_CACHE = {}
 

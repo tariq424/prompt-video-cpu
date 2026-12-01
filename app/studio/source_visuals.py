@@ -283,9 +283,20 @@ def clip_secs(cfg):
     except (TypeError, ValueError): return 8.0
 
 
-def max_uses(cfg, key="source_visual_max_uses", default=6):
+def max_uses(cfg, key="source_visual_max_uses", default=6, job=None):
+    """Clips of someone else's video per output. owner 2026-11-30: more of the source, credited. With no number set
+    (source_visual_max_uses "auto"), up to source_share (a quarter) of the source's running time may be shown as short clips -
+    commentary on excerpts, never a stand-in for the original - with a floor of 6 and a ceiling of 40."""
     if cfg.get("_own_footage"): return 100000   # his own footage: every beat it matches (the caps are for other people's videos)
-    try: return max(0, min(20, int(cfg.get(key, default))))
+    raw = cfg.get(key, default)
+    if str(raw).strip().lower() == "auto" and job is not None:
+        try:
+            dur = float(json.loads((Path(job) / "src" / "meta.json").read_text(encoding="utf-8")).get("duration") or 0)
+        except (OSError, ValueError, TypeError):
+            dur = 0.0
+        share = float(cfg.get("source_share", 0.25))
+        return max(6, min(40, int(dur * share / clip_secs(cfg)))) if dur else 6
+    try: return max(0, min(40, int(raw)))
     except (TypeError, ValueError): return default
 
 
@@ -312,7 +323,7 @@ def make(cfg, job, workspace, sec, log):
     try:
         ledger = json.loads(ledger_path.read_text(encoding="utf-8")) if ledger_path.exists() else {}
         bid = str(sec.get("id") or "beat")
-        limit = max_uses(cfg)
+        limit = max_uses(cfg, job=job)
         if not limit or (bid not in ledger and len(ledger) >= limit):
             log(f"  {bid}: source excerpt budget reached; continuing visual ladder")
             return None

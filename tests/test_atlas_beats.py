@@ -53,7 +53,7 @@ def test_the_filled_source_keeps_the_style_and_swaps_only_the_content():
 
 def test_a_data_beat_puts_the_stage_rung_first():
     assert rung_walk.walk_names(NAR)[0] == "blender"
-    assert rung_walk.walk_names("A quiet street at dawn.")[0] == "stock"
+    assert rung_walk.walk_names("A quiet street at dawn.")[0] != "blender"   # (stock now follows the AI picture rungs)
     assert ab.filler_for(NAR, 1080, 1920) == (None, None)                     # portrait: the landscape-only style is not used
 
 

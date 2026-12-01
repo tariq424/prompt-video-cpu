@@ -38,7 +38,7 @@ Line: "{vo}"
 Does the shot CLEARLY contradict the facts? Only these count:
  - it shows an EVENT or object listed under "Never show" (a crash, wreckage, fire, a weapon...);
  - it shows the story's own people (the ones under "People"/"Looks", e.g. the two pilots) as a different sex, number or
-   origin than the facts give (e.g. European-looking men or Ukrainian/Russian flags when the facts say an Indian and an
+   origin or look ("looks like": skin tone, hair, age, build) than the facts give (e.g. European-looking men or Ukrainian/Russian flags when the facts say an Indian and an
    Omani pilot), or in the wrong uniform (military flight suits for airline pilots);
  - it shows a different kind or make of vehicle than the facts name (a fighter jet or another airline's livery for a
    flydubai Boeing 737), or something that did not happen (a hospital stretcher when nobody was hospitalised, a crash).

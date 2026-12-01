@@ -6,7 +6,7 @@ ROOT = APP.parent
 CFG = ROOT / "settings.json"
 DEFAULTS = {
     "source_visuals": True,           # opt-in per beat via a timestamp + original commentary purpose
-    "source_visual_max_uses": 6,      # real source clips per output (owner, 2026-11-07: was 2); editorial, not a legal safe harbor
+    "source_visual_max_uses": "auto",      # real source clips per output (owner, 2026-11-07: was 2); editorial, not a legal safe harbor
     "source_clip_secs": 8,            # seconds of real source footage per clip (was a fixed 2.5 s)
     "speaker_inset": True,            # a beat naming a person shows the real source frame as an inset over its other shots (people.py)
     "editorial_attempts": 5,          # editorial review (our analysis + a joke per beat): regenerate with feedback up to this many times

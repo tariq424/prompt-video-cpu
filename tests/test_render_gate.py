@@ -233,3 +233,44 @@ def test_a_rung_attempt_shares_the_gpu_the_walk_already_holds(tmp_path, monkeypa
         assert runaway is None and r[0] == "fired" and time.time() - t0 < 3
         assert gpu_lock.held_by_me()
     assert not gpu_lock.held_by_me()
+
+
+# ------------------------------------------------------------------ speed (owner, 2026-11-30: "where is the time sink")
+def test_a_rung_that_worked_earlier_still_goes_off_after_failures_in_a_row():
+    """Seaweed job: the video rung fired 7 times, then failed 14 times in a row at ~4.5 min each (64 min)."""
+    g = rung_guard.Guard()
+    assert g.record("video", True, "", 80) is None
+    assert g.record("video", False, "no AI video (Meta, Grok, Flow)", 270) is None
+    assert "RUNG OFF" in g.record("video", False, "Meta video: frame check failed", 270)   # 9 min in a row -> off
+    assert g.blocked("video")
+    g2 = rung_guard.Guard()
+    g2.record("ai_image", True, "", 60)
+    for _ in range(2): assert g2.record("ai_image", False, "does not match", 60) is None
+    assert g2.record("ai_image", False, "another reason", 60) and g2.blocked("ai_image")   # 3 slow failures in a row
+    g3 = rung_guard.Guard()
+    for _ in range(6): g3.record("stock", False, "nothing suitable", 60)
+    assert not g3.blocked("stock")                                                        # stock is never switched off
+    g4 = rung_guard.Guard()
+    for _ in range(3): g4.record("motion", False, "x", 1)
+    assert not g4.blocked("motion")                                                       # quick failures cost nothing
+
+
+def test_stock_comes_after_the_ai_picture_rungs():
+    names = rung_walk.walk_names()
+    assert names.index("stock") == names.index("chatgpt_chain") + 1 and names.index("ai_image") < names.index("stock")
+
+
+def test_the_source_budget_follows_the_sources_length(tmp_path):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "meta.json").write_text(json.dumps({"duration": 333}), encoding="utf-8")
+    assert source_visuals.max_uses({"source_visual_max_uses": "auto", "source_clip_secs": 8}, job=tmp_path) == 10   # a quarter of 5.5 min
+    (tmp_path / "src" / "meta.json").write_text(json.dumps({"duration": 3600}), encoding="utf-8")
+    assert source_visuals.max_uses({"source_visual_max_uses": "auto", "source_clip_secs": 8}, job=tmp_path) == 40
+    assert source_visuals.max_uses({"source_visual_max_uses": 6}, job=tmp_path) == 6
+    assert source_visuals.max_uses({"source_visual_max_uses": "auto"}) == 6
+
+
+def test_a_named_persons_appearance_reaches_the_prompts():
+    facts = {"cast": [{"role": "Donald Trump", "sex": "man", "origin": "American", "look": "",
+                       "appearance": "white man in his late 70s, blond swept-back hair, dark suit, long red tie"}]}
+    assert "looks like: white man in his late 70s, blond swept-back hair" in story_facts.line_of(story_facts._clean(facts))

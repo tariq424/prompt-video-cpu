@@ -38,10 +38,12 @@ NEVER_OFF = {"stock", "source", "illustration", "card"}
 # seconds one attempt of a rung may take before it is a runaway (a normal attempt takes well under half of this)
 BUDGET = {"source": 600, "stock": 900, "card": 0, "flow_batch": 300, "unreal": 480, "blender": 360, "motion": 300,
           "hyperframes": 300, "threejs": 300, "physics": 300, "studio3d": 420, "illustration": 240, "static_image": 180,
-          "ai_image": 420, "chatgpt_chain": 420, "meta_chain": 420, "cloud": 420, "video": 600, "wangp": 600,
+          "ai_image": 420, "chatgpt_chain": 420, "meta_chain": 420, "cloud": 420, "video": 330, "wangp": 600,
           "local_i2v_own_frame": 480, "marble": 600}
 DEFAULT_BUDGET = 480
 SPIN_SECS = 600
+STREAK_N = 3          # slow failures in a row (after any earlier success) before a rung is off for the job
+STREAK_SECS = 480     # or this many seconds of failures in a row
 RETRY_PAUSE = 5.0
 RETRY_IF_UNDER = 120.0
 
@@ -62,6 +64,8 @@ class Guard:
         self.fired = Counter()
         self.spent = Counter()          # seconds per rung, all outcomes
         self.fail_secs = Counter()      # seconds per rung spent on failures
+        self.streak = Counter()         # failures in a row since the rung last fired
+        self.streak_secs = Counter()    # seconds those failures took
         self.off = {}
 
     def blocked(self, name):
@@ -76,9 +80,9 @@ class Guard:
         with self.lock:
             self.spent[name] += secs
             if ok:
-                self.fired[name] += 1
+                self.fired[name] += 1; self.streak[name] = 0; self.streak_secs[name] = 0
                 return None
-            self.fail_secs[name] += secs
+            self.fail_secs[name] += secs; self.streak[name] += 1; self.streak_secs[name] += secs
             if name in NEVER_OFF or name in self.off:
                 return None
             key = norm(why); self.fails[name][key] += 1; n = self.fails[name][key]
@@ -91,6 +95,13 @@ class Guard:
                 reason = f"{n} identical failures and no success this job: {str(why)[:100]}"
             elif self.fail_secs[name] >= SPIN_SECS and not self.fired[name]:
                 reason = f"{self.fail_secs[name] / 60:.0f} min spent failing and no success this job (last: {str(why)[:80]})"
+            # owner 2026-11-30 ("where is the time sink ... why we spin our wheels"): the video rung fired 7 times, then failed
+            # 14 times in a row at ~4.5 min each (Meta made nothing) and was never switched off because it HAD worked. A rung
+            # whose last STREAK_N attempts all failed slowly, or that has failed for STREAK_SECS on end, is off for the job.
+            if not reason and self.streak[name] >= STREAK_N and self.streak_secs[name] >= STREAK_N * 45:
+                reason = f"{self.streak[name]} failures in a row ({self.streak_secs[name] / 60:.0f} min; last: {str(why)[:80]})"
+            elif not reason and self.streak_secs[name] >= STREAK_SECS:
+                reason = f"{self.streak_secs[name] / 60:.0f} min of failures in a row (last: {str(why)[:80]})"
             if not reason:
                 return None
             self.off[name] = f"off for this job ({reason})"

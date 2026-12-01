@@ -119,6 +119,10 @@ def _count_grown(cfg):
     except OSError: pass
 
 
+_GEN_FAIL = {}
+_GEN_COOL = 3600
+
+
 def choose(cfg, kind, mood, rng, log):
     """A track of this kind and mood: a NEW one when the mood has fewer than music_min_per_mood tracks (and today's growth cap
     allows), else the least recently used one. Nothing in the mood and nothing new: any track of this kind (yours included)."""
@@ -127,7 +131,9 @@ def choose(cfg, kind, mood, rng, log):
     from . import music_gen
     want = int(cfg.get("music_min_per_mood", 4) or 0)
     grow = len(fit) < want and _grown_today(cfg) < int(cfg.get("music_grow_per_day", 3) or 0)
-    if mood in MOODS and (not fit or grow) and music_gen.allowed(cfg):
+    # owner 2026-11-30 (time sinks): Gemini made no track twice in one job, 5 min each; after one timeout the library is used
+    # for the next _GEN_COOL seconds instead of waiting again
+    if mood in MOODS and (not fit or grow) and music_gen.allowed(cfg) and time.time() >= _GEN_FAIL.get("until", 0):
         desc = MOODS[mood][1] + ", " + PALETTES[(len(fit) + rng.randrange(len(PALETTES))) % len(PALETTES)]
         out = folder(cfg) / kind / f"{mood}_{time.strftime('%Y%m%d_%H%M%S')}.mp3"
         try:
@@ -138,6 +144,7 @@ def choose(cfg, kind, mood, rng, log):
             return out
         except Exception as e:
             log(f"  music: couldn't make a new {mood} track ({' '.join(str(e).split())[:150]}); using the library")
+            _GEN_FAIL["until"] = time.time() + _GEN_COOL
     pool = fit or lib   # nothing fits and no new track: any track of this kind (yours included)
     if not pool: return None
     _, used = _used(cfg)

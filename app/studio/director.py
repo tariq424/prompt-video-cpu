@@ -127,6 +127,11 @@ def route_plan(job, plan, cfg, log, stop=lambda: False, kind="short", split=Fals
                 request = source_visuals._request(candidate, max_s=6.0)
             if not request:
                 request = source_visuals.auto_request(job, {"vo": vo}, min_overlap=2, secs=6.0)
+        elif decision["role"] in ("context", "fact_check") and cfg.get("source_more", True) and not source_visuals.own(job):
+            # owner 2026-11-30: "we should take more video from the source ... as long as we ack the source on the snippet".
+            # A context or fact-check line that clearly talks about a moment of the source (3+ shared content words with its
+            # captions there) may show that moment, credited on screen; a weak match stays an illustration.
+            request = source_visuals.auto_request(job, {"vo": vo}, min_overlap=3, secs=6.0)
         slot["director"] = {**decision, "vo": vo, "source_allowed": bool(request), "version": VERSION}
         if request:
             slot["source_visual"] = request
@@ -356,7 +361,7 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
             if batch_on:
                 # owner 2026-11-30: the cheap pass first (source, the STAGE rung for figures, stock); the beats still without
                 # a picture go to Flow in ONE batch, then walk the rest of the ladder with their Flow picture first
-                cut = names.index("stock") + 1
+                cut = min(names.index(n) for n in ("stock", "meta_chain", "ai_image") if n in names)
                 rung = rung_walk.climb(bid, vo, vo, attempt, log, stop, names=names[:cut], guard=rung_guard.for_job(job))
                 if not rung:
                     pending.append((visual, vo, attempt, names[cut:], ctx)); continue

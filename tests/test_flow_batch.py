@@ -58,7 +58,7 @@ def test_the_cheap_pass_runs_first_and_only_the_rest_go_to_flow(tmp_path, monkey
         if names[0] == "flow_batch":
             st, why, _ = attempt("flow_batch")
             return "flow_batch" if st == "fired" else "card"
-        return "stock" if bid == "a" else None          # beat a: stock; b, c: nothing cheap
+        return "source" if bid == "a" else None         # beat a: the source; b, c: nothing cheap
     monkeypatch.setattr(rung_walk, "climb", climb)
     monkeypatch.setattr(rung_walk, "picture_attempt", lambda ctx, pic, label: ("fired", label, {}))
     monkeypatch.setattr(director, "route_plan", lambda *a, **k: None)
@@ -73,11 +73,12 @@ def test_the_cheap_pass_runs_first_and_only_the_rest_go_to_flow(tmp_path, monkey
                                       for i in "abc"]}]}
     director.long_assets(tmp_path, plan, {}, None, lambda m: None, lambda: False)
     first = [n for b, n in calls if b == "a"]
-    assert first == [("source", "stock")] and batched == ["b", "c"]
+    # owner 2026-11-30: stock is no longer in the cheap pass; it follows the AI picture rungs
+    assert first == [("source",)] and batched == ["b", "c"]
     second = {b: n for b, n in calls if n[0] == "flow_batch"}
-    assert set(second) == {"b", "c"} and "ai_image" in second["b"] and "stock" not in second["b"]
+    assert set(second) == {"b", "c"} and second["b"].index("ai_image") < second["b"].index("stock")
     rungs = {v["id"]: v["director_rung"] for v in plan["sections"][0]["visuals"]}
-    assert rungs == {"a": "stock", "b": "flow_batch", "c": "card"}
+    assert rungs == {"a": "source", "b": "flow_batch", "c": "card"}
 
 
 def test_flow_pictures_are_rematched_when_flow_drops_the_scene_titles():

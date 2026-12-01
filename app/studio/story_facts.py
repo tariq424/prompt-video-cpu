@@ -39,7 +39,10 @@ Source notes (the original video's transcript, possibly a rough machine transcri
 
 Reply with JSON only:
 {{"cast": [{{"role": "captain", "sex": "man|woman|unknown", "origin": "nationality or ethnicity as the source states it, else ''",
-            "look": "age, uniform or clothing if stated, else ''"}}],
+            "look": "age, uniform or clothing if stated, else ''",
+            "appearance": "for a NAMED real person (a public figure): how they are known to look - skin tone, hair, age,
+                           build, typical dress (e.g. 'white man in his late 70s, blond swept-back hair, heavy build, dark
+                           suit and long red tie'); else ''"}}],
   "count_people": "how many people are central to the story, e.g. 'two pilots' (or '')",
   "looks": "one line for a picture maker on how the central people look, from their origin, e.g. 'the captain is an Indian
             man and the first officer an Omani man, both in flydubai pilot uniforms' (or '')",
@@ -99,7 +102,8 @@ def _clean(j):
     cast = []
     for c in j.get("cast") or []:
         if not isinstance(c, dict): continue
-        cast.append({k: re.sub(r"\s+", " ", str(c.get(k) or "")).strip()[:80] for k in ("role", "sex", "origin", "look")})
+        cast.append({k: re.sub(r"\s+", " ", str(c.get(k) or "")).strip()[:(160 if k == "appearance" else 80)]
+                     for k in ("role", "sex", "origin", "look", "appearance")})
     out["cast"] = cast[:8]
     for k in ("vehicles", "interiors", "places", "never"):
         v = j.get(k) or []
@@ -159,7 +163,7 @@ def line_of(facts):
         sex = c.get("sex", "")
         sex = sex if sex in ("man", "woman") else ""
         desc = " ".join(x for x in (c.get("origin", ""), sex) if x).strip()
-        look = f", {c['look']}" if c.get("look") else ""
+        look = (f", {c['look']}" if c.get("look") else "") + (f"; looks like: {c['appearance']}" if c.get("appearance") else "")
         if c.get("role"): who.append(f"{c['role']}: {desc or 'as the source shows'}{look}")
     if facts.get("looks"): bits.append("Looks: " + facts["looks"].rstrip(".") + ".")
     if facts.get("count_people"): bits.append(f"People: {facts['count_people']}" + (f" ({'; '.join(who)})" if who else "") + ".")
@@ -196,7 +200,9 @@ Rules:
 - Show the concrete, literal thing the line is about, in the story's real setting (e.g. the flydubai Boeing 737 on the
   tarmac at Tabuk, the two pilots in flydubai uniforms on the 737 flight deck). For an opinion or a joke, show the real thing
   it is about, never a metaphor, a stand-in prop or a symbolic scene.
-- People of the story look exactly as the facts say (origin, sex, uniform); vehicles are the exact model and livery named.
+- People of the story look exactly as the facts say (origin, sex, uniform, and for a named person every detail under
+  "looks like": skin tone, hair, age, build, dress - write those details into the prompt in full); vehicles are the exact
+  model and livery named.
 - Nothing listed under "Never show". No text, letters, logos, flags or brand names in the picture.
 - 40 to 70 words: subject, setting, light, camera angle.
 Reply with JSON only: {{"prompt": "..."}}"""

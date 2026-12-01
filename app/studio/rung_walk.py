@@ -38,11 +38,25 @@ def walk_names(text=None):
     names = list(SHARED_RUNG_NAMES)
     if "illustration" not in names:
         names.insert(names.index("card"), "illustration")
+    # owner 2026-11-30: "since stock media is the first rung, maybe it should be demoted". Seaweed job: 131 stock searches
+    # failed (~23 s each, 49 min) for 32 hits, while the AI picture rungs fired 47 of 50 times. Stock now comes after them.
+    after = _stock_after()
+    if after and "stock" in names and after in names:
+        names.remove("stock"); names.insert(names.index(after) + 1, "stock")
     if text and "blender" in names:
         from . import atlas_beats
         if atlas_beats.kind(text):
             names.remove("blender"); names.insert(0, "blender")
     return names
+
+
+def _stock_after():
+    """The rung stock footage follows (setting stock_after; "" = stock first, as before)."""
+    try:
+        from . import config
+        return str(config.load().get("stock_after", "chatgpt_chain") or "")
+    except Exception:
+        return "chatgpt_chain"
 
 
 def asked_place(text):

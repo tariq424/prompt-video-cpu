@@ -155,8 +155,8 @@ const ShotInner: React.FC<{ bg: Bg; dur: number; seed: number }> = ({ bg, dur, s
   // a punch-in angle of a landscape clip (cutting.py): fill the frame closer instead of showing it whole
   if ((bg as any).punch && bg.type === "video" && bg.fit === "frame") return <ShotInner bg={{ ...(bg as any), fit: undefined } as Bg} dur={dur} seed={seed} />;
   if (bg.type === "video" && bg.fit === "frame") {
-    // landscape clip shown whole, over a blurred enlarged copy of itself
-    const z = zz(1.0, 1.03);
+    // landscape clip shown whole, over a blurred enlarged copy of itself (fixed scale: a creeping zoom on video shimmers)
+    const z = 1.0;
     return (
       <AbsoluteFill style={{ opacity: fadeIn, overflow: "hidden", background: "#000" }}>
         <Vid bg={bg} style={{ width: "100%", height: "100%", objectFit: "cover", filter: "blur(38px) brightness(0.55)", transform: "scale(1.15)" }} />
@@ -171,7 +171,9 @@ const ShotInner: React.FC<{ bg: Bg; dur: number; seed: number }> = ({ bg, dur, s
   if (bg.type === "video") {
     // punch (cutting.py): a second "angle" on the same clip - a closer crop on another part of the frame, drifting slowly
     const pu = (bg as any).punch;
-    const z = pu ? interpolate(p, [0, 1], [pu.s, pu.s * 1.05]) : zz(1.0, 1.04);   // gentle: every % of zoom softens the picture
+    // owner 2026-11-30: "why is the clip vibrating": a 4% zoom over the shot moves the picture under half a pixel a frame,
+    // and each extracted video frame snaps to whole pixels - the clip shimmers. A clip already moves: it plays at a fixed scale.
+    const z = pu ? pu.s : 1.0;
     // pos (app/studio/camera_moves.py reframe): where the crop sits across a wide clip in a tall frame - on the faces, not the middle
     const pos = (bg as any).pos;
     const origin = pu ? `${(pu.x * 100).toFixed(1)}% ${(pu.y * 100).toFixed(1)}%` : pos != null ? `${(pos * 100).toFixed(1)}% 50%` : undefined;

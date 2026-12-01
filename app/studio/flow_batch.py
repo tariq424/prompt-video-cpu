@@ -64,7 +64,7 @@ def run(cfg, job, beats, log, stop=lambda: False):
         b["prompt"] = " ".join(str(b.get("prompt") or "").split())[:int(cfg.get("flow_batch_prompt_chars", 600))]
     (wd / "batch.json").write_text(json.dumps({"title": Path(job).name, "beats": beats, "context": (cfg.get("story_facts") or "")[:1200]},
                                               indent=1, ensure_ascii=False), encoding="utf-8")
-    wait = float(cfg.get("flow_batch_wait_min", 30))
+    wait = float(cfg.get("flow_batch_wait_min", 15))   # Flydubai redo: 16 of 20 in 7 min; nothing more came after that
     cmd = [cfg.get("flow_batch_python") or "python", "-u", str(DRIVER), str(wd / "batch.json"), str(wd),
            "--factory", str(cfg.get("flow_factory_dir") or r"F:\code\video-flow"), "--wait-min", f"{wait:g}"]
     log(f"Flow batch: {len(beats)} beat(s) in one Flow message (waiting up to {wait:g} min for the pictures)")
