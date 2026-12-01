@@ -307,7 +307,9 @@ def render_path(still, segs, out_mp4, focus=None, size=(1920, 1080), fps=FPS, bo
             states.append([a[j] + (z[j] - a[j]) * p for j in range(8)])
         prev = z
     out_mp4 = Path(out_mp4); out_mp4.parent.mkdir(parents=True, exist_ok=True)
-    tmp = out_mp4.with_name(out_mp4.stem + ".part.mp4")
+    # each writer has its own temp file: two renders of the same path once shared "<h>.part.mp4" and interleaved into a
+    # corrupt clip (2026-12-01, Steve Eisman job: 33 of 181 clips broke the compositor and the guard stopped the job)
+    tmp = out_mp4.with_name(f"{out_mp4.stem}.{os.getpid()}.{threading.get_ident()}.part.mp4")
     ff = subprocess.Popen([_ffmpeg(), "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{W}x{H}", "-r", str(fps),
                            "-i", "-", "-an", "-c:v", "libx264", "-preset", "medium", "-crf", "15", "-pix_fmt", "yuv420p",
                            "-g", str(fps), "-movflags", "+faststart", str(tmp)],
@@ -347,8 +349,22 @@ def render_path(still, segs, out_mp4, focus=None, size=(1920, 1080), fps=FPS, bo
     if ff.returncode != 0 or not tmp.exists():
         tmp.unlink(missing_ok=True)
         raise RuntimeError(f"framed render failed for {getattr(still, 'name', 'still')}: {err.decode(errors='replace')[-200:]}")
+    bad = _undecodable(tmp)
+    if bad:   # never publish a clip the compositor cannot read
+        tmp.unlink(missing_ok=True)
+        raise RuntimeError(f"framed render for {getattr(still, 'name', 'still')} does not decode: {bad[:200]}")
     os.replace(tmp, out_mp4)
     return out_mp4
+
+
+def _undecodable(mp4):
+    """-> the decoder's first complaint about this clip, or "" when every frame decodes."""
+    try:
+        r = subprocess.run([_ffmpeg(), "-v", "error", "-i", str(mp4), "-f", "null", "-"], capture_output=True, timeout=300,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except subprocess.TimeoutExpired:
+        return "decode check timed out"
+    return (r.stderr.decode(errors="replace").strip().splitlines() or [""])[0] if (r.returncode or r.stderr.strip()) else ""
 
 
 def render_framed(still, seconds, move, out_mp4, focus=None, size=(1920, 1080), fps=FPS, box=None):
@@ -633,10 +649,15 @@ def framed_copy(data, root, cfg, log=print, stop=lambda: False, roots=None):
         h = hashlib.sha1(j[0].tobytes()[::97] + json.dumps([VERSION, j[1], j[4], j[5], W, H]).encode()).hexdigest()[:16]
         j[6]["src"] = f"framed/{h}.mp4"; j[2] = j[3] / j[6]["src"]
     jobs = [(j[0], j[1], j[2], j[4], j[5]) for j in jobs]
-    todo = [j for j in jobs if not (j[2].exists() and j[2].stat().st_size > 1000)]
+    # one render per output file: the same picture with the same path is used in several slots (253 renders for 176 clips),
+    # and two workers writing one file at once corrupted it
+    todo, mine = [], set()
+    for j in jobs:
+        if j[2] in mine or (j[2].exists() and j[2].stat().st_size > 1000): continue
+        mine.add(j[2]); todo.append(j)
     if todo:
         n = max(1, min(int(cfg.get("camera_moves_workers", 0) or 0) or max(2, (os.cpu_count() or 4) // 4), 8, len(todo)))
-        log(f"Camera moves: rendering {len(todo)} framed still shot(s) at {W}x{H}, {n} at a time ({len(jobs) - len(todo)} cached)")
+        log(f"Camera moves: rendering {len(todo)} framed still shot(s) at {W}x{H}, {n} at a time ({len(set(j[2] for j in jobs)) - len(todo)} cached)")
         errs, lock = [], threading.Lock()
         def one(j):
             if stop(): return

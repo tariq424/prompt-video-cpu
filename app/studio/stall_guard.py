@@ -26,7 +26,11 @@ TS = re.compile(r"^\[(\d\d):(\d\d):(\d\d)\]\s*")
 # A rung that fired (or a beat recorded) is progress: the repeats before it are the ladder doing its job, not spinning
 # (owner's Bait-ul-Maqdis run, 2026-11-29: 27 beats each logged the same stock miss, then fired a picture)
 PROGRESS = re.compile(r": fired: |\bPROVENANCE\b")
-NOT_FAIL = re.compile(r"already fired", re.I)
+# A render piece that failed, had its bad clip swapped out and retried is the renderer handling it (it gives up on its own
+# after its retries); different pieces failing once each is not one failure spinning (Steve Eisman job, 2026-12-01: six
+# recovered pieces read as "the same failure 6 times" and the guard stopped a render that was 88% done)
+NOT_FAIL = re.compile(r"already fired|media recovered; retry", re.I)
+RENDERED = re.compile(r"Rendered (\d+)/\d+ frames")
 
 
 def norm(line):
@@ -44,7 +48,7 @@ def _secs(line, day):
 
 def spinning(lines, count=6, minutes=20):
     """-> (normalized failure, n, minutes spanned) of the worst repeat that counts as spinning, else None."""
-    seen, day, last = defaultdict(list), 0, None
+    seen, day, last, best = defaultdict(list), 0, None, -1
     for ln in lines:
         t = _secs(ln, day)
         if t is not None and last is not None and t < last - 3600:   # past midnight
@@ -53,6 +57,10 @@ def spinning(lines, count=6, minutes=20):
             last = t
         if PROGRESS.search(TS.sub("", ln)):
             seen.clear(); continue
+        r = RENDERED.search(ln)
+        if r:   # the render's frame count climbing to a new high is progress
+            if int(r[1]) > best: best = int(r[1]); seen.clear()
+            continue
         if t is not None and FAIL.search(ln) and not NOT_FAIL.search(ln):
             seen[norm(ln)].append(t)
     worst = None

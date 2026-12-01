@@ -198,3 +198,26 @@ def test_the_rotation_has_real_camera_moves_and_every_one_comes_round():
     for k in range(64):
         m = cm.choose(k, prev, k * 70.0, -1e9, [None, 0.3, 0.0][k % 3] or None); seen.add(m); prev = m
     assert len(seen) >= 14
+
+
+def test_same_path_twice_renders_once_and_decodes(tmp_path):
+    """2026-12-01: two slots with the same picture + path made two concurrent writers of one temp file -> corrupt clip."""
+    import json, numpy as np, cv2
+    from studio import camera_moves as cm
+    img = (np.random.default_rng(1).random((540, 960, 3)) * 255).astype("uint8")
+    (tmp_path / "img").mkdir(); cv2.imwrite(str(tmp_path / "img" / "a.jpg"), img)
+    calls = []
+    real = cm.render_path
+    def spy(*a, **k):
+        calls.append(str(a[2])); return real(*a, **k)
+    cm.render_path = spy
+    try:
+        bgs = lambda: [{"type": "image", "src": "img/a.jpg", "cam": "push"}]
+        data = {"beats": [{"id": "b1", "start": 0, "dur": 1.0, "bgs": bgs()}, {"id": "b2", "start": 1, "dur": 1.0, "bgs": bgs()}]}
+        out = cm.framed_copy(data, tmp_path, {"camera_moves_workers": 2, "reframe": False, "camera_moves_size": [640, 360]})
+    finally:
+        cm.render_path = real
+    assert calls and len(calls) == len(set(calls))
+    for c in set(calls):
+        assert cm._undecodable(c) == ""
+    assert not list(tmp_path.rglob("*.part.mp4"))
