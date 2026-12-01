@@ -53,3 +53,26 @@ def test_the_stage_rung_tries_the_scene_first_and_keeps_the_old_sets_as_fallback
 def test_the_prompt_names_every_look_and_forbids_stand_in_props():
     s = sb.system(6.0, False, "glass")
     assert all(f'"{k}"' in s for k in sb.LOOKS) and "stand-in prop" in s and 'previous shot used "glass"' in s
+
+
+ATLAS = TPL.parent / "scene-atlas.js"
+
+
+def test_each_look_uses_its_reference_rig_on_the_atlas_runtime():
+    src = ATLAS.read_text(encoding="utf-8")
+    for look, marker in (("glass", "glass-light.js"), ("paper", "paper-pop-up.js"), ("blueprint", "blueprint-build.js"),
+                         ("clay", "soft-clay.js"), ("neon", "neon-sign.js"), ("model", "white-model.js")):
+        assert marker in src and f"LOOKNAME === '{look}'" in src or look == "model"
+    assert "KA.mirrorFloor" in src and "KA.skyLight" in src and "bloom: 0.75" in src      # the neon floor, the sky light, the bloom
+    assert "registerStyle(" in src
+
+
+def test_crossing_lines_move_beside_the_subject_not_behind_it():
+    src = ATLAS.read_text(encoding="utf-8")
+    assert "free space beside it" in src and "world.updateMatrixWorld(true)" in src
+
+
+def test_the_stage_rung_renders_scenes_on_the_atlas_player():
+    src = Path(stage_rung.__file__).read_text(encoding="utf-8")
+    i = src.index('elif tpl == "scene-beat" and cfg.get("stage_scene_atlas", True):')
+    assert "scene-atlas.js" in src[i:i + 900] and "atlas/player.html" in src[i:i + 900]

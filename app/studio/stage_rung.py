@@ -267,6 +267,13 @@ def render(cfg, prompt, narration, out_mp4, width=1920, height=1080, duration=6.
             duration = max(duration, 8.5)   # the atlas style's own timing; the caller cuts the clip to the beat
             gen = KIT / "atlas" / "styles" / f"{slug}.js"
             page = ["--page", "atlas/player.html", "--w", str(int(width)), "--h", str(int(height))]
+        elif tpl == "scene-beat" and cfg.get("stage_scene_atlas", True):
+            # owner 2026-11-30: each look is its reference atlas style's own rig (lights, materials, bloom, tone), so the scene
+            # renders on the atlas runtime (templates/scene-atlas.js); the STAGE-runtime scene-beat.js stays as the fallback
+            content.update(name=slug, duration=duration, width=int(width), height=int(height))
+            src = "window.STAGE_CONTENT = " + json.dumps(content, ensure_ascii=False) + ";\n" + (KIT / "templates" / "scene-atlas.js").read_text(encoding="utf-8")
+            gen = KIT / "atlas" / "styles" / f"{slug}.js"
+            page = ["--page", "atlas/player.html", "--w", str(int(width)), "--h", str(int(height))]
         else:
             content.update(name=slug, duration=duration, width=int(width), height=int(height))
             src = "window.STAGE_CONTENT = " + json.dumps(content, ensure_ascii=False) + ";\n" + (KIT / "templates" / f"{tpl}.js").read_text(encoding="utf-8")
