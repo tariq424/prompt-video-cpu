@@ -13,9 +13,37 @@ Exit codes: 0 done (maybe partial), 2 blocked (sign-in, busy, layout), 3 FLAGGED
 notice: the caller switches the Flow batch rung off for good).
 """
 import json
+import re
 import sys
 import time
 from pathlib import Path
+
+
+def _rematch(tv, rows, tiles, tries=2):
+    """2026-11-30 (Flydubai redo): Flow made 16 pictures without the "S03" titles and the factory's DeepSeek matcher got a
+    reply with no JSON, so all 16 were dropped. A short, strict ask, retried; a reply that still can't be read matches
+    nothing (a picture is never guessed onto a beat)."""
+    if not rows or not tiles:
+        return {}
+    listing = "\n".join(f"T{i}: {t.get('label') or '(untitled)'}" for i, t in enumerate(tiles))
+    scenes = "\n".join(f"{r['asset']}: {r['prompt'][:160]}" for r in rows)
+    ask = ("Match each generated image (by its title) to the scene it was made for. Leave out any you are unsure of.\n"
+           f"IMAGES:\n{listing}\n\nSCENES:\n{scenes}\n\n"
+           'Reply with ONLY a JSON object, no other words: {"<scene id>": "T<number>", ...}')
+    for _ in range(tries):
+        try:
+            j = tv._json_of(tv.ask(ask, system="You reply with one JSON object only.", max_tokens=1500))
+        except Exception as e:
+            tv.log(f"  re-matching: {str(e)[:100]}")
+            continue
+        out, used = {}, set()
+        ids = {r["asset"] for r in rows}
+        for asset, tid in (j or {}).items():
+            m = re.match(r"T(\d+)$", str(tid).strip())
+            if asset in ids and m and int(m.group(1)) < len(tiles) and int(m.group(1)) not in used:
+                used.add(int(m.group(1))); out[asset] = tiles[int(m.group(1))]
+        return out
+    return {}
 
 
 def main():
@@ -49,7 +77,12 @@ def main():
         tv._send(page, msg)
         got = tv._wait_for(page, before, len(rows), wait_min, msg, False)
         tv.log(f"Flow: {len(got)} of {len(rows)} picture(s) made")
+        res["labels"] = [t.get("label", "") for t in got]   # what Flow titled them (for the log)
         matched = tv._match(todo, got)
+        if len(matched) < min(len(got), len(todo)):
+            matched.update(_rematch(tv, [r for r in todo if r["asset"] not in matched],
+                                    [t for t in got if t["key"] not in {m["key"] for m in matched.values()}]))
+            tv.log(f"Flow: {len(matched)} picture(s) matched to their scenes")
         for r in todo:
             tile = matched.get(r["asset"])
             if not tile:

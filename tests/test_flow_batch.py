@@ -78,3 +78,25 @@ def test_the_cheap_pass_runs_first_and_only_the_rest_go_to_flow(tmp_path, monkey
     assert set(second) == {"b", "c"} and "ai_image" in second["b"] and "stock" not in second["b"]
     rungs = {v["id"]: v["director_rung"] for v in plan["sections"][0]["visuals"]}
     assert rungs == {"a": "stock", "b": "flow_batch", "c": "card"}
+
+
+def test_flow_pictures_are_rematched_when_flow_drops_the_scene_titles():
+    """Flydubai redo 2026-11-30: 16 pictures, no "S03" titles, the factory's matcher got no JSON -> 0 saved."""
+    import importlib.util, json as _json, re as _re
+    spec = importlib.util.spec_from_file_location("fbd", str(Path(__file__).resolve().parents[1] / "scripts" / "flow_batch_driver.py"))
+    fbd = importlib.util.module_from_spec(spec); spec.loader.exec_module(fbd)
+    class TV:
+        replies = ["Sure! Here you go", '{"s1_0": "T1", "s1_1": "T0", "s1_2": "T9"}']
+        @staticmethod
+        def ask(prompt, system=None, max_tokens=0): return TV.replies.pop(0)
+        @staticmethod
+        def _json_of(t):
+            a, b = t.find("{"), t.rfind("}")
+            if a < 0: raise ValueError("no JSON object in the reply")
+            return _json.loads(t[a:b + 1])
+        @staticmethod
+        def log(m): pass
+    rows = [{"asset": "s1_0", "prompt": "flydubai 737 at Tabuk"}, {"asset": "s1_1", "prompt": "two pilots"}, {"asset": "s1_2", "prompt": "map"}]
+    tiles = [{"key": "a", "label": "Pilots on the flight deck"}, {"key": "b", "label": "Jet on desert tarmac"}]
+    got = fbd._rematch(TV, rows, tiles)
+    assert got == {"s1_0": tiles[1], "s1_1": tiles[0]}   # a made-up T9 is ignored

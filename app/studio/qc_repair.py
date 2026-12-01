@@ -343,6 +343,8 @@ def _rung_metachain(ctx):
     if not ctx["vo"]: return None, None, "no narration for the span"
     from . import mediaroutes
     snap = ctx["work"] / "chain_snapshot.jpg"
+    if not snap.exists() and not Path(str(ctx["mp4"])).is_file():   # an audio-only source (Flydubai): skip at once
+        return None, None, "no source video for this job (not set up)"
     if not snap.exists():
         try:
             d = media.dur(ctx["mp4"]); media.ff("-ss", f"{d / 2:.2f}", "-i", ctx["mp4"], "-frames:v", 1, snap, timeout=120)
