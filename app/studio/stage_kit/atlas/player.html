@@ -52,11 +52,12 @@ if (SEQ) {
   const show = (t, n) => { const p = at(t); p.S.seek(Math.max(0, Math.min(t - p.start, p.S.duration)), n || undefined); g2.drawImage(p.c, 0, 0, W, H); };
   window.seek = (t) => show(t, 3);
   window.renderFrame = async (t, n, type = 'image/jpeg', q = 0.95) => { show(t, n); return canvas.toDataURL(type, q); };
-  window.renderAudio = async (sr = 48000) => {   // the narration is the sound of a sequence: a silent track of the right length
-    const n = Math.round(total * sr) * 2, ab = new ArrayBuffer(44 + n * 2), v = new DataView(ab);
+  window.renderAudio = async () => {   // the narration is the sound of a sequence: a silent track of the right length,
+    // 8 kHz mono (a 48 kHz stereo minute is 15 MB of text over the debug link, and that stalled the render)
+    const sr = 8000, n = Math.round(total * sr), ab = new ArrayBuffer(44 + n * 2), v = new DataView(ab);
     const str = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
     str(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); str(8, 'WAVE'); str(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true);
-    v.setUint16(22, 2, true); v.setUint32(24, sr, true); v.setUint32(28, sr * 4, true); v.setUint16(32, 4, true); v.setUint16(34, 16, true);
+    v.setUint16(22, 1, true); v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
     str(36, 'data'); v.setUint32(40, n * 2, true);
     const b = new Uint8Array(ab); let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000));
     return btoa(s);
