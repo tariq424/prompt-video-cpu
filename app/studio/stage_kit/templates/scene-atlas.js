@@ -336,15 +336,16 @@
           const m = new T.Mesh(geo, mt); m.castShadow = true; m.receiveShadow = false; m.userData.skin = true;
           m.customDepthMaterial = new T.MeshDepthMaterial({ map: tex, alphaTest: 0.45, depthPacking: T.RGBADepthPacking });
           const lift = h / 2 + 0.06; m.position.y = lift; g.add(m);
-          const mode = ['flap', 'sway', 'turn'].includes(o.motion2) ? o.motion2 : 'sway', pos = geo.attributes.position;
+          const mode = ['flap', 'beat', 'sway', 'turn'].includes(o.motion2) ? o.motion2 : 'sway', pos = geo.attributes.position;
           g.userData.tick = (t) => {
-            const fl = Math.sin(t * 5.2), bend = mode === 'flap' ? 0.55 * fl : 0.18;
+            const fl = Math.sin(t * 5.2), bend = mode === 'flap' ? 0.55 * fl : mode === 'beat' ? 0.42 * fl : 0.18;
             for (let i = 0; i < pos.count; i++) { const x = base[i * 3], y = base[i * 3 + 1], u = (x / w + 0.5);   // 0 at the root, 1 at the tip
-              const z = mode === 'flap' ? bend * w * u * u : bend * w * (u - 0.5) * (u - 0.5) * 2;
-              pos.setXYZ(i, x, y + (mode === 'flap' ? 0.06 * fl * u * h : 0), z); }
+              const e = Math.abs(u - 0.5) * 2;   // 'beat': a whole bird, both wings beat about the body in the middle
+              const z = mode === 'flap' ? bend * w * u * u : mode === 'beat' ? bend * w * e * e * 0.5 : bend * w * (u - 0.5) * (u - 0.5) * 2;
+              pos.setXYZ(i, x, y + (mode === 'flap' ? 0.06 * fl * u * h : mode === 'beat' ? 0.05 * fl * e * h : 0), z); }
             pos.needsUpdate = true; geo.computeVertexNormals();
             m.rotation.y = mode === 'turn' ? K.lerp(-0.9, 0.9, K.ease(K.seg(t, 0, D))) : Math.sin(t * 0.55) * (mode === 'flap' ? 0.25 : 0.32);
-            m.rotation.x = mode === 'flap' ? -0.35 : -0.05; m.position.y = lift + (mode === 'flap' ? 0.02 * Math.sin(t * 5.2 + 1) : 0.01 * Math.sin(t * 1.3));
+            m.rotation.x = mode === 'flap' ? -0.35 : -0.05; m.position.y = lift + (mode === 'flap' || mode === 'beat' ? 0.02 * Math.sin(t * 5.2 + 1) : 0.01 * Math.sin(t * 1.3));
           };
           return h + 0.08; },
         box: (g, o) => { const b = mesh(new T.BoxGeometry(0.24, 0.24, 0.24), o.color); b.position.y = 0.12; g.add(b); return 0.26; },
