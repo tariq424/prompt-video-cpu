@@ -102,7 +102,8 @@ def main():
         msg = tv.SCENE_PREAMBLE + (f"\nEvery scene stays true to these story facts: {ctx_line}" if ctx_line else "") \
             + "\n\n" + tv._scene_lines(rows) \
             + (f"\n\nIMPORTANT: start every item's title with its scene label, exactly S{first:02d}, S{first + 1:02d} ... "
-               f"(for example \"S{first:02d} server hall\"). "
+               f"(for example \"S{first:02d} server hall\"). The label is the item's TITLE only: never write it, or any "
+               f"other text or number, inside the picture. "
                "Untitled or renamed items cannot be used.")   # 2026-12-01: a 9-scene batch came back titled "Man standing in data center"
         before = {x["key"] for x in tv._tiles(page)}
         tv.log(f"Flow message: {len(rows)} scene(s) in one Agent message")

@@ -124,7 +124,7 @@ def test_legacy_is_an_untouched_copy(tmp_path):
 
 def test_framed_render_props_replace_stills_dissolve_and_leave_the_timeline_alone(tmp_path):
     _, pub, data = _job(tmp_path)
-    pf = cm.render_props(pub, {"camera_moves": "framed"}, log=lambda *_: None)
+    pf = cm.render_props(pub, {"camera_moves": "framed", "atlas_subshots": False}, log=lambda *_: None)
     out = json.loads(pf.read_text(encoding="utf-8"))
     b0, b1 = out["beats"]
     assert [g.get("framed") for g in b0["bgs"]] == [True, True]
@@ -214,7 +214,7 @@ def test_same_path_twice_renders_once_and_decodes(tmp_path):
     try:
         bgs = lambda: [{"type": "image", "src": "img/a.jpg", "cam": "push"}]
         data = {"beats": [{"id": "b1", "start": 0, "dur": 1.0, "bgs": bgs()}, {"id": "b2", "start": 1, "dur": 1.0, "bgs": bgs()}]}
-        out = cm.framed_copy(data, tmp_path, {"camera_moves_workers": 2, "reframe": False, "camera_moves_size": [640, 360]})
+        out = cm.framed_copy(data, tmp_path, {"camera_moves_workers": 2, "reframe": False, "camera_moves_size": [640, 360], "atlas_subshots": False})
     finally:
         cm.render_path = real
     assert calls and len(calls) == len(set(calls))
