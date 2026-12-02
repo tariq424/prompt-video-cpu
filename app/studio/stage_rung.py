@@ -499,6 +499,7 @@ def render_sequence(cfg, parts, out_mp4, width=1920, height=1080, look=None, tit
             if sk_src: c["skins"] = sk_src
             c.update(name=f"{slug}_{i}", duration=round(b - a, 3), width=int(width), height=int(height), look=first_look)
             if title or kicker: c.update(title=title, kicker=kicker)
+            if i: c["steady"] = True   # the label stays put across sentences (no fade-in flash at each one)
             objs = list(c.get("objects") or [])
             if photo: c["photo"] = photo; objs = [{"kind": "photo", "at": [-0.75, -0.3], "motion": "rise"}] + objs[:6]
             if back: c["backdrop"] = back; objs = [{"kind": "backdrop", "at": [0, -1], "motion": "fade"}] + objs[:7]
@@ -569,5 +570,5 @@ def with_skin(scene, skin):
         o["label"] = ""
         if abs(o["at"][0]) < 0.5: o["at"][0] = 0.62 if i % 2 == 0 else -0.62
     c["objects"] = [{"kind": "skin", "skin": skin["name"], "label": "", "color": "", "at": [0.0, 0.0], "size": "l",
-                     "enter": 0.2, "motion": "grow", "motion2": skin.get("motion") or "sway"}] + keep
+                     "enter": 0.0, "motion": "fade", "motion2": skin.get("motion") or "sway"}] + keep
     return c

@@ -61,7 +61,7 @@ def test_skin_replaces_drawn_standins_and_keeps_two_props():
     c = stage_rung.with_skin(sc, {"name": "wing", "motion": "flap"})
     kinds = [o["kind"] for o in c["objects"]]
     assert kinds == ["skin", "path", "arrow"]
-    assert c["objects"][0]["skin"] == "wing" and c["objects"][0]["motion2"] == "flap"
+    assert c["objects"][0]["enter"] == 0.0 and c["objects"][0]["skin"] == "wing" and c["objects"][0]["motion2"] == "flap"
     assert all(o["label"] == "" for o in c["objects"]) and all(abs(o["at"][0]) >= 0.5 for o in c["objects"][1:])
 
 

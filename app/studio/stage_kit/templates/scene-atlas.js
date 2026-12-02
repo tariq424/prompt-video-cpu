@@ -330,7 +330,7 @@
         // is a curved billboard turning slowly, "turn" a half-turn; alpha-cut, double-sided, shadow from its real outline
         skin: (g, o) => { const sk = SKINS[o.skin]; if (!sk || !sk.im.width) return BUILD.box(g, o);
           const tex = new T.Texture(sk.im); tex.colorSpace = T.SRGBColorSpace; tex.anisotropy = 8; tex.needsUpdate = true;
-          const w = 0.62, h = w / Math.max(0.3, sk.aspect), geo = new T.PlaneGeometry(w, h, 48, 12), base = Float32Array.from(geo.attributes.position.array);
+          const asp = Math.max(0.3, sk.aspect), w = Math.min(0.62, 0.42 * asp), h = w / asp, geo = new T.PlaneGeometry(w, h, 48, 12), base = Float32Array.from(geo.attributes.position.array);
           const mt = new T.MeshStandardMaterial({ map: tex, transparent: true, alphaTest: 0.45, side: T.DoubleSide, roughness: 0.65, metalness: 0,
             emissive: new T.Color('#ffffff'), emissiveMap: tex, emissiveIntensity: LOOKNAME === 'neon' || LOOKNAME === 'glass' ? 0.35 : 0.08 });
           const m = new T.Mesh(geo, mt); m.castShadow = true; m.receiveShadow = false; m.userData.skin = true;
@@ -503,7 +503,7 @@
       // kicker only, top left, clear of the caption band (and of faces, which a STAGE scene never has)
       const title = words(C.title, 40), kick = words(String(C.kicker || '').toUpperCase(), 28), line0 = '';
       if (!title && !line0) return;
-      const a = Math.min(K.seg(t, 0.2, 0.7), 1); if (a <= 0) return;
+      const a = C.steady ? 1 : Math.min(K.seg(t, 0.2, 0.7), 1); if (a <= 0) return;   // steady: a later scene of a sequence
       const u = Math.min(w, h) / 1080, x = (PORTRAIT ? 64 : 80) * u, pad = 22 * u, maxW = Math.min(w - x * 2 - pad * 2, (PORTRAIT ? 940 : 1100) * u);
       const font = (wt, sz) => { g.font = `${wt} ${Math.round(sz)}px ${SANS}`; };
       let ts = (PORTRAIT ? 70 : 58) * u; font(700, ts); while (title && g.measureText(title).width > maxW && ts > 26 * u) { ts -= 2; font(700, ts); }

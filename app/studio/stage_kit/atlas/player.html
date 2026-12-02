@@ -39,19 +39,25 @@ if (fams.length) {
   document.head.appendChild(l); await new Promise((r) => { l.onload = r; l.onerror = r; setTimeout(r, 8000); });
 }
 if (SEQ) {
-  const parts = [];
-  for (let i = 0; i < seqStyles.length; i++) {
-    const c = document.createElement('canvas'); c.width = W; c.height = H;
-    parts.push({ S: await window.K.run(c, seqStyles[i], { width: W, height: H }), c, start: Number(SEQ[i].start) || 0 });
-  }
+  // one live scene at a time: Chrome keeps only so many WebGL contexts, and 12 at once lost the older ones (a sentence
+  // showed an earlier sentence's scene). A scene is built when its sentence starts and released when the next one begins.
+  const parts = seqStyles.map((st, i) => ({ st, S: null, c: null, start: Number(SEQ[i].start) || 0 }));
+  let live = null;
+  const open = async (p) => {
+    if (live === p) return p;
+    if (live) { try { live.S.renderer.dispose(); live.S.renderer.forceContextLoss(); } catch (e) {} live.S = null; live.c = null; }
+    p.c = document.createElement('canvas'); p.c.width = W; p.c.height = H;
+    p.S = await window.K.run(p.c, p.st, { width: W, height: H }); live = p; return p;
+  };
+  await open(parts[0]);
   const g2 = canvas.getContext('2d'), total = Number(SEQ[SEQ.length - 1].end) || 6;
   const at = (t) => parts.reduce((p, x) => (t >= x.start - 1e-6 ? x : p), parts[0]);
   window.DURATION = total; window.FPS = (seqStyles[0].render && seqStyles[0].render.fps) || 30;
-  const gl = parts[0].S.renderer.getContext(), dbg = gl.getExtension('WEBGL_debug_renderer_info');
+  const gl = live.S.renderer.getContext(), dbg = gl.getExtension('WEBGL_debug_renderer_info');
   window.GPU = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : 'webgl';
-  const show = (t, n) => { const p = at(t); p.S.seek(Math.max(0, Math.min(t - p.start, p.S.duration)), n || undefined); g2.drawImage(p.c, 0, 0, W, H); };
+  const show = async (t, n) => { const p = await open(at(t)); p.S.seek(Math.max(0, Math.min(t - p.start, p.S.duration)), n || undefined); g2.drawImage(p.c, 0, 0, W, H); };
   window.seek = (t) => show(t, 3);
-  window.renderFrame = async (t, n, type = 'image/jpeg', q = 0.95) => { show(t, n); return canvas.toDataURL(type, q); };
+  window.renderFrame = async (t, n, type = 'image/jpeg', q = 0.95) => { await show(t, n); return canvas.toDataURL(type, q); };
   window.renderAudio = async () => {   // the narration is the sound of a sequence: a silent track of the right length,
     // 8 kHz mono (a 48 kHz stereo minute is 15 MB of text over the debug link, and that stalled the render)
     const sr = 8000, n = Math.round(total * sr), ab = new ArrayBuffer(44 + n * 2), v = new DataView(ab);
