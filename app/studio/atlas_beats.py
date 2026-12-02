@@ -31,8 +31,73 @@ def cards():
         return []
 
 
+SMALL = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+                                     "fifteen sixteen seventeen eighteen nineteen".split())}
+TENS = {w: 10 * (i + 2) for i, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split())}
+SCALE = {"thousand": 1_000, "million": 1_000_000, "billion": 1_000_000_000, "trillion": 1_000_000_000_000}
+NUMWORD = "|".join(list(SMALL) + list(TENS) + ["hundred"] + list(SCALE))
+SPELLED = re.compile(r"\b(?:an?\s+)?(?:%s)(?:(?:[\s-]+|\s+and\s+)(?:%s))*(?:\s+point(?:\s+(?:%s))+(?:\s+(?:%s))?)?\b" % (NUMWORD, NUMWORD, "|".join(SMALL), "|".join(SCALE)), re.I)
+UNIT_AFTER = re.compile(r"\s*(?:%|percent|per ?cent|dollars?|pounds?|euros?|times|fold|x\b)", re.I)
+
+
+def _spelled_value(words):
+    """(value, scale word or None, is_year) for a run of number words: "a hundred and twenty billion" -> (120, "billion")."""
+    ws = [w for w in words if w not in ("and", "a", "an")]
+    if not ws:
+        return None
+    # "twenty thirty", "nineteen eighty-four": two pairs side by side is a year
+    head = [w for w in ws if w in SMALL or w in TENS]
+    if len(ws) >= 2 and len(head) == len(ws) and (ws[0] in TENS or SMALL.get(ws[0], 0) >= 10) and (ws[1] in TENS or SMALL.get(ws[1], 0) >= 10):
+        first = TENS.get(ws[0]) or SMALL[ws[0]]
+        rest = sum(TENS.get(w) or SMALL.get(w, 0) for w in ws[1:])
+        if 15 <= first <= 20 and rest < 100:
+            return first * 100 + rest, None, True
+    total, cur, scale = 0, 0, None
+    for w in ws:
+        if w in SMALL: cur += SMALL[w]
+        elif w in TENS: cur += TENS[w]
+        elif w == "hundred": cur = (cur or 1) * 100
+        elif w in SCALE:
+            scale = w
+            total += (cur or 1) * SCALE[w]; cur = 0
+    if scale:
+        # keep the narration's scale word: "a hundred and twenty billion" stays 120 billion, as a figure is printed
+        return (total + cur) / SCALE[scale], scale, False
+    return total + cur, None, False
+
+
+def spelled_as_digits(text):
+    """Spelled-out figures rewritten as digits, the way numbers() and the number check read them (owner 2026-12-01: the
+    writer spelled every figure out, "a hundred and twenty billion dollar", so no beat counted as a figure and STAGE never
+    fired). A bare small word stays a word ("one of them", "two years"): only a run with a scale (hundred, billion), a
+    unit after it (percent, dollars, times) or a value of 100+ becomes digits. A spoken year ("twenty thirty") becomes 2030."""
+    t = text or ""
+    out, pos = [], 0
+    for m in SPELLED.finditer(t):
+        words = re.findall(r"[a-z]+", m.group(0).lower())
+        val = _spelled_value([w for w in words if w != "point"] if "point" not in words else words[:words.index("point")])
+        if val is None:
+            continue
+        v, scale, year = val
+        if "point" in words:
+            # "two point five billion": the digits after the point, then the scale word the decimal belongs to
+            after = words[words.index("point") + 1:]
+            frac = "".join(str(SMALL[w]) for w in after if w in SMALL)
+            v = float(f"{int(v)}.{frac}") if frac else v
+            if after and after[-1] in SCALE:
+                scale = after[-1]
+        unit = UNIT_AFTER.match(t, m.end())
+        if not (year or scale or unit or v >= 100 or "hundred" in words or "point" in words):
+            continue
+        num = f"{v:g}" if isinstance(v, float) else str(v)
+        out.append(t[pos:m.start()]); out.append(num + (f" {scale}" if scale else "")); pos = m.end()
+    out.append(t[pos:])
+    return "".join(out)
+
+
 def numbers(text):
-    """The figures said in the narration, years left out (a year is a label, not a value)."""
+    """The figures said in the narration, years left out (a year is a label, not a value). Spelled-out figures count."""
+    text = spelled_as_digits(text)
     out = []
     for m in NUM.finditer(text or ""):
         raw = m.group(0).strip()
@@ -90,7 +155,7 @@ def _said(value, text):
     forms = {f"{v:g}", f"{v:.1f}", f"{v:,.0f}", f"{v:,g}"}
     if v == int(v):
         forms |= {str(int(v)), f"{int(v):,}"}
-    said = {re.sub(r"[,\s]", "", x) for x in re.findall(r"\d[\d,]*(?:\.\d+)?", text or "")}
+    said = {re.sub(r"[,\s]", "", x) for x in re.findall(r"\d[\d,]*(?:\.\d+)?", spelled_as_digits(text))}
     said |= {x.rstrip("0").rstrip(".") if "." in x else x for x in list(said)}
     return any(re.sub(r",", "", f) in said for f in forms)
 

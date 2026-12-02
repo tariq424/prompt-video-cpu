@@ -70,3 +70,23 @@ def test_growth_and_bursts_go_to_the_particle_swarm():
         ab.clean_swarm({"story": "grow", "captions": ["It grew 40 times", "b"]}, "the algae spread")      # a number never said
     with pytest.raises(ValueError):
         ab.clean_swarm({"fits": False}, "x")
+
+
+def test_spelled_out_figures_count_and_pass_the_number_check():
+    # owner 2026-12-01: the writer spelled every figure out, so no beat counted as a figure and STAGE never fired
+    s3 = "Moody's Analytics projects a hundred and twenty billion dollar AI revenue shortfall by twenty thirty."
+    assert ab.spelled_as_digits(s3) == "Moody's Analytics projects 120 billion dollar AI revenue shortfall by 2030."
+    assert ab.numbers(s3) == ["120 billion"] and ab.kind(s3) == "data"
+    s1 = "The biggest tech companies plan roughly four hundred billion dollars in AI data center spending this year."
+    assert ab.numbers(s1) == ["400 billion"] and ab.kind(s1) == "data"
+    assert ab.numbers("Revenue grew to two point five billion, up from nine hundred million.") == ["2.5 billion", "900 million"]
+    assert ab.numbers("It rose to forty percent, three times the norm.") == ["40 percent", "3"]
+    assert ab._said(120, s3) and ab._said(400, s1) and ab._said(2.5, "two point five billion")
+    assert rung_walk.walk_names(s3)[0] == "blender"
+
+
+def test_bare_small_words_and_spoken_years_are_not_figures():
+    for t in ("One of them said it two years ago.", "No one knows, and someone left.", "By twenty thirty the boom may end.",
+              "Eisman says watch the gap between AI capital spending and actual customer revenue."):
+        assert ab.kind(t) is None, t
+    assert ab.spelled_as_digits("in nineteen eighty-four") == "in 1984"
