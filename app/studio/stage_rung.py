@@ -488,7 +488,10 @@ def render_sequence(cfg, parts, out_mp4, width=1920, height=1080, look=None, tit
         for s_ in skins or []:
             got = cutout(s_["path"], f"{key}_{s_['name']}")
             if got:
-                tmp.append(got[2]); sk_src[s_["name"]] = {"src": got[0], "aspect": round(got[1], 3)}; sk_ok.append(s_)
+                tmp.append(got[2]); sk_src[s_["name"]] = {"src": got[0], "aspect": round(got[1], 3)}
+                s_ = dict(s_, split=shoulders(got[2]) if s_.get("rig", True) else None)
+                if s_["split"]: log(f"  {slot}: {s_['name']} rigged: body {s_['split'][0]:.2f}-{s_['split'][1]:.2f} of its width, a wing each side")
+                sk_ok.append(s_)
             else:
                 log(f"  {slot}: no clear subject in the {s_['name']} picture; not used as a skin")
         src, seq, prev = [], [], None
@@ -530,7 +533,9 @@ def render_sequence(cfg, parts, out_mp4, width=1920, height=1080, look=None, tit
 # owner 2026-12-02: "use the Flow images as materials on the 3D geometry". A skin is a cut-out Flow picture (alpha) that the
 # scene template wraps on a bending mesh; the drawn stand-ins (extruded polygons, lathes, shards, the airliner) give way to it
 STANDINS = ("extrude", "lathe", "fragments", "airliner", "box", "cylinder", "sphere", "person", "photo")
-KEEP_WITH_SKIN = ("arrow", "path", "ring", "signal", "screen", "bars", "gauge", "clock", "rack", "building")
+# owner 2026-12-02: "drop the arrows - the motion should explain the physics": no arrows, paths, rings or pointers beside a Flow
+# subject; only props that carry information of their own (a figure on a screen, bars, a gauge, a clock, racks, buildings)
+KEEP_WITH_SKIN = ("screen", "bars", "gauge", "clock", "rack", "building")
 
 
 def cutout(image, key):
@@ -553,6 +558,33 @@ def cutout(image, key):
     return f"styles/_plates/{p.name}", fg.width / fg.height, p
 
 
+def shoulders(png):
+    """Where a spread-wing bird's body ends and each wing starts, as fractions of the cut-out's width: the body is the run of
+    columns around the tallest one (head to tail) that stay at least 55% of its height. None when the outline is not a bird
+    with a wing to each side (a side view, a perched bird, a bone)."""
+    import numpy as np
+    from PIL import Image
+    a = np.asarray(Image.open(png).split()[-1], dtype=np.float32) / 255
+    h, w = a.shape
+    if w < 1.4 * h:
+        return None
+    col = (a > 0.4).sum(0).astype(np.float32)
+    col = np.convolve(col, np.ones(9) / 9, mode="same")
+    c = int(np.argmax(col[w // 4: 3 * w // 4])) + w // 4
+    thr = 0.55 * col[c]
+    l = c
+    while l > 0 and col[l - 1] >= thr: l -= 1
+    r = c
+    while r < w - 1 and col[r + 1] >= thr: r += 1
+    fl, fr = l / w, (r + 1) / w
+    if not (0.15 <= fl <= 0.48 and 0.52 <= fr <= 0.85) or (fr - fl) > 0.45:
+        return None
+    left_mass, right_mass = col[:l].sum(), col[r + 1:].sum()
+    if min(left_mass, right_mass) < 0.5 * max(left_mass, right_mass):
+        return None
+    return [round(fl, 4), round(fr, 4)]
+
+
 def skin_for(skins, text, prev=None):
     """The skin whose words the sentence says most (else the one before, else the first)."""
     t = str(text or "").lower()
@@ -569,6 +601,11 @@ def with_skin(scene, skin):
     for i, o in enumerate(keep):
         o["label"] = ""
         if abs(o["at"][0]) < 0.5: o["at"][0] = 0.62 if i % 2 == 0 else -0.62
+    if skin.get("split"):   # a spread-wing bird: rigged (body + two jointed wings), never a bending card
+        c["objects"] = [{"kind": "rig", "skin": skin["name"], "split": skin["split"], "label": "", "color": "", "at": [0.0, 0.0],
+                         "size": "m", "enter": 0.0, "motion": "fade", "motion2": "glide" if skin.get("motion") == "glide" else "flap",
+                         "hz": skin.get("hz")}] + keep
+        return c
     c["objects"] = [{"kind": "skin", "skin": skin["name"], "label": "", "color": "", "at": [0.0, 0.0], "size": "l",
                      "enter": 0.0, "motion": "fade", "motion2": skin.get("motion") or "sway"}] + keep
     return c

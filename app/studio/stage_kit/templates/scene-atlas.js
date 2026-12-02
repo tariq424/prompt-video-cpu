@@ -348,6 +348,58 @@
             m.rotation.x = mode === 'flap' ? -0.35 : -0.05; m.position.y = lift + (mode === 'flap' || mode === 'beat' ? 0.02 * Math.sin(t * 5.2 + 1) : 0.01 * Math.sin(t * 1.3));
           };
           return h + 0.08; },
+        // owner 2026-12-02: "a bird with wings that actually flap independently from the body". One cut-out Flow picture of a
+        // bird seen from above / below with its wings spread is split (o.split = [left shoulder, right shoulder] as fractions of
+        // the width, found from the outline by stage_rung.cutout) into a body and two wings, each its own mesh with its own slice
+        // of the texture. Each wing hangs from a SHOULDER joint at the body's edge and has a WRIST joint halfway out, so the outer
+        // half follows with a lag. The joints turn on the clock: a fast downstroke, a slower upstroke, the body rising on each
+        // downstroke; "glide" holds the wings in a shallow V and banks round a circle.
+        rig: (g, o) => { const sk = SKINS[o.skin]; if (!sk || !sk.im.width) return BUILD.box(g, o);
+          const tex = new T.Texture(sk.im); tex.colorSpace = T.SRGBColorSpace; tex.anisotropy = 8; tex.needsUpdate = true;
+          const span = 1.25, asp = Math.max(0.6, sk.aspect), len = span / asp, sp = Array.isArray(o.split) ? o.split : [0.4, 0.6];
+          const a = K.clamp(Number(sp[0]) || 0.4, 0.15, 0.48), b = K.clamp(Number(sp[1]) || 0.6, 0.52, 0.85);
+          const mt = () => new T.MeshStandardMaterial({ map: tex, transparent: true, alphaTest: 0.45, side: T.DoubleSide, roughness: 0.7,
+            emissive: new T.Color('#ffffff'), emissiveMap: tex, emissiveIntensity: LOOKNAME === 'neon' ? 0.55 : LOOKNAME === 'glass' ? 0.3 : 0.1 });
+          const dm = new T.MeshDepthMaterial({ map: tex, alphaTest: 0.45, depthPacking: T.RGBADepthPacking });
+          // a slice u0..u1 of the picture as a plane lying flat (x across, z along the body, head toward -z), its pivot at one edge
+          const slice = (u0, u1, edge, segX) => { const w = span * (u1 - u0), geo = new T.PlaneGeometry(w, len, segX, 10), uv = geo.attributes.uv;
+            for (let i = 0; i < uv.count; i++) uv.setX(i, u0 + uv.getX(i) * (u1 - u0));
+            geo.rotateX(-Math.PI / 2); geo.translate(edge === 'right' ? -w / 2 : edge === 'left' ? w / 2 : 0, 0, 0);
+            const m = new T.Mesh(geo, mt()); m.castShadow = true; m.customDepthMaterial = dm; m.userData.skin = true; return { m, w }; };
+          const bird = new T.Group(); g.add(bird);
+          const bw = span * (b - a), body = slice(a, b, 'mid', 8);
+          { const pos = body.m.geometry.attributes.position;   // the body gets volume: its middle bulges up, its edges curve down
+            for (let i = 0; i < pos.count; i++) { const x = pos.getX(i) / (bw / 2); pos.setY(i, 0.035 * (1 - x * x)); } body.m.geometry.computeVertexNormals(); }
+          bird.add(body.m);
+          const wing = (side) => {   // shoulder -> inner wing -> wrist -> outer wing
+            const L = side < 0, mid = L ? a * 0.5 : b + (1 - b) * 0.5;
+            const inner = slice(L ? mid : b, L ? a : mid, L ? 'right' : 'left', 12), outer = slice(L ? 0 : mid, L ? mid : 1, L ? 'right' : 'left', 12);
+            const shoulder = new T.Group(); shoulder.position.x = side * bw / 2; bird.add(shoulder); shoulder.add(inner.m);
+            const wrist = new T.Group(); wrist.position.x = side * inner.w; shoulder.add(wrist); wrist.add(outer.m);
+            return { shoulder, wrist };
+          };
+          const left = wing(-1), right = wing(1), mode = o.motion2 === 'glide' ? 'glide' : 'flap';
+          const hz = K.clamp(Number(o.hz) || (mode === 'glide' ? 0.25 : 2.2), 0.2, 6), lift = 0.42;
+          bird.position.y = lift;
+          g.userData.tick = (t) => {
+            const ph = t * hz * Math.PI * 2;
+            let sh, wr;
+            if (mode === 'flap') {   // the downstroke takes ~40% of the beat, the upstroke 60%; the wrist trails the shoulder
+              const c = Math.cos(ph), d = Math.sin(ph);
+              sh = 0.62 * (c > 0 ? Math.pow(c, 0.8) : -Math.pow(-c, 1.25)) + 0.1;
+              wr = 0.45 * Math.cos(ph - 0.9) * (d > 0 ? 1.0 : 0.55);
+              bird.position.y = lift - 0.025 * Math.cos(ph + 0.6);
+              bird.rotation.x = 0.55 + 0.05 * Math.sin(ph);   // pitched toward the camera: its back and both wings show
+            } else {                 // soaring: a shallow V, small corrections, a slow banked circle
+              sh = 0.14 + 0.03 * Math.sin(t * 1.3); wr = -0.06 + 0.04 * Math.sin(t * 1.1 + 1);
+              bird.position.y = lift + 0.02 * Math.sin(t * 0.7); bird.rotation.x = 0.5;
+            }
+            left.shoulder.rotation.z = -sh; left.wrist.rotation.z = -wr;
+            right.shoulder.rotation.z = sh; right.wrist.rotation.z = wr;
+            const turn = mode === 'glide' ? t * 0.35 : Math.sin(t * 0.4) * 0.35;
+            bird.rotation.y = turn; bird.rotation.z = (mode === 'glide' ? 0.22 : 0.08) * Math.sin(t * (mode === 'glide' ? 0.35 : 0.5));
+          };
+          return lift + 0.25; },
         box: (g, o) => { const b = mesh(new T.BoxGeometry(0.24, 0.24, 0.24), o.color); b.position.y = 0.12; g.add(b); return 0.26; },
         cylinder: (g, o) => { const b = mesh(new T.CylinderGeometry(0.11, 0.11, 0.3, 40), o.color); b.position.y = 0.15; g.add(b); return 0.32; },
         sphere: (g, o) => { const b = mesh(new T.SphereGeometry(0.15, 40, 28), o.color); b.position.y = 0.16; g.add(b); return 0.32; },
@@ -434,7 +486,7 @@
         world.traverse((o) => {
           if (o.isMesh && o.userData.path) {   // a route is one white ink line (its tube's edge lines removed)
             o.material = new T.MeshBasicMaterial({ color: '#ffffff' }); o.castShadow = false; o.children.filter((c) => c.isLineSegments).forEach((c) => o.remove(c)); return; }
-          if (!o.isMesh || o.userData.plate || o.userData.inked || o.userData.skin || o.parent && o.parent.userData.plate) return;
+          if (!o.isMesh || o.userData.plate || o.userData.inked || o.userData.skin || o.parent && o.parent.parent && o.parent.parent.userData.skin || o.parent && o.parent.userData.plate) return;
           o.material = S.bp.fill; o.castShadow = false; o.receiveShadow = false;
           o.add(new T.LineSegments(new T.EdgesGeometry(o.geometry, 24), S.bp.ink)); o.userData.inked = true;
         });
