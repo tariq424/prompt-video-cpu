@@ -445,7 +445,8 @@ def write_plan(cfg, meta, transcript, minutes, log, stop=None, workdir=None):
             if cov: log(f"  section {k}: points fully covered at {_nw(j['vo'])} of {s['words']} words; kept short (no padding)")
             plan["sections"].append({"title": s["title"], "vo": j["vo"], "visuals": vis, **({"covered": True} if cov else {})})
         plan = normalize(plan)
-        fit_length(llm, plan, secs, words, cfg, log, stop)
+        cap = int(words * (SANITY if flex else 1.0))   # the whole script, jokes and takes included, stays under this
+        fit_length(llm, plan, secs, words, cfg, log, stop, ceil=None if flex else 1.0)
         log("Checking the script against the transcript (names, attributions, claims)...")
         plan = fact_check(llm, plan, meta, transcript, log, stop, cfg)
         jargon_check(llm, plan, cfg, log, source_notes=notes_txt)
@@ -454,7 +455,7 @@ def write_plan(cfg, meta, transcript, minutes, log, stop=None, workdir=None):
         if cfg.get("explainer_editorial_review", False):
             editorial_review(llm, plan, meta, transcript, cfg, log, stop)
         plan = normalize(plan)
-        punch_up_long(cfg, plan, log, stop)
+        punch_up_long(cfg, plan, log, stop, cap=cap)
         plan = normalize(plan)
         plan = fresh_hook(llm, plan, log)   # owner, 2026-11-19: the opening line must not repeat a later one
         plan = ensure_hook(llm, plan, log, cfg)   # owner, 2026-11-20: detect a hook; add one when there is none
@@ -581,26 +582,27 @@ NARRATION:
 
 Reply with ONLY JSON: {{"vo":"the rewritten narration"}}"""
 
-def fit_length(llm, plan, secs, words, cfg, log, stop=None):
+def fit_length(llm, plan, secs, words, cfg, log, stop=None, ceil=None):
     """Length gate for the whole explainer script. The script AI misses word counts unpredictably in both directions
     (2026-10-13: 1,870 of 2,325 words for 15 min; 551 of ~465 for 3 min), and per-section checks alone let the misses add up.
     While the total is more than TOTAL_TOL off target, the section furthest from its own budget (in the direction that helps)
     is rewritten to its budget with its own points (trim or expand, checked +/-8%, closest try kept); each section at most once.
     Visual counts follow the new length (extra visuals dropped when a section shrinks; a grown section's visuals get longer slots)."""
     spv = cfg["seconds_per_visual"]
+    SANITY_ = ceil or SANITY   # a strict-length job (length_flex off) is capped at its target
     tot = lambda: sum(_nw(x["vo"]) for x in plan["sections"])
     done = set()
     # length policy (2026-10-14): no padding and no trimming for length, unless the script is past the sanity ceiling
     # (25 min for a 15-min target); then the longest sections are cut back towards their budgets until it fits
     w0 = tot()
     floor = words * (1 - TOTAL_TOL)   # owner 2026-11-19: the video at least fills its length (expanded with real detail, never padding)
-    if floor <= w0 <= words * SANITY:
+    if floor <= w0 <= words * SANITY_:
         log(f"  length: {w0} words ({100 * (w0 - words) / words:+.0f}% of the {words}-word target); accepted as written")
         return plan
     short = w0 < floor
     if short: log(f"  length: {w0} words is short of the {words}-word minimum: expanding the sections furthest under budget")
-    else: log(f"  length: {w0} words is past the sanity ceiling ({int(words * SANITY)} words, x{SANITY:.2f} the target): trimming the longest sections")
-    while (tot() < floor if short else tot() > words * SANITY) and len(done) < len(plan["sections"]):
+    else: log(f"  length: {w0} words is past the sanity ceiling ({int(words * SANITY_)} words, x{SANITY_:.2f} the target): trimming the longest sections")
+    while (tot() < floor if short else tot() > words * SANITY_) and len(done) < len(plan["sections"]):
         if stop and stop(): raise RuntimeError("stopped")
         cand = [(i, (b["words"] - _nw(x["vo"])) / b["words"]) for i, (x, b) in enumerate(zip(plan["sections"], secs)) if i not in done]
         if short:   # thin ("covered") sections last: they said their points are used up
@@ -1034,7 +1036,7 @@ def _insert_after(vo, frac, line):
     return " ".join(ss[:k] + [line] + ss[k:])
 
 
-def punch_up_long(cfg, plan, log, stop=None):
+def punch_up_long(cfg, plan, log, stop=None, cap=None):
     """Explainer voice step, after the fact and jargon checks (as in the Short): per content section one call for our take
     (inserted about 60% of the way through), one punch-up joke at the end, and a second joke in the first half of a long
     section (over 220 words). Each is its own small DeepSeek call. A failed call is logged and skipped; never blocks the job."""
@@ -1044,6 +1046,10 @@ def punch_up_long(cfg, plan, log, stop=None):
         c["script_provider"] = "claude"
         c["script_model"] = c.get("punch_up_model") or c.get("script_model") or "claude-opus-5-5"
     takes = jokes = 0
+    # test 2026-12-01: the takes, commentary and jokes came AFTER the length gate and took a 1-min script from 184 to 471
+    # words (3:24 of video); they now share the length budget, so a short video gets fewer (or none)
+    room = lambda: (cap - sum(_nw(x["vo"]) for x in plan["sections"] if x.get("vo"))) if cap else 10 ** 6
+    skipped = 0
     try:
         with LLM(c, log, stop or (lambda: False)) as llm:
             for s in plan["sections"]:
@@ -1056,11 +1062,15 @@ def punch_up_long(cfg, plan, log, stop=None):
                     if not 6 <= len(t.split()) <= 30: raise ValueError("the take must be 6-25 words")
                     if " ".join(t.lower().split()) in " ".join(vo.lower().split()): raise ValueError("the take repeats the section")
                 com = ""
-                if cfg.get("research_commentary", False) and not s.get("commentary"):   # researched tidbit + summary + opinion, before the joke
+                if room() < 10:
+                    skipped += 1; continue
+                if cfg.get("research_commentary", False) and not s.get("commentary") and room() >= 40:   # researched tidbit + summary + opinion, before the joke
                     try: com = research_commentary(llm, cfg, plan.get("title", ""), vo, log, "long", sid)
                     except Exception as e:
                         if str(e) == "stopped": raise
                         log(f"  commentary {sid} skipped ({str(e)[:120]})")
+                if com and _nw(com) > room():
+                    com = ""
                 if com:
                     vo = order_commentary_beat_joke(vo, com); s["take"] = com; s["commentary"] = com; takes += 1
                 else:
@@ -1068,6 +1078,7 @@ def punch_up_long(cfg, plan, log, stop=None):
                     t = str(llm.trace(f"take {sid}").chat_json("You write sharp, original one-sentence analysis. Reply with JSON only.",
                             TAKE.format(n=25, vo=vo.replace('"', "'")), max_tokens=300, check=chk_take)["take"]).strip()
                     if t[-1:] not in ".!?": t += "."
+                    if _nw(t) > room(): raise ValueError("no room left in the length budget")
                     vo = order_commentary_beat_joke(vo, t); s["take"] = t; takes += 1
                     log(f"  take {sid} ({llm.name}): {t}")
                   except Exception as e:
@@ -1083,6 +1094,7 @@ def punch_up_long(cfg, plan, log, stop=None):
                         joke = str(llm.trace(f"punch-up {sid}").chat_json("You write dry, snarky one-liners. Reply with JSON only.",
                                    PUNCH.format(n=18, vo=part.replace('"', "'")), max_tokens=300, check=chk)["joke"]).strip()
                         if joke[-1:] not in ".!?": joke += "."
+                        if _nw(joke) > room() - (_nw(vo) - _nw(s["vo"])): raise ValueError("no room left in the length budget")
                         vo = vo.rstrip() + " " + joke
                         added.append(joke); jokes += 1
                         log(f"  punch-up {sid} ({llm.name}): {joke}")
@@ -1097,7 +1109,7 @@ def punch_up_long(cfg, plan, log, stop=None):
     n = sum(1 for s in plan["sections"] if not s.get("cta"))
     nc = sum(1 for s in plan["sections"] if s.get("commentary"))
     log(f"Explainer voice: {takes} of {n} sections got our take, {jokes} jokes added ({nc} with researched commentary; "
-        "research narration, then the beat, then the joke)")
+        "research narration, then the beat, then the joke)" + (f"; {skipped} section(s) left plain: the {cap}-word length budget is used" if skipped else ""))
     return plan
 
 

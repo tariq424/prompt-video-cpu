@@ -47,3 +47,25 @@ def test_fit_length_expands_a_short_script_with_real_content():
     writer.fit_length(L(), plan, budgets, 2000, {"seconds_per_visual": 6, "wpm": WPM}, print)
     assert sum(len(x["vo"].split()) for x in plan["sections"]) >= 1880
     assert asked and "Expand it" in asked[0]
+
+
+def test_explainer_voice_stays_inside_the_length_budget(monkeypatch):
+    """test 2026-12-01: takes and jokes were added after the length gate (184 -> 471 words for a 1-min video)."""
+    class Fake:
+        name = "fake"
+        def __init__(self, *a, **k): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def trace(self, _): return self
+        def chat_json(self, sys_, prompt, max_tokens=0, check=None):
+            j = {"take": "Our take is that this is a long sharp sentence of opinion here.",
+                 "joke": "And that is a joke of nine words, roughly."}
+            if check: check(j)
+            return j
+    monkeypatch.setattr(writer, "LLM", Fake)
+    plan = {"title": "t", "sections": [{"vo": " ".join(["word"] * 50) + "."} for _ in range(3)]}
+    writer.punch_up_long({"punch_up": True}, plan, print, cap=170)
+    assert sum(writer._nw(s["vo"]) for s in plan["sections"]) <= 170
+    plan2 = {"title": "t", "sections": [{"vo": " ".join(["word"] * 50) + "."} for _ in range(3)]}
+    writer.punch_up_long({"punch_up": True}, plan2, print)
+    assert sum(writer._nw(s["vo"]) for s in plan2["sections"]) > 170   # no cap: every section gets its take and joke
