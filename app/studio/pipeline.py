@@ -386,6 +386,11 @@ class Studio:
                 shutil.rmtree(j.dir, ignore_errors=True); raise
             j.save(my_clips=mc); j.log(f"Your clips: {len(mc)} file(s)" + (" with a placement note" if (own_clips.get("hints") or "").strip() else ""))
         if tts_engine in ("kokoro", "wanGP", "my_original", "my_american"): j.save(tts_engine=tts_engine)
+        elif tts_engine.startswith("vs_anchor_"):
+            # owner 2026-12-02: a VoiceStudio narrator picked by hand (e.g. the deep Bass voice) reads the whole video; the
+            # subject-based voice pick keeps it (state kokoro_voice), and Kokoro's stand-in reads only if VoiceStudio can't
+            from . import tts as _tts
+            if tts_engine in _tts.VOICE_MENU: j.save(tts_engine="kokoro", kokoro_voice=tts_engine)
         if audience in writer.AUDIENCE: j.save(audience=audience)
         j.save(length_flex=bool(length_flex), own_source=bool(own_source))   # a set length may go longer only when essential (owner, 2026-11-19)
         what = url or (f"file {up}" if up else "pasted text")
