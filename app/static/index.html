@@ -156,7 +156,7 @@ html.popup #detail > :not(video):not(#scrub):not(#edbar):not(#edp):not(#scr_rung
  </div>
  <div class="card"><h2>Jobs</h2><div class="row" id="openrow" style="margin-bottom:6px"><input type="text" id="openid" data-testid="open-job-id" placeholder="Open a job by ID (e.g. 20261011_192216)" style="flex:1" onkeydown="if(event.key=='Enter')openJob()"><button class="sec" data-testid="open-job" onclick="openJob()">Open</button></div><div class="row" style="margin-bottom:6px"><input type="search" id="jq" placeholder="Search jobs (title, ID, status, stage)" style="flex:1" onkeydown="if(event.key=='Enter')jSearch()" data-testid="jobs-search"><button class="sec" onclick="jSearch()">Search</button><button class="sec" onclick="$('jq').value='';jSearch()">Clear</button></div><div id="jobs" class="mut">No jobs yet.</div></div>
 </section>
-<section><div class="card" id="detail"><span class="mut">Select a job to see progress.</span></div><div class="card" id="jarch" hidden><h2>Archived jobs <span id="jarchn" class="mut" style="font-size:14px;font-weight:400"></span></h2><div class="row" style="margin-bottom:6px"><input type="search" id="jarchq" placeholder="Search archived jobs (title, ID, status)" style="flex:1" onkeydown="if(event.key=='Enter')jArchSearch()"><button class="sec" onclick="jArchSearch()">Search</button><button class="sec" onclick="$('jarchq').value='';jArchSearch()">Clear</button></div><div id="jarchbody"></div></div></section>
+<section><div class="card" id="detail"><span class="mut">Select a job to see progress.</span></div><div class="card" id="jwait" data-testid="jobs-waiting" hidden><h2>Waiting to render <span id="jwaitn" class="mut" style="font-size:14px;font-weight:400"></span></h2><div class="row" style="margin-bottom:6px"><input type="search" id="jwaitq" data-testid="jobs-waiting-search" placeholder="Search waiting jobs (title, ID)" style="flex:1" onkeydown="if(event.key=='Enter')jWaitSearch()"><button class="sec" onclick="jWaitSearch()">Search</button><button class="sec" onclick="$('jwaitq').value='';jWaitSearch()">Clear</button></div><div id="jwaitbody"></div></div><div class="card" id="jarch" hidden><h2>Archived jobs <span id="jarchn" class="mut" style="font-size:14px;font-weight:400"></span></h2><div class="row" style="margin-bottom:6px"><input type="search" id="jarchq" placeholder="Search archived jobs (title, ID, status)" style="flex:1" onkeydown="if(event.key=='Enter')jArchSearch()"><button class="sec" onclick="jArchSearch()">Search</button><button class="sec" onclick="$('jarchq').value='';jArchSearch()">Clear</button></div><div id="jarchbody"></div></div><div class="card" id="jplay" data-testid="job-player" hidden><h2 id="jplayt"></h2><div id="jplaybody"></div></div></section>
 </main>
 <script>
 function lenUi(){const a=$('minauto').checked;$('min').disabled=a;$('minn').disabled=a;$('minflex').disabled=a;const m=Math.max(1,+$('minn').value||15);mv.textContent=a?'Auto (~15 min)':(m+' minutes'+($('minflex').checked?' or more if essential':' exactly'))}
@@ -217,8 +217,20 @@ function elapsed(x){if(!x.created)return '';const live=LIVE_ST.includes(x.status
  const end=live?Date.now()/1000:(x.finished_at||x.updated||x.created);return (live?'⏱ ':'took ')+dur(end-x.created)}
 function waitText(x){if(x.status=='queued'&&!x.queue_pos)x=(JOBS_LAST||[]).find(y=>y.id==x.id)||x;if(x.status!='queued'||!x.queue_pos)return '';const n=x.queue_pos,o=n==1?'next':`${n}${n==2?'nd':n==3?'rd':'th'} in line`;
  return `waiting · ${o}`+(x.waiting_for?` · starts after ${esc(String(x.waiting_for.title).slice(0,40))}`:'')}
-function jobRow(x){const t=elapsed(x),w=waitText(x);return `<div class="job ${x.id==sel?'sel':''}" onclick="selectJob('${x.id}')"><b>${esc(jt(x))}</b><div class="mut" style="font-size:12px">${x.id} · ${w?`<span data-testid="job-waiting" style="color:var(--acc)">${w}</span>`:(x.cancelled&&x.status=='stopped'?'cancelled':x.status)+' · '+x.stage}${t?` · <span data-elapsed="${x.id}">${t}</span>`:''}</div></div>`}
+function vlen(x){if(LIVE_ST.includes(x.status))return '';const a=[],fmtTs=v=>{v=Math.round(v);return Math.floor(v/60)+':'+String(v%60).padStart(2,'0')};if(x.video_secs)a.push((x.short_video_secs?'explainer ':'video ')+fmtTs(x.video_secs));if(x.short_video_secs)a.push('Short '+fmtTs(x.short_video_secs));return a.join(' · ')}
+function jobRow(x){const t=elapsed(x),w=waitText(x),L=vlen(x);return `<div class="job ${x.id==sel?'sel':''}" onclick="selectJob('${x.id}')"><b>${esc(jt(x))}</b><div class="mut" style="font-size:12px">${x.id} · ${w?`<span data-testid="job-waiting" style="color:var(--acc)">${w}</span>`:(x.cancelled&&x.status=='stopped'?'cancelled':x.status)+' · '+x.stage}${t?` · <span data-elapsed="${x.id}">${t}</span>`:''}${L?` · <span data-testid="job-video-length">${L}</span>`:''}</div></div>`}
 let JQ='';function jSearch(){JQ=($('jq').value||'').trim().toLowerCase();loadJobs()}
+let JWAIT={all:[],q:'',idx:0};
+function jWaitSearch(){JWAIT.q=($('jwaitq').value||'').trim().toLowerCase();JWAIT.idx=0;jWaitPaint()}
+function jWaitStep(d){JWAIT.idx+=d;jWaitPaint()}
+function jWaitPaint(){const q=JWAIT.q,all=JWAIT.all;
+ const list=q?all.filter(x=>[x.title,x.url,x.id,waitText(x)].join(' ').toLowerCase().includes(q)):all;
+ $('jwait').hidden=!all.length;$('jwaitn').textContent=`(${all.length})`;
+ if(!list.length){$('jwaitbody').innerHTML=`<div class="mut">No waiting job matches “${esc(q)}”.</div>`;return}
+ const head=list.slice(0,2),rest=list.slice(2);let h=head.map(jobRow).join('');
+ if(rest.length){JWAIT.idx=((JWAIT.idx%rest.length)+rest.length)%rest.length;
+  h+=`<div class="row" style="justify-content:space-between;margin:4px 0 6px"><button class="sec" onclick="jWaitStep(-1)">‹ Prev</button><span class="mut">${JWAIT.idx+1} of ${rest.length} more${q?' matching':''}</span><button class="sec" onclick="jWaitStep(1)">Next ›</button></div>`+jobRow(rest[JWAIT.idx])}
+ $('jwaitbody').innerHTML=h}
 function jArchSearch(){JARCH.q=($('jarchq').value||'').trim().toLowerCase();JARCH.idx=0;jArchPaint()}
 function jArchStep(d){JARCH.idx+=d;jArchPaint()}
 function jArchPaint(){const q=JARCH.q,all=JARCH.all;
@@ -228,11 +240,12 @@ function jArchPaint(){const q=JARCH.q,all=JARCH.all;
  JARCH.idx=((JARCH.idx%list.length)+list.length)%list.length;
  $('jarchbody').innerHTML=`<div class="row" style="justify-content:space-between;margin-bottom:6px"><button class="sec" onclick="jArchStep(-1)">‹ Prev</button><span class="mut">${JARCH.idx+1} of ${list.length}${q?' matching':''}</span><button class="sec" onclick="jArchStep(1)">Next ›</button></div>`+jobRow(list[JARCH.idx])}
 async function loadJobs(){const js=await j('/api/jobs');JOBS_LAST=js;runUI(js);
- if(!js.length){$('jobs').innerHTML='No jobs yet.';JARCH.all=[];jArchPaint();if(sel)loadDetail();return}
+ if(!js.length){$('jobs').innerHTML='No jobs yet.';JARCH.all=[];jArchPaint();JWAIT.all=[];jWaitPaint();if(sel)loadDetail();return}
  const live=x=>!['finished','error','stopped','cancelled'].includes(x.status),top=(x,i)=>i<RECENT||live(x);
- const shown=js.filter(top),hit=x=>[x.title,x.url,x.id,x.status,x.stage].join(' ').toLowerCase().includes(JQ);
+ const waiting=x=>x.status=='queued'&&x.queue_pos;JWAIT.all=js.filter(waiting).sort((a,b)=>a.queue_pos-b.queue_pos);jWaitPaint();
+ const shown=js.filter((x,i)=>top(x,i)&&!waiting(x)),hit=x=>[x.title,x.url,x.id,x.status,x.stage].join(' ').toLowerCase().includes(JQ);
  $('jobs').innerHTML=JQ?(shown.filter(hit).map(jobRow).join('')||`<div class="mut">No job in this list matches “${esc(JQ)}” (older jobs: Archived).</div>`):shown.map(jobRow).join('');
- JARCH.all=js.filter((x,i)=>!top(x,i));jArchPaint();
+ JARCH.all=js.filter((x,i)=>!top(x,i)&&!waiting(x));jArchPaint();
  if(sel)loadDetail()}
 function esc(s){return String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 function jt(x){if(x.title)return x.title;const u=x.url||"";const m=u.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|live\/|embed\/))([A-Za-z0-9_-]{11})/);if(m)return "YouTube video "+m[1];try{if(u)return "Video from "+new URL(u.includes("//")?u:"https://"+u).host}catch(e){}return x.id||"Untitled video"}
@@ -269,12 +282,17 @@ async function loadDetail(){if(editing)return;const s=await j('/api/jobs/'+sel);
  if(['error','stopped'].includes(s.status))h+=`<button onclick="act('resume')">Resume</button>`;
  h+=`</div>`;
  if(s.status=='error'&&s.stage=='transcript')h+=`<details open style="margin-top:12px"><summary>Paste transcript (continues without YouTube)</summary><textarea id="jptx" rows="8" style="width:100%" placeholder="Paste the video's transcript here"></textarea><button onclick="pasteTx()">Use this transcript and continue</button> <span id="jptxm" class="mut"></span></details>`;
+ h+=`<div id="jplaysrc">`;
  if(s.short_output&&!(s.output&&s.edit_target=='long')){const rel=s.short_output.replace(/\\/g,'/').split('/').slice(-2).join('/');h+=`<p>Finished Short: <code>${esc(s.short_output)}</code><br><span class="mut">YouTube description with credits: output/youtube_short_description.txt</span></p><div class="row" style="align-items:flex-start"><div><video id="ov" controls style="max-width:360px" src="/files/${sel}/${rel}?t=${Date.now()}" ontimeupdate="edTick()" onloadedmetadata="scDraw()" onplay="scTick()" onpause="scTick()"></video><div id="scrub"></div><div id="edbar"></div></div><div id="thumbp" style="flex:1;min-width:260px"></div></div><div id="edp"></div>`}
  if(s.output&&(!s.short_output||s.edit_target=='long')){const rel=s.output.replace(/\\/g,'/').split('/').slice(-2).join('/');h+=`<p>Finished video: <code>${esc(s.output)}</code></p><video id="ov" controls src="/files/${sel}/${rel}?t=${Date.now()}" ontimeupdate="edTick()" onloadedmetadata="scDraw()" onplay="scTick()" onpause="scTick()"></video><div id="scrub"></div><div id="edbar"></div><div id="edp"></div>`}
+ h+=`</div>`;
  if(s.trace)h+=`<p class="mut" style="font-size:13px">Debug trace: <a data-testid="debug-trace" href="/files/${sel}/trace.md?t=${Date.now()}" target="_blank">trace.md</a> (in the job folder)</p>`;
  h+=`<div id="dbp"></div><div id="rvp"></div><div id="sdoc"></div><div id="doc"></div><div id="ed"></div>`;
  h+=`<details ${s.status=='error'?'open':''} style="margin-top:18px"><summary class="mut">Technical log</summary><pre id="log">${esc((s.log||[]).join('\n'))}</pre></details>`;
- $('detail').innerHTML=h;const l=$('log');if(l)l.scrollTop=l.scrollHeight;
+ $('jplaybody').innerHTML='';$('jplay').hidden=true;$('detail').innerHTML=h;
+ {const ps=$('jplaysrc');if(ps&&ps.children.length){$('jplayt').textContent=jt(s)+(vlen(s)?' · '+vlen(s):'');$('jplaybody').append(...ps.childNodes);$('jplay').hidden=false;
+   h=`<p class="mut" data-testid="player-below">The video and its scrubber are below Archived jobs.</p>`;ps.innerHTML=h}else if(ps)ps.remove()}
+ const l=$('log');if(l)l.scrollTop=l.scrollHeight;
  DBG_PAUSED=s.status=='paused';if(s.status=='paused'||s.status=='awaiting_visuals')showReview().then(showDebug);if(s.thumbnail)showThumb(s);if(s.status=='finished'&&(s.short_output||s.output))edInit();
  if(s.status!='awaiting_visuals'){if(s.plan_summary&&done.includes('script'))showScript(s);if(s.short_summary&&done.includes('short_script'))showShort(s)}}
 // fact-check questions: a to-do while the job waits for review; just notes once review was skipped

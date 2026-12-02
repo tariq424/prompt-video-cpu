@@ -173,6 +173,47 @@ class Job:
     def save_short_plan(self, plan):
         (self.dir / "short").mkdir(exist_ok=True); (self.dir / "short" / "plan.json").write_text(json.dumps(plan, indent=1), encoding="utf-8")
 
+_VSECS, _VTODO, _VLOCK = {}, [], threading.Lock()
+
+
+def video_secs(f):
+    """A finished video's length in seconds, or None while it is being read. ffprobe runs on a background thread, once per
+    file version (path, size, mtime), so the job list never waits for it."""
+    if not f:
+        return None
+    try:
+        st = os.stat(f)
+    except OSError:
+        return None
+    key = (str(f), st.st_size, int(st.st_mtime))
+    with _VLOCK:
+        if key in _VSECS:
+            return _VSECS[key]
+        if key in _VTODO:
+            return None
+        _VTODO.append(key)
+        start = len(_VTODO) == 1
+    if start:
+        threading.Thread(target=_probe_all, daemon=True).start()
+    return None
+
+
+def _probe_all():
+    from . import media
+    while True:
+        with _VLOCK:
+            if not _VTODO:
+                return
+            key = _VTODO[0]
+        try:
+            v = round(media.dur(key[0], tries=1), 1)
+        except Exception:
+            v = None
+        with _VLOCK:
+            _VSECS[key] = v
+            _VTODO.pop(0)
+
+
 class Studio:
     def __init__(self, port=None):
         self.port = port
@@ -215,6 +256,11 @@ class Studio:
         for i, s in enumerate(waiting, 1):
             s["queue_pos"] = i
             if cur_s: s["waiting_for"] = {"id": cur, "title": cur_s.get("title") or cur}
+        # owner 2026-12-02: a done job shows the length of each video it made, beside how long it took
+        for s in out:
+            for k, f in (("video_secs", s.get("output")), ("short_video_secs", s.get("short_output"))):
+                v = video_secs(f)
+                if v: s[k] = v
         # newest first by when the job was made (a hand-named folder like 20261027_nea_dixon sorts wrong by name)
         return sorted(out, key=lambda s: (float(s.get("created") or 0), s["id"]), reverse=True)
 
