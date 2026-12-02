@@ -84,6 +84,17 @@ def _has(vo, w):
     return re.search(r"(?<![a-z0-9])" + re.escape(w) + r"(?![a-z0-9])", vo.lower()) is not None
 
 
+def with_look(bible, vo, prompt):
+    """A scene prompt with the look of the bible person/place its line names, so a Flow picture matches the bible."""
+    out, seen = str(prompt or "").strip(), set()
+    for e in (bible or {}).get("entities", []):
+        if e["id"] in seen or not e.get("look") or not any(_has(vo or "", w) for w in e.get("words", [])):
+            continue
+        seen.add(e["id"])
+        out += f" {e.get('name') or e['id']}: {e['look']}"
+    return out
+
+
 def prompt_of(e):
     frame = {"character": "Medium shot, eye level, the person centred and in sharp focus, neutral expression",
              "location": "Wide establishing shot, no people in the foreground",

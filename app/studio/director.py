@@ -385,8 +385,12 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
     if pending:
         # the facts go ONCE at the top of the Flow message (flow_batch.run), not on every scene: 20 x the facts made a 33,000-
         # character message and Flow made nothing (seaweed job, 2026-11-30); each scene gets its short written shot
-        flow_pics = flow_batch.run(cfg, job, [{"id": v["id"], "prompt": story_facts.shot_prompt(cfg, vo, log) or v.get("prompt") or vo, "narration": vo}
-                                              for v, vo, *_ in pending], log, stop)
+        # owner 2026-12-02: each scene names the Asset Bible person/place it shows, in the bible's own words, so Flow's
+        # picture is the same man and the same building, from a new angle (the beat still uses it when the bible still repeats)
+        flow_pics = flow_batch.run(cfg, job, [{"id": v["id"], "prompt": asset_bible.with_look(bible, vo, story_facts.shot_prompt(cfg, vo, log) or v.get("prompt") or vo),
+                                               "narration": vo} for v, vo, *_ in pending], log, stop)
+        order = [v["id"] for sec in plan["sections"] for v in sec.get("visuals", [])]
+        bible_shown = {}   # beat id -> the bible entity whose still it shows
         for visual, vo, attempt, rest, ctx in pending:
             bid = visual["id"]
             def second(name, attempt=attempt, bid=bid, ctx=ctx):
@@ -394,6 +398,14 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                     ent = asset_bible.match(bible, vo)
                     if not ent:
                         return "skipped", "no Asset Bible entity in this line", None
+                    # test 2026-12-02: the data center still ran 30 s across s0_0, s1_0, s1_1 and Eisman's 30 s across s2_1..s4_0,
+                    # while Flow's 7 new pictures for those beats were thrown away. The still is not shown twice in a row, and
+                    # once it has been shown enough the beat's own Flow picture (same look, new shot) goes first.
+                    i = order.index(bid) if bid in order else -1
+                    prev = order[i - 1] if i > 0 else None
+                    if flow_pics.get(bid) and (bible_shown.get(prev) == ent["id"] or bible_uses.get(ent["id"], 0) >= bible_cap):
+                        why = "shown in the previous beat" if bible_shown.get(prev) == ent["id"] else f"shown {bible_cap} times"
+                        return "skipped", f"{ent['id']} still {why}; this beat's own Flow picture instead", None
                     if bible_uses.get(ent["id"], 0) >= bible_cap:
                         # the still has been shown enough; a seeded animation is a new shot, so the entity stays the
                         # same person/place (test 2026-12-01: s4_1 named Eisman after the cap and AI image drew a new man)
@@ -404,9 +416,12 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                         good = bool(clip) and qc_repair.clip_ok(cfg, clip, rc["work"], f"{bid}_seed")[0]
                         if not good:
                             return "skipped", f"{ent['id']} still shown {bible_cap} times and no new animation of it", None
+                        bible_shown[bid] = ent["id"]
                         return rung_walk._fire_picture(ctx, "asset_bible", clip, job / ent["file"], f"Asset Bible {ent['id']} -> {vr} (seeded)")
                     r = rung_walk.picture_attempt(ctx, job / ent["file"], f"Asset Bible {ent['id']}", name="asset_bible")
-                    if r[0] == "fired" and "(seeded)" not in str(r[1]): bible_uses[ent["id"]] = bible_uses.get(ent["id"], 0) + 1
+                    if r[0] == "fired":
+                        bible_shown[bid] = ent["id"]
+                        if "(seeded)" not in str(r[1]): bible_uses[ent["id"]] = bible_uses.get(ent["id"], 0) + 1
                     return r
                 if name == "flow_batch":
                     pic = flow_pics.get(bid)

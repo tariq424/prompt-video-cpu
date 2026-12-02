@@ -98,7 +98,8 @@ def _pts(v, dims, lo, hi, n):
 def clean(content, duration, narration="", portrait=False):
     """Repair the AI's scene into one the template can always draw. Raises only when there is nothing to show."""
     c = content if isinstance(content, dict) else {}
-    said = {m for m in re.findall(r"\d+(?:[.,]\d+)?", str(narration))}
+    from .atlas_beats import spelled_as_digits
+    said = {m for m in re.findall(r"\d+(?:[.,]\d+)?", spelled_as_digits(str(narration)))}
     out = {"look": c.get("look") if c.get("look") in LOOKS else "glass", "kicker": _txt(c.get("kicker"), 28), "title": _txt(c.get("title"), 30),
            "line": _txt(c.get("line"), 96), "camera": c.get("camera") if c.get("camera") in CAMERAS else "dolly", "objects": []}
     xmax = 0.7 if portrait else 1.0
@@ -140,6 +141,61 @@ def clean(content, duration, narration="", portrait=False):
         out["objects"].append(row)
     if not out["objects"]:
         raise ValueError("no object the scene template can draw")
+    return _fill_frame(out, narration, duration, portrait)
+
+
+def figure_label(narration):
+    """The beat's headline figure as a screen can print it (max 8 characters): "one hundred twenty billion dollar" ->
+    "$120B", "forty percent" -> "40%". None when the line says no figure."""
+    from .atlas_beats import numbers, spelled_as_digits
+    text = spelled_as_digits(narration or "")
+    for raw in numbers(narration or ""):
+        m = re.match(r"([-+]?)(\$?)([\d,]*\.?\d+)\s*(%|percent|per ?cent|thousand|million|billion|trillion|bn|m|k)?", raw.strip(), re.I)
+        if not m:
+            continue
+        sign, cur, num, unit = m.group(1), m.group(2), m.group(3).replace(",", ""), (m.group(4) or "").lower()
+        suffix = {"thousand": "K", "k": "K", "million": "M", "m": "M", "billion": "B", "bn": "B", "trillion": "T"}.get(unit, "")
+        if unit in ("%", "percent", "per cent", "percent"):
+            suffix = "%"
+        after = text[text.find(num) + len(num):][:40] if num in text else ""
+        if not cur and re.match(r"\s*(?:thousand|million|billion|trillion)?\s*(?:dollars?|usd)\b", after, re.I):
+            cur = "$"
+        label = f"{sign}{cur}{num}{suffix}"
+        if len(label) <= 8:
+            return label
+    return None
+
+
+def _fill_frame(out, narration, duration, portrait):
+    """Owner 2026-12-02: the Moody's glass scene was a blurred wall for its first second, then a thin line, a small tick and
+    a question mark, and never showed the $120B it was about. Every scene now:
+      - has its first object up by 0.4 s (later ones keep their order and spacing);
+      - is one size bigger when it holds three objects or fewer;
+      - shows the line's headline figure on a screen when no object prints it."""
+    objs = out["objects"]
+    fig = figure_label(narration)
+    digits = lambda t: re.sub(r"[^\d.]", "", str(t or ""))
+    shown = any(o["kind"] == "bars" or (o["kind"] == "screen" and fig and digits(fig) and digits(fig) == digits(o.get("text"))) for o in objs)
+    for o in objs:   # the AI's "120B" for a $120B line: printed the house way, once
+        if fig and o["kind"] == "screen" and digits(fig) and digits(fig) == digits(o.get("text")):
+            o["text"] = fig.upper()
+    yearly = [o for o in objs if o["kind"] == "screen" and re.fullmatch(r"(1[5-9]|20)\d\d", o.get("text", ""))]
+    if fig and not shown and yearly:
+        # test 2026-12-02: the AI put "2030" on the screen of the $120B beat; the figure is the point, the year a label
+        yearly[0]["text"] = fig.upper(); yearly[0]["size"] = "l"
+    elif fig and not shown:
+        objs.insert(0, {"kind": "screen", "label": "", "color": "", "text": fig.upper(), "at": [0.0, -0.1],
+                        "size": "l", "enter": 0.3, "motion": "rise"})
+        for o in objs[1:]:   # the others step aside so the figure stands in the middle
+            if abs(o["at"][0]) < 0.35:
+                o["at"][0] = round((0.55 if o["at"][0] >= 0 else -0.55) * (0.7 if portrait else 1.0), 2)
+    first = min(o["enter"] for o in objs)
+    if first > 0.4:
+        for o in objs:
+            o["enter"] = round(max(0.2, o["enter"] - (first - 0.3)), 2)
+    if len(objs) <= 3:
+        for o in objs:
+            o["size"] = {"s": "m", "m": "l"}.get(o["size"], o["size"])
     return out
 
 

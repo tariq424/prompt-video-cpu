@@ -97,3 +97,9 @@ def test_one_scaled_figure_is_a_figure_beat():
     assert ab.kind("even open. Big tech plans roughly four hundred billion dollars on AI buildings this year.") == "data"
     assert ab.kind("It rose to forty percent.") == "data" and ab.kind("It cost $72.") == "data"
     assert ab.kind("He waited 3 hours.") is None
+
+
+def test_a_scale_word_after_digits_stays_with_them():
+    # "72 million" read as "72 1 million" (two figures) once spelled-out numbers were read
+    assert ab.numbers("Revenue of $72 million.") == ["$72 million"]
+    assert ab.numbers("2.5 billion and 900 million") == ["2.5 billion", "900 million"]

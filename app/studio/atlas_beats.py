@@ -75,7 +75,9 @@ def spelled_as_digits(text):
     out, pos = [], 0
     for m in SPELLED.finditer(t):
         words = re.findall(r"[a-z]+", m.group(0).lower())
-        val = _spelled_value([w for w in words if w != "point"] if "point" not in words else words[:words.index("point")])
+        if words and words[0] in SCALE and re.search(r"\d\s*$", t[:m.start()]):
+            continue   # "72 million": the scale belongs to the digits before it (it read as "72 1 million")
+        val =_spelled_value([w for w in words if w != "point"] if "point" not in words else words[:words.index("point")])
         if val is None:
             continue
         v, scale, year = val

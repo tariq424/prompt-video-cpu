@@ -62,7 +62,7 @@ def run(cfg, job, beats, log, stop=lambda: False, sub="flow_batch"):
     if all(b["id"] in have for b in beats):
         log(f"Flow batch: {len(beats)} picture(s) already made for this job"); return {b["id"]: have[b["id"]] for b in beats}
     for b in beats:   # one scene, one short prompt (the factory's own batches run ~300 characters a scene)
-        b["prompt"] = " ".join(str(b.get("prompt") or "").split())[:int(cfg.get("flow_batch_prompt_chars", 600))]
+        b["prompt"] = " ".join(str(b.get("prompt") or "").split())[:int(cfg.get("flow_batch_prompt_chars", 800))]
     (wd / "batch.json").write_text(json.dumps({"title": Path(job).name, "beats": beats, "context": (cfg.get("story_facts") or "")[:1200]},
                                               indent=1, ensure_ascii=False), encoding="utf-8")
     wait = float(cfg.get("flow_batch_wait_min", 15))   # Flydubai redo: 16 of 20 in 7 min; nothing more came after that

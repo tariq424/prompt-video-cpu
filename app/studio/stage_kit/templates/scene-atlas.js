@@ -465,7 +465,9 @@
       const overlay = (g, t, w, h) => {                                // a small caption, lower left, on a panel; never a wall of words
       const words = (txt, n) => { txt = String(txt || '').replace(/\s+/g, ' ').trim(); if (txt.length <= n) return txt;
         const cut = txt.slice(0, n + 1).replace(/\s+\S*$/, ''); return (cut || txt.slice(0, n)).replace(/[,;:\-]+$/, '') + '\u2026'; };
-      const title = words(C.title, 40), kick = words(String(C.kicker || '').toUpperCase(), 28), line0 = words(C.line, 96);
+      // owner 2026-12-02: the panel sat on the captions and its line repeated the narration they already show: title and
+      // kicker only, top left, clear of the caption band (and of faces, which a STAGE scene never has)
+      const title = words(C.title, 40), kick = words(String(C.kicker || '').toUpperCase(), 28), line0 = '';
       if (!title && !line0) return;
       const a = Math.min(K.seg(t, 0.2, 0.7), 1); if (a <= 0) return;
       const u = Math.min(w, h) / 1080, x = (PORTRAIT ? 64 : 80) * u, pad = 22 * u, maxW = Math.min(w - x * 2 - pad * 2, (PORTRAIT ? 940 : 1100) * u);
@@ -481,7 +483,7 @@
       const hh = (kick ? ks + gap : 0) + (title ? ts : 0) + rows.length * (ls * 1.3) + (title && rows.length ? gap : 0);
       font(700, ts); let ww = title ? g.measureText(title).width : 0; font(500, ls); rows.forEach((r) => { ww = Math.max(ww, g.measureText(r).width); });
       font(800, ks); ww = Math.max(ww, g.measureText(kick).width);
-      const yb = h - (PORTRAIT ? 300 : 70) * u, top = yb - hh;
+      const top = (PORTRAIT ? 220 : 70) * u + pad;
       const dark = LOOKNAME === 'glass' || LOOKNAME === 'neon' || LOOKNAME === 'blueprint';
       g.globalAlpha = a;
       g.fillStyle = dark ? 'rgba(4,6,10,0.62)' : 'rgba(250,244,232,0.9)';  // a smoked panel on dark looks, a paper one on light looks
