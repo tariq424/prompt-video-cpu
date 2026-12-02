@@ -275,7 +275,20 @@ def render(cfg, prompt, narration, out_mp4, width=1920, height=1080, duration=6.
             # owner 2026-11-30: each look is its reference atlas style's own rig (lights, materials, bloom, tone), so the scene
             # renders on the atlas runtime (templates/scene-atlas.js); the STAGE-runtime scene-beat.js stays as the fallback
             content.update(name=slug, duration=duration, width=int(width), height=int(height))
-            if plate and Path(plate).is_file() and cfg.get("atlas_bible_photo", True):
+            skinned = None
+            if plate and Path(plate).is_file() and cfg.get("stage_skins", True):
+                # owner 2026-12-02: "use the Flow images as materials on the 3D geometry" - the bible subject is cut out and
+                # wrapped on a bending mesh (a person: a curved billboard turning slowly; an object: a turn), not a flat board
+                try:
+                    skinned = cutout(plate, key + "_skin")
+                except Exception as e:
+                    log(f"  {slot}: cut-out failed ({str(e)[:100]}); the photo board instead")
+                if skinned:
+                    plate_path = skinned[2]
+                    content["skins"] = {"subject": {"src": skinned[0], "aspect": round(skinned[1], 3)}}
+                    content.update(with_skin(content, {"name": "subject", "motion": "sway" if (plate_kind or "character") == "character" else "turn"}))
+                    log(f"  {slot}: Asset Bible picture wrapped on a 3D mesh ({plate_kind or 'character'})")
+            if not skinned and plate and Path(plate).is_file() and cfg.get("atlas_bible_photo", True):
                 # owner 2026-12-01: the beat's Asset Bible character/object stands in the scene as a lit photo board
                 psrc, pasp, plate_path = _plate_file(plate, key)
                 content["photo"] = {"src": psrc, "aspect": pasp, "kind": plate_kind or "character"}
@@ -424,7 +437,7 @@ def timed_sentences(text, total):
 
 
 def render_sequence(cfg, parts, out_mp4, width=1920, height=1080, look=None, title="", kicker="", log=print, slot="sequence",
-                    context="", plate=None, plate_kind=None, backdrop=None, scenes=None):
+                    context="", plate=None, plate_kind=None, backdrop=None, scenes=None, skins=None):
     """Owner 2026-12-02: "scene per sentence". parts = [(sentence, start, end)]. The AI writes one 3D scene for EACH sentence
     (its own objects, layout and camera); the atlas player shows each while its sentence is spoken, in ONE render (one video,
     nothing stitched). look: one of scene_beats.LOOKS for every scene, else the AI's choice for the first one, kept after.
@@ -470,9 +483,20 @@ def render_sequence(cfg, parts, out_mp4, width=1920, height=1080, look=None, tit
         if backdrop and Path(backdrop).is_file():
             bsrc, basp, bp = _plate_file(backdrop, key + "_bg"); tmp.append(bp); back = {"src": bsrc, "aspect": basp}
         tpl = (KIT / "templates" / "scene-atlas.js").read_text(encoding="utf-8")
-        src, seq = [], []
+        # skins: [{"name", "path", "words", "motion"}] - Flow pictures cut out and wrapped on bending meshes
+        sk_ok, sk_src = [], {}
+        for s_ in skins or []:
+            got = cutout(s_["path"], f"{key}_{s_['name']}")
+            if got:
+                tmp.append(got[2]); sk_src[s_["name"]] = {"src": got[0], "aspect": round(got[1], 3)}; sk_ok.append(s_)
+            else:
+                log(f"  {slot}: no clear subject in the {s_['name']} picture; not used as a skin")
+        src, seq, prev = [], [], None
         for i, (sc, a, b) in enumerate(merged):
+            sk = skin_for(sk_ok, next((t for t, a2, _ in parts if abs(a2 - a) < 1e-6), ""), prev) if sk_ok else None
+            if sk: prev = sk; sc = with_skin(sc, sk)
             c = json.loads(json.dumps(sc))
+            if sk_src: c["skins"] = sk_src
             c.update(name=f"{slug}_{i}", duration=round(b - a, 3), width=int(width), height=int(height), look=first_look)
             if title or kicker: c.update(title=title, kicker=kicker)
             objs = list(c.get("objects") or [])
@@ -500,3 +524,50 @@ def render_sequence(cfg, parts, out_mp4, width=1920, height=1080, look=None, tit
         for f in gens + tmp:
             try: f.unlink(missing_ok=True)
             except OSError: pass
+
+
+# owner 2026-12-02: "use the Flow images as materials on the 3D geometry". A skin is a cut-out Flow picture (alpha) that the
+# scene template wraps on a bending mesh; the drawn stand-ins (extruded polygons, lathes, shards, the airliner) give way to it
+STANDINS = ("extrude", "lathe", "fragments", "airliner", "box", "cylinder", "sphere", "person", "photo")
+KEEP_WITH_SKIN = ("arrow", "path", "ring", "signal", "screen", "bars", "gauge", "clock", "rack", "building")
+
+
+def cutout(image, key):
+    """The subject of a Flow picture with its background removed, cropped to it (PNG with alpha, under the kit).
+    -> (src, aspect, path) or None when no clear subject is found."""
+    import os
+    from PIL import Image
+    from . import config
+    os.environ.setdefault("U2NET_HOME", str(config.ROOT / "models" / "u2net"))
+    from rembg import remove, new_session
+    d = KIT / "atlas" / "styles" / "_plates"; d.mkdir(parents=True, exist_ok=True)
+    p = d / f"{key}.png"
+    im = Image.open(image).convert("RGB")
+    if im.width > 1600: im = im.resize((1600, round(im.height * 1600 / im.width)), Image.LANCZOS)
+    fg = remove(im, session=new_session("u2net"))
+    box = fg.split()[-1].point(lambda v: 255 if v > 40 else 0).getbbox()
+    if not box or (box[2] - box[0]) * (box[3] - box[1]) < 0.02 * im.width * im.height:
+        return None
+    fg = fg.crop(box); fg.save(p)
+    return f"styles/_plates/{p.name}", fg.width / fg.height, p
+
+
+def skin_for(skins, text, prev=None):
+    """The skin whose words the sentence says most (else the one before, else the first)."""
+    t = str(text or "").lower()
+    best = max(skins, key=lambda s: sum(1 for w in s.get("words", []) if w.lower() in t), default=None)
+    if best and any(w.lower() in t for w in best.get("words", [])):
+        return best
+    return prev or (skins[0] if skins else None)
+
+
+def with_skin(scene, skin):
+    """A scene whose drawn stand-ins give way to the skin (centre, large); at most two simple props stay, unlabelled, aside."""
+    c = json.loads(json.dumps(scene))
+    keep = [o for o in c.get("objects") or [] if o.get("kind") in KEEP_WITH_SKIN][:2]
+    for i, o in enumerate(keep):
+        o["label"] = ""
+        if abs(o["at"][0]) < 0.5: o["at"][0] = 0.62 if i % 2 == 0 else -0.62
+    c["objects"] = [{"kind": "skin", "skin": skin["name"], "label": "", "color": "", "at": [0.0, 0.0], "size": "l",
+                     "enter": 0.2, "motion": "grow", "motion2": skin.get("motion") or "sway"}] + keep
+    return c

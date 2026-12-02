@@ -52,3 +52,21 @@ def test_rack_is_a_scene_kind():
 def test_subshot_moves_map_to_atlas_moves():
     for m in camera_moves.ROTATION:
         assert camera_moves.ATLAS_MOVE.get(m) in stage_rung.PLATE_MOVES, m
+
+
+def test_skin_replaces_drawn_standins_and_keeps_two_props():
+    sc = {"look": "neon", "objects": [
+        {"kind": "extrude", "label": "Wing", "at": [0, 0]}, {"kind": "path", "label": "Airflow", "at": [0.1, 0]},
+        {"kind": "arrow", "label": "Lift", "at": [0.2, 0]}, {"kind": "ring", "label": "x", "at": [0.3, 0]}]}
+    c = stage_rung.with_skin(sc, {"name": "wing", "motion": "flap"})
+    kinds = [o["kind"] for o in c["objects"]]
+    assert kinds == ["skin", "path", "arrow"]
+    assert c["objects"][0]["skin"] == "wing" and c["objects"][0]["motion2"] == "flap"
+    assert all(o["label"] == "" for o in c["objects"]) and all(abs(o["at"][0]) >= 0.5 for o in c["objects"][1:])
+
+
+def test_skin_for_picks_by_words_then_keeps_the_previous():
+    sk = [{"name": "wing", "words": ["wing"]}, {"name": "eagle", "words": ["eagle", "soar"]}]
+    assert stage_rung.skin_for(sk, "Eagles soar on warm air")["name"] == "eagle"
+    assert stage_rung.skin_for(sk, "That is thrust.", prev=sk[1])["name"] == "eagle"
+    assert stage_rung.skin_for(sk, "That is thrust.")["name"] == "wing"

@@ -33,6 +33,11 @@
   const BACK = C.backdrop && C.backdrop.src ? new Image() : null;
   if (BACK) { (window.STAGE_PRELOAD = window.STAGE_PRELOAD || []).push(new Promise((ok) => { BACK.onload = ok; BACK.onerror = ok; })); BACK.src = C.backdrop.src; }
   const SANS = '"Inter", "Segoe UI", sans-serif';
+  // owner 2026-12-02: Flow pictures as MATERIALS. C.skins = {name: {src, aspect}}: cut-out pictures (alpha) loaded first,
+  // wrapped on a bending 3D mesh by the "skin" object (a wing flaps, a body sways), lit by the look's own lights
+  const SKINS = {};
+  Object.entries(C.skins || {}).forEach(([k, v]) => { if (!v || !v.src) return; const im = new Image(); SKINS[k] = { im, aspect: Number(v.aspect) || 1 };
+    (window.STAGE_PRELOAD = window.STAGE_PRELOAD || []).push(new Promise((ok) => { im.onload = ok; im.onerror = ok; })); im.src = v.src; });
   const D = Math.max(3, Math.min(20, Number(C.duration) || 6));   // a sentence of a sequence may run past 12 s
   const W = Number(C.width) || 1920, H = Number(C.height) || 1080, PORTRAIT = H > W;
   const PAL = { amber: '#ffb52e', blue: '#4f9bff', teal: '#22e0b0', red: '#ff5a4f', green: '#6fe06a', violet: '#a87bff', pink: '#ff7ac8',
@@ -321,6 +326,27 @@
               led.position.set(x, 0.05 + r * 0.04, 0.071); led.userData.ph = (i * 9 + r) * 0.37; g.add(led); leds.push(led); } }
           g.userData.tick = (t) => leds.forEach((l) => { l.visible = Math.sin(t * 5 + l.userData.ph * 7) > -0.3; });
           return 0.44; },
+        // a Flow picture on a segmented plane that bends in 3D: "flap" beats from its root (left edge) like a wing, "sway"
+        // is a curved billboard turning slowly, "turn" a half-turn; alpha-cut, double-sided, shadow from its real outline
+        skin: (g, o) => { const sk = SKINS[o.skin]; if (!sk || !sk.im.width) return BUILD.box(g, o);
+          const tex = new T.Texture(sk.im); tex.colorSpace = T.SRGBColorSpace; tex.anisotropy = 8; tex.needsUpdate = true;
+          const w = 0.62, h = w / Math.max(0.3, sk.aspect), geo = new T.PlaneGeometry(w, h, 48, 12), base = Float32Array.from(geo.attributes.position.array);
+          const mt = new T.MeshStandardMaterial({ map: tex, transparent: true, alphaTest: 0.45, side: T.DoubleSide, roughness: 0.65, metalness: 0,
+            emissive: new T.Color('#ffffff'), emissiveMap: tex, emissiveIntensity: LOOKNAME === 'neon' || LOOKNAME === 'glass' ? 0.35 : 0.08 });
+          const m = new T.Mesh(geo, mt); m.castShadow = true; m.receiveShadow = false; m.userData.skin = true;
+          m.customDepthMaterial = new T.MeshDepthMaterial({ map: tex, alphaTest: 0.45, depthPacking: T.RGBADepthPacking });
+          const lift = h / 2 + 0.06; m.position.y = lift; g.add(m);
+          const mode = ['flap', 'sway', 'turn'].includes(o.motion2) ? o.motion2 : 'sway', pos = geo.attributes.position;
+          g.userData.tick = (t) => {
+            const fl = Math.sin(t * 5.2), bend = mode === 'flap' ? 0.55 * fl : 0.18;
+            for (let i = 0; i < pos.count; i++) { const x = base[i * 3], y = base[i * 3 + 1], u = (x / w + 0.5);   // 0 at the root, 1 at the tip
+              const z = mode === 'flap' ? bend * w * u * u : bend * w * (u - 0.5) * (u - 0.5) * 2;
+              pos.setXYZ(i, x, y + (mode === 'flap' ? 0.06 * fl * u * h : 0), z); }
+            pos.needsUpdate = true; geo.computeVertexNormals();
+            m.rotation.y = mode === 'turn' ? K.lerp(-0.9, 0.9, K.ease(K.seg(t, 0, D))) : Math.sin(t * 0.55) * (mode === 'flap' ? 0.25 : 0.32);
+            m.rotation.x = mode === 'flap' ? -0.35 : -0.05; m.position.y = lift + (mode === 'flap' ? 0.02 * Math.sin(t * 5.2 + 1) : 0.01 * Math.sin(t * 1.3));
+          };
+          return h + 0.08; },
         box: (g, o) => { const b = mesh(new T.BoxGeometry(0.24, 0.24, 0.24), o.color); b.position.y = 0.12; g.add(b); return 0.26; },
         cylinder: (g, o) => { const b = mesh(new T.CylinderGeometry(0.11, 0.11, 0.3, 40), o.color); b.position.y = 0.15; g.add(b); return 0.32; },
         sphere: (g, o) => { const b = mesh(new T.SphereGeometry(0.15, 40, 28), o.color); b.position.y = 0.16; g.add(b); return 0.32; },
@@ -407,7 +433,7 @@
         world.traverse((o) => {
           if (o.isMesh && o.userData.path) {   // a route is one white ink line (its tube's edge lines removed)
             o.material = new T.MeshBasicMaterial({ color: '#ffffff' }); o.castShadow = false; o.children.filter((c) => c.isLineSegments).forEach((c) => o.remove(c)); return; }
-          if (!o.isMesh || o.userData.plate || o.userData.inked || o.parent && o.parent.userData.plate) return;
+          if (!o.isMesh || o.userData.plate || o.userData.inked || o.userData.skin || o.parent && o.parent.userData.plate) return;
           o.material = S.bp.fill; o.castShadow = false; o.receiveShadow = false;
           o.add(new T.LineSegments(new T.EdgesGeometry(o.geometry, 24), S.bp.ink)); o.userData.inked = true;
         });
