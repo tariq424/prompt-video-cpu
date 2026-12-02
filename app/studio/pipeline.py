@@ -206,6 +206,15 @@ class Studio:
         out = []
         for d in self.jobs_dir().iterdir():
             if d.is_dir() and (d / "state.json").exists(): s = Job(d).state; s["id"] = d.name; out.append(s)
+        # owner 2026-12-02: a job sent while another renders waits in the queue and says so: its place in line (the worker's
+        # order: editor work, then Newsroom, then hand jobs, each oldest first) and the job it is waiting for
+        cur = self.current
+        cur_s = next((s for s in out if s["id"] == cur), None)
+        waiting = sorted((s for s in out if s.get("status") == "queued" and s["id"] != cur),
+                         key=lambda s: (self._prio(s["id"]), float(s.get("created") or 0)))
+        for i, s in enumerate(waiting, 1):
+            s["queue_pos"] = i
+            if cur_s: s["waiting_for"] = {"id": cur, "title": cur_s.get("title") or cur}
         # newest first by when the job was made (a hand-named folder like 20261027_nea_dixon sorts wrong by name)
         return sorted(out, key=lambda s: (float(s.get("created") or 0), s["id"]), reverse=True)
 
