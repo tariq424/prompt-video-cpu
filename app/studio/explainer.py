@@ -267,7 +267,10 @@ def render(job, plan, cfg, meta, log, stop=lambda: False, out_name=None):
     final = o / (out_name or f"{slug}_explainer_1080p.mp4"); tmp = o / "_explainer_rendering.mp4"
     cmd = [short._npx(), "remotion", "render", "src/Root.tsx", "Teaser", str(tmp), f"--public-dir={job / 'build' / 'public'}",
            f"--props={_render_props(job, cfg, log, stop)}", *short.render_flags(cfg, log, job),
-           "--jpeg-quality=100", "--crf=16", "--log=info", f"--gl={short._gl(cfg)}"]
+           # owner 2026-12-02 (assembly speed): JPEG 90 + x264 veryfast measured 16% faster than JPEG 100 + medium on the
+           # same 600 frames (126 s -> 106 s); 6 workers instead of 4 gained nothing (108 s)
+           f"--jpeg-quality={int(cfg.get('remotion_jpeg_quality', 90))}", f"--x264-preset={cfg.get('remotion_x264_preset', 'veryfast')}",
+           "--crf=16", "--log=info", f"--gl={short._gl(cfg)}"]
     log(f"Rendering the explainer with Remotion ({total / 60:.1f} min of video)...")
     t_render = time.time()
     k = parallel_parts(cfg, total)

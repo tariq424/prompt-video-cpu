@@ -397,3 +397,106 @@ def render_plate(cfg, image, out_mp4, width=1920, height=1080, duration=6.0, mov
                 if f: f.unlink(missing_ok=True)
             except OSError:
                 pass
+
+
+def sentences(text):
+    """The narration split into sentences (a very short one joins the next)."""
+    import re as _re
+    parts = [p.strip() for p in _re.split(r"(?<=[.!?])\s+", str(text or "").strip()) if p.strip()]
+    out = []
+    for p in parts:
+        if out and len(out[-1].split()) < 5:
+            out[-1] = out[-1] + " " + p
+        else:
+            out.append(p)
+    return out
+
+
+def timed_sentences(text, total):
+    """[(sentence, start, end)] spread over `total` seconds by word count (speech runs at an even pace)."""
+    ss = sentences(text)
+    words = [max(1, len(s.split())) for s in ss]
+    acc, out = 0, []
+    for s, w in zip(ss, words):
+        a = total * acc / sum(words); acc += w
+        out.append((s, round(a, 3), round(total * acc / sum(words), 3)))
+    return out
+
+
+def render_sequence(cfg, parts, out_mp4, width=1920, height=1080, look=None, title="", kicker="", log=print, slot="sequence",
+                    context="", plate=None, plate_kind=None, backdrop=None, scenes=None):
+    """Owner 2026-12-02: "scene per sentence". parts = [(sentence, start, end)]. The AI writes one 3D scene for EACH sentence
+    (its own objects, layout and camera); the atlas player shows each while its sentence is spoken, in ONE render (one video,
+    nothing stitched). look: one of scene_beats.LOOKS for every scene, else the AI's choice for the first one, kept after.
+    scenes: already-written scene dicts to reuse (the same scenes in several looks). -> (out_mp4 or None, scenes)."""
+    from . import scene_beats
+    from .llm import LLM
+    t0 = time.time(); gens = []; tmp = []
+    try:
+        node = shutil.which("node")
+        if not node or not (KIT / "tools" / "render.mjs").exists():
+            log(f"  {slot}: STAGE kit unavailable (Node or the kit is missing)"); return None, scenes
+        portrait = int(height) > int(width)
+        if scenes is None:
+            scenes, last = [], ""
+            with LLM(cfg, log) as llm:
+                for k, (text, a, b) in enumerate(parts):
+                    dur = max(3.0, b - a)
+                    user = (f"Visual idea: show exactly what this sentence describes, as a 3D scene: {text}\n"
+                            f"Narration heard over it: {text}\nThe whole narration (context only): {context[:900]}" + context_block(cfg))
+                    try:
+                        raw = parse_json(llm.chat(scene_beats.system(dur, portrait, last), user, max_tokens=1600))
+                        sc = scene_beats.clean(raw, dur, text, portrait)
+                    except Exception as e:
+                        log(f"  {slot}: sentence {k + 1} has no scene ({' '.join(str(e).split())[:100]}); the one before holds")
+                        sc = None
+                    scenes.append(sc); last = (sc or {}).get("look", last)
+                    if sc: log(f"  {slot}: sentence {k + 1}: " + ", ".join(o["kind"] + (f" ({o['label']})" if o.get("label") else "") for o in sc["objects"]))
+        # a sentence with no scene keeps the previous scene on screen longer
+        keep = [(sc, a, b) for sc, (_, a, b) in zip(scenes, parts)]
+        merged = []
+        for sc, a, b in keep:
+            if sc is None and merged: merged[-1] = (merged[-1][0], merged[-1][1], b)
+            elif sc is not None: merged.append((sc, a, b))
+        if not merged:
+            raise RuntimeError("no sentence got a scene")
+        merged[0] = (merged[0][0], 0.0, merged[0][2])
+        key = hashlib.sha256(json.dumps([merged, look, title, kicker, width, height, str(plate or ""), str(backdrop or "")], sort_keys=True, default=str).encode()).hexdigest()[:12]
+        slug = f"_seq_{key}"
+        first_look = look if look in scene_beats.LOOKS else merged[0][0].get("look")
+        photo = back = None
+        if plate and Path(plate).is_file():
+            psrc, pasp, pp = _plate_file(plate, key); tmp.append(pp); photo = {"src": psrc, "aspect": pasp, "kind": plate_kind or "character"}
+        if backdrop and Path(backdrop).is_file():
+            bsrc, basp, bp = _plate_file(backdrop, key + "_bg"); tmp.append(bp); back = {"src": bsrc, "aspect": basp}
+        tpl = (KIT / "templates" / "scene-atlas.js").read_text(encoding="utf-8")
+        src, seq = [], []
+        for i, (sc, a, b) in enumerate(merged):
+            c = json.loads(json.dumps(sc))
+            c.update(name=f"{slug}_{i}", duration=round(b - a, 3), width=int(width), height=int(height), look=first_look)
+            if title or kicker: c.update(title=title, kicker=kicker)
+            objs = list(c.get("objects") or [])
+            if photo: c["photo"] = photo; objs = [{"kind": "photo", "at": [-0.75, -0.3], "motion": "rise"}] + objs[:6]
+            if back: c["backdrop"] = back; objs = [{"kind": "backdrop", "at": [0, -1], "motion": "fade"}] + objs[:7]
+            c["objects"] = objs
+            src.append("window.STAGE_CONTENT = " + json.dumps(c, ensure_ascii=False) + ";\n" + tpl)
+            seq.append({"start": round(a, 3), "end": round(b, 3)})
+        src.append("window.STAGE_SEQUENCE = " + json.dumps(seq) + ";")
+        gen = KIT / "atlas" / "styles" / f"{slug}.js"; gens.append(gen)
+        gen.write_text("\n".join(src), encoding="utf-8")
+        out_mp4 = Path(out_mp4)
+        r = subprocess.run([node, "tools/render.mjs", "--page", "atlas/player.html", "--w", str(int(width)), "--h", str(int(height)),
+                            "--style", slug, "--video", str(out_mp4.resolve()), "--samples", str(int(cfg.get("stage_samples", 24)))],
+                           cwd=str(KIT), capture_output=True, text=True, timeout=int(cfg.get("stage_sequence_timeout_s", 1800)))
+        if r.returncode != 0 or not out_mp4.exists():
+            raise RuntimeError("render failed: " + " ".join(((r.stdout or "") + (r.stderr or "")).split()[-30:])[:240])
+        log(f"  {slot}: STAGE sequence ({first_look} look, {len(merged)} scene(s)) rendered in {time.time() - t0:.0f}s")
+        return out_mp4, scenes
+    except subprocess.TimeoutExpired:
+        log(f"  {slot}: STAGE sequence timed out after {int(time.time() - t0)}s"); return None, scenes
+    except Exception as e:
+        log(f"  {slot}: STAGE sequence failed ({type(e).__name__}: {' '.join(str(e).split())[:200]})"); return None, scenes
+    finally:
+        for f in gens + tmp:
+            try: f.unlink(missing_ok=True)
+            except OSError: pass

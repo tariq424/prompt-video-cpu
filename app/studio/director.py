@@ -372,6 +372,10 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                         return "fired", why, {"clip": str(clip), "_ctx": ctx}
                 return rung_walk.production_attempt(name, ctx)
             names = ["source"] + rung_walk.walk_names(vo)
+            if ent and ent["kind"] == "character" and loc and "blender" in names and cfg.get("stage_bible_scenes", True):
+                # owner 2026-12-02: "map his bible picture onto a 3D panel, but build actual 3D server racks behind him": a line
+                # about a bible person in a bible place is a STAGE scene first (photo board, the place behind, 3D objects)
+                names.remove("blender"); names.insert(1, "blender")
             if batch_on:
                 # owner 2026-11-30: the cheap pass first (source, the STAGE rung for figures, stock); the beats still without
                 # a picture go to Flow in ONE batch, then walk the rest of the ladder with their Flow picture first

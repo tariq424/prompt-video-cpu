@@ -33,7 +33,7 @@
   const BACK = C.backdrop && C.backdrop.src ? new Image() : null;
   if (BACK) { (window.STAGE_PRELOAD = window.STAGE_PRELOAD || []).push(new Promise((ok) => { BACK.onload = ok; BACK.onerror = ok; })); BACK.src = C.backdrop.src; }
   const SANS = '"Inter", "Segoe UI", sans-serif';
-  const D = Math.max(3, Math.min(12, Number(C.duration) || 6));
+  const D = Math.max(3, Math.min(20, Number(C.duration) || 6));   // a sentence of a sequence may run past 12 s
   const W = Number(C.width) || 1920, H = Number(C.height) || 1080, PORTRAIT = H > W;
   const PAL = { amber: '#ffb52e', blue: '#4f9bff', teal: '#22e0b0', red: '#ff5a4f', green: '#6fe06a', violet: '#a87bff', pink: '#ff7ac8',
                 gold: '#ffd84a', cyan: '#8af3ff', grey: '#b9c2cc', white: '#f4f1ea', orange: '#ff8a3c', navy: '#1b4e9b', ink: '#22262e' };
@@ -314,6 +314,13 @@
         building: (g, o) => { const r = K.rng(3 + OBJ.indexOf(o)); [[-0.09, 0.3], [0.03, 0.42], [0.13, 0.22]].forEach(([x, h], i) => { const b = mesh(new T.BoxGeometry(0.1, h, 0.1), i === 1 ? (o.color || L.base) : 'grey'); b.position.set(x, h / 2, (r() - 0.5) * 0.06); g.add(b); }); return 0.44; },
         person: (g, o) => { const b = mesh(new T.CylinderGeometry(0.035, 0.07, 0.24, 20), o.color || L.base); b.position.y = 0.12; g.add(b); const h = mesh(new T.SphereGeometry(0.055, 24, 16), o.color || L.base); h.position.y = 0.31; g.add(h); return 0.37; },
         phone: (g, o) => { const b = mesh(new T.BoxGeometry(0.15, 0.3, 0.018), 'ink', 'solid'); b.position.y = 0.17; b.rotation.x = -0.2; g.add(b); const f = mesh(new T.BoxGeometry(0.13, 0.26, 0.004), o.color || 'cyan', 'solid'); f.position.set(0, 0.172, 0.012); f.rotation.x = -0.2; g.add(f); return 0.34; },
+        // owner 2026-12-02: "build actual 3D server racks that light up": a row of three racks, their LEDs blinking
+        rack: (g, o) => { const n = 3, leds = [];
+          for (let i = 0; i < n; i++) { const x = (i - (n - 1) / 2) * 0.13, b = mesh(new T.BoxGeometry(0.11, 0.42, 0.14), o.color || 'grey'); b.position.set(x, 0.21, 0); g.add(b);
+            for (let r = 0; r < 9; r++) { const led = new T.Mesh(new T.BoxGeometry(0.07, 0.008, 0.004), new T.MeshBasicMaterial({ color: new T.Color(r % 3 ? '#38d9ff' : '#7dff8a') }));
+              led.position.set(x, 0.05 + r * 0.04, 0.071); led.userData.ph = (i * 9 + r) * 0.37; g.add(led); leds.push(led); } }
+          g.userData.tick = (t) => leds.forEach((l) => { l.visible = Math.sin(t * 5 + l.userData.ph * 7) > -0.3; });
+          return 0.44; },
         box: (g, o) => { const b = mesh(new T.BoxGeometry(0.24, 0.24, 0.24), o.color); b.position.y = 0.12; g.add(b); return 0.26; },
         cylinder: (g, o) => { const b = mesh(new T.CylinderGeometry(0.11, 0.11, 0.3, 40), o.color); b.position.y = 0.15; g.add(b); return 0.32; },
         sphere: (g, o) => { const b = mesh(new T.SphereGeometry(0.15, 40, 28), o.color); b.position.y = 0.16; g.add(b); return 0.32; },

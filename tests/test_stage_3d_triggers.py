@@ -1,0 +1,54 @@
+"""Owner 2026-12-02: STAGE builds 3D for action beats (not only figures), a scene per sentence, and pictures move as Atlas
+plates instead of the CPU depth parallax."""
+import json
+from pathlib import Path
+
+from studio import atlas_beats, rung_walk, stage_rung, scene_beats, camera_moves
+
+
+def test_action_lines_trigger_stage_first():
+    for line in ("The plane took off at dawn.", "Workers are hauling seaweed onto the boat.", "The wings sweep down and forward."):
+        assert atlas_beats.action(line), line
+        assert rung_walk.walk_names(line)[0] == "blender", line
+    assert not atlas_beats.action("Moody's sees a shortfall.")
+
+
+def test_sentences_join_short_ones_and_time_by_words():
+    s = stage_rung.sentences("Birds fly. That is lift and it matters a lot. The tail steers and brakes the bird.")
+    assert s == ["Birds fly. That is lift and it matters a lot.", "The tail steers and brakes the bird."]
+    t = stage_rung.timed_sentences("One two three four five. Six seven eight nine ten.", 10.0)
+    assert t == [("One two three four five.", 0.0, 5.0), ("Six seven eight nine ten.", 5.0, 10.0)]
+
+
+def test_render_sequence_writes_one_style_per_sentence(tmp_path, monkeypatch):
+    seen = {}
+
+    def fake_run(cmd, **kw):
+        slug = cmd[cmd.index("--style") + 1]
+        seen["src"] = (stage_rung.KIT / "atlas" / "styles" / f"{slug}.js").read_text(encoding="utf-8")
+        Path(cmd[cmd.index("--video") + 1]).write_bytes(b"x" * 20000)
+
+        class R: returncode = 0; stdout = ""; stderr = ""
+        return R()
+
+    monkeypatch.setattr(stage_rung.subprocess, "run", fake_run)
+    sc = {"look": "glass", "kicker": "", "title": "", "line": "", "camera": "dolly",
+          "objects": [{"kind": "box", "label": "", "color": "", "at": [0, 0], "size": "m", "enter": 0.3, "motion": "rise"}]}
+    parts = [("A.", 0.0, 4.0), ("B.", 4.0, 9.0), ("C.", 9.0, 12.0)]
+    out, scenes = stage_rung.render_sequence({}, parts, tmp_path / "v.mp4", look="clay", title="CLAY", kicker="STAGE STYLE",
+                                             log=lambda m: None, scenes=[sc, None, sc])
+    assert out and out.exists()
+    src = seen["src"]
+    assert src.count("window.STAGE_CONTENT = ") == 2          # the sentence with no scene keeps the one before on screen
+    seq = json.loads(src.split("window.STAGE_SEQUENCE = ")[1].rstrip(";\n "))
+    assert seq == [{"start": 0.0, "end": 9.0}, {"start": 9.0, "end": 12.0}]
+    assert '"look": "clay"' in src and '"title": "CLAY"' in src
+
+
+def test_rack_is_a_scene_kind():
+    assert "rack" in scene_beats.KINDS
+
+
+def test_subshot_moves_map_to_atlas_moves():
+    for m in camera_moves.ROTATION:
+        assert camera_moves.ATLAS_MOVE.get(m) in stage_rung.PLATE_MOVES, m

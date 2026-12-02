@@ -27,6 +27,7 @@ KINDS = {
     "pin": "a map pin (a place)",
     "tower": "an airport control tower",
     "building": "a block of buildings (a city, a company, an institution)",
+    "rack": "a row of server racks with blinking lights (a data center, computing, cloud, AI)",
     "person": "an abstract figure (a pilot, an official, a passenger); never a face",
     "phone": "a phone (posts, calls, social media)",
     "box": "a box / crate / block", "cylinder": "a drum / tank / column", "sphere": "a ball", "ring": "a turning ring",

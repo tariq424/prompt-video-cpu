@@ -346,3 +346,21 @@ _kind_data = kind
 
 def kind(text):   # noqa: F811  figures first; then growth, spread and bursts
     return _kind_data(text) or ("process" if PROCESS_WORDS.search(text or "") else None)
+
+
+# owner 2026-12-02: "if the beat says 'the plane took off' or 'workers are hauling seaweed', build a 3D representation of that
+# action. Stop waiting for a hard number to trigger 3D." A line that says something physical HAPPENS goes to STAGE first.
+ACTION_WORDS = re.compile(r"\b(fl(y|ies|ew|ying|ight)|took off|takes? off|taking off|land(s|ed|ing)?|soar(s|ed|ing)?|glid(e|es|ed|ing)|"
+                          r"flap(s|ped|ping)?|haul(s|ed|ing)?|carr(y|ies|ied|ying)|lift(s|ed|ing)?|push(es|ed|ing)?|pull(s|ed|ing)?|"
+                          r"pour(s|ed|ing)?|flow(s|ed|ing)?|launch(es|ed|ing)?|crash(es|ed|ing)?|collaps(e|es|ed|ing)|sink(s|ing)?|sank|"
+                          r"float(s|ed|ing)?|spin(s|ning)?|turn(s|ed|ing)?|rotat(e|es|ed|ing)|swing(s|ing)?|drill(s|ed|ing)?|"
+                          r"dig(s|ging)?|cut(s|ting)?|build(s|ing)?|built|assembl(e|es|ed|ing)|stack(s|ed|ing)?|load(s|ed|ing)?|"
+                          r"ship(s|ped|ping)?|driv(e|es|ing)|drove|sail(s|ed|ing)?|climb(s|ed|ing)?|fall(s|ing)?|fell|rise(s)?|rising|rose|"
+                          r"sweep(s|ing)?|swept|twist(s|ed|ing)?|stall(s|ed|ing)?|steer(s|ed|ing)?|brak(e|es|ed|ing)|circl(e|es|ed|ing)|"
+                          r"plug(s|ged|ging)?|wir(e|es|ed|ing)|cool(s|ed|ing)?|burn(s|ed|ing)?|melt(s|ed|ing)?|grow(s|ing)?|grew|"
+                          r"harvest(s|ed|ing)?|plant(s|ed|ing)?|pump(s|ed|ing)?|march(es|ed|ing)?|run(s|ning)?|ran)\b", re.I)
+
+
+def action(text):
+    """True when the line says something physical happens (a 3D scene can show it)."""
+    return bool(ACTION_WORDS.search(text or ""))

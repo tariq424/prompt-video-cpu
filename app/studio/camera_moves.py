@@ -27,7 +27,7 @@ FPS = 30
 XF = 14                      # dissolve frames (0.47 s at 30 fps)
 TAIL = 0.5                   # seconds a framed shot keeps playing under the next one (>= the dissolve)
 DEFAULT_FOCUS = (0.5, 0.45)
-VERSION = 3                  # bump to invalidate cached renders when the maths changes (3: depth parallax, continuous paths)
+VERSION = 4                  # 4: sub-shots are Atlas plates; bump to invalidate cached renders when the maths changes (3: depth parallax, continuous paths)
 
 # (start width, end width) of the window as a fraction of the full frame; path type. Owner-approved values (spec 2.2).
 MOVES = {
@@ -659,10 +659,15 @@ def framed_copy(data, root, cfg, log=print, stop=lambda: False, roots=None):
         mine.add(j[2]); todo.append(j)
     if todo:
         n = max(1, min(int(cfg.get("camera_moves_workers", 0) or 0) or max(2, (os.cpu_count() or 4) // 4), 8, len(todo)))
+        if cfg.get("atlas_subshots", True): n = min(n, 3)   # each Atlas shot is a headless Chrome on the GPU
         log(f"Camera moves: rendering {len(todo)} framed still shot(s) at {W}x{H}, {n} at a time ({len(set(j[2] for j in jobs)) - len(todo)} cached)")
         errs, lock = [], threading.Lock()
+        atlas = cfg.get("atlas_subshots", True)
         def one(j):
             if stop(): return
+            # owner 2026-12-02: "no flat parallax" - each sub-shot is the picture on a plane in 3D under an Atlas camera move;
+            # the CPU depth-warp path is the fallback when Atlas can't render
+            if atlas and j[1][0][0] != "whole" and _atlas_shot(cfg, j, W, H): return
             try: render_path(j[0], j[1], j[2], focus=j[3], size=(W, H), box=j[4])
             except Exception as e:
                 with lock: errs.append(str(e)[:160])
@@ -694,6 +699,28 @@ def framed_copy(data, root, cfg, log=print, stop=lambda: False, roots=None):
 def _at(lst, item):
     """The index of this very object in lst (list.index compares by value, and two shots can be equal)."""
     return next(i for i, x in enumerate(lst) if x is item)
+
+
+ATLAS_MOVE = {"dolly": "dolly", "wide": "dolly", "close": "dolly", "push": "dolly", "pull": "dolly", "hold": "dolly", "zoom-in": "dolly",
+              "zoom-out": "dolly", "pan-lr": "pan", "pan-rl": "pan", "tilt-down": "crane", "crane-down": "crane", "pedestal-up": "crane",
+              "low-angle": "crane", "overhead": "crane", "orbit-l": "orbit", "orbit-r": "orbit", "spin": "orbit", "hero": "orbit"}
+
+
+def _atlas_shot(cfg, j, W, H):
+    """One sub-shot as an Atlas plate: (img, path, out, focus, box). -> True when rendered."""
+    import cv2
+    from . import stage_rung
+    out = Path(j[2]); out.parent.mkdir(parents=True, exist_ok=True)
+    secs = sum(float(d) for _, d in j[1])
+    still = out.with_suffix(".src.jpg")
+    try:
+        cv2.imwrite(str(still), j[0], [cv2.IMWRITE_JPEG_QUALITY, 93])
+        clip = stage_rung.render_plate(cfg, still, out, W, H, max(1.0, secs), ATLAS_MOVE.get(j[1][0][0]), lambda m: None, slot=out.stem)
+        return bool(clip) and out.exists() and out.stat().st_size > 1000
+    except Exception:
+        return False
+    finally:
+        still.unlink(missing_ok=True)
 
 
 def render_props(pub, cfg, log=print, stop=lambda: False):

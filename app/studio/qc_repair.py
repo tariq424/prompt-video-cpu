@@ -270,9 +270,10 @@ def _img_rung(ctx, img, tag):
             good, why = clip_ok(ctx["cfg"], clip, ctx["work"], f"{img.stem}_seed")
             if good: return Path(clip), img, f"{tag} -> {rung} (seeded)"
             _log(ctx["log"], f"    seeded {rung} failed the frame check ({why}); the picture keeps its camera move")
-    if str(tag).startswith("Asset Bible") and ctx["cfg"].get("atlas_plate_on", True):
+    if ctx["cfg"].get("atlas_plate_on", True):
         # owner 2026-12-01: the Asset Bible still moves in Atlas (a flat plane under a dolly / pan / crane / orbit, headless
-        # Chrome), not the CPU depth parallax
+        # Chrome), not the CPU depth parallax. Owner 2026-12-02: EVERY picture does (Flow batch, AI images): the depth is real,
+        # the CPU depth parallax below is only the fallback when Atlas can't render
         from . import stage_rung
         clip = stage_rung.render_plate(ctx["cfg"], img, ctx["work"] / f"{img.stem}_{ctx['key']}_plate.mp4", ctx["W"], ctx["H"],
                                        max(3.0, float(ctx["need"] or 6.0)), None, ctx["log"], ctx["key"])

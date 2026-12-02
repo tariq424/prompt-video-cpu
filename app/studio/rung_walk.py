@@ -45,7 +45,7 @@ def walk_names(text=None):
         names.remove("stock"); names.insert(names.index(after) + 1, "stock")
     if text and "blender" in names:
         from . import atlas_beats
-        if atlas_beats.kind(text):
+        if atlas_beats.kind(text) or atlas_beats.action(text):   # figures, and (owner 2026-12-02) physical actions
             names.remove("blender"); names.insert(0, "blender")
     return names
 
