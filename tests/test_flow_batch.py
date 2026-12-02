@@ -66,7 +66,7 @@ def test_the_cheap_pass_runs_first_and_only_the_rest_go_to_flow(tmp_path, monkey
     monkeypatch.setattr(director, "provenance", lambda *a, **k: None)
     monkeypatch.setattr(director, "_long_assets_of", lambda job, v: [])
     monkeypatch.setattr(flow_batch, "enabled", lambda cfg: (True, ""))
-    monkeypatch.setattr(flow_batch, "run", lambda cfg, job, beats, log, stop=None: batched.extend(b["id"] for b in beats) or {"b": tmp_path / "b.jpg"})
+    monkeypatch.setattr(flow_batch, "run", lambda cfg, job, beats, log, stop=None, **k: batched.extend(b["id"] for b in beats) or {"b": tmp_path / "b.jpg"})
     from studio import render
     monkeypatch.setattr(render, "_source_video", lambda job: None)
     plan = {"sections": [{"visuals": [{"id": i, "prompt": f"p {i}", "director": {"vo": f"vo {i}", "role": "context", "source_allowed": False}}

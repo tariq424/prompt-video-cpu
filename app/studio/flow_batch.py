@@ -48,8 +48,10 @@ def switch_off(cfg, why, log):
         f"(delete {_off_file(cfg)} to allow it again)")
 
 
-def run(cfg, job, beats, log, stop=lambda: False, sub="flow_batch"):
-    """beats: [{"id", "prompt", "narration"}] -> {id: Path to its picture}. Never raises."""
+def run(cfg, job, beats, log, stop=lambda: False, sub="flow_batch", project=None, first_n=1):
+    """beats: [{"id", "prompt", "narration", "refs"?}] -> {id: Path to its picture}. Never raises.
+    project: an earlier Flow project to add the scenes to (the Asset Bible's), so a beat's refs ([{"label": "S01",
+    "name": "Steve Eisman"}]) are its pictures as ingredients; first_n: the first scene number after its pictures."""
     on, why = enabled(cfg)
     if not on:
         log(f"Flow batch: skipped ({why})"); return {}
@@ -63,8 +65,11 @@ def run(cfg, job, beats, log, stop=lambda: False, sub="flow_batch"):
         log(f"Flow batch: {len(beats)} picture(s) already made for this job"); return {b["id"]: have[b["id"]] for b in beats}
     for b in beats:   # one scene, one short prompt (the factory's own batches run ~300 characters a scene)
         b["prompt"] = " ".join(str(b.get("prompt") or "").split())[:int(cfg.get("flow_batch_prompt_chars", 800))]
-    (wd / "batch.json").write_text(json.dumps({"title": Path(job).name, "beats": beats, "context": (cfg.get("story_facts") or "")[:1200]},
-                                              indent=1, ensure_ascii=False), encoding="utf-8")
+    batch = {"title": Path(job).name, "beats": beats, "context": (cfg.get("story_facts") or "")[:1200]}
+    if project and any(b.get("refs") for b in beats):
+        batch.update(project=project, first_n=int(first_n))
+        log(f"Flow batch: in the Asset Bible's Flow project, {sum(1 for b in beats if b.get('refs'))} scene(s) using its pictures")
+    (wd / "batch.json").write_text(json.dumps(batch, indent=1, ensure_ascii=False), encoding="utf-8")
     wait = float(cfg.get("flow_batch_wait_min", 15))   # Flydubai redo: 16 of 20 in 7 min; nothing more came after that
     cmd = [cfg.get("flow_batch_python") or "python", "-u", str(DRIVER), str(wd / "batch.json"), str(wd),
            "--factory", str(cfg.get("flow_factory_dir") or r"F:\code\video-flow"), "--wait-min", f"{wait:g}"]

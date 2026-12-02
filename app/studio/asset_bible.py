@@ -95,6 +95,29 @@ def with_look(bible, vo, prompt):
     return out
 
 
+def flow_refs(job, bible):
+    """-> (the Asset Bible's Flow project URL, {entity id: its title there, "S01" ...}) or (None, {}). The bible batch
+    titles its pictures S01, S02 ... in the order it sent them."""
+    wd = Path(job) / "build" / "asset_bible"
+    try:
+        sent = json.loads((wd / "batch.json").read_text(encoding="utf-8"))["beats"]
+        res = json.loads((wd / "result.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError, KeyError):
+        return None, {}
+    have = {e["id"] for e in (bible or {}).get("entities", []) if e.get("file")}
+    labels = {b["id"]: f"S{i:02d}" for i, b in enumerate(sent, 1) if b["id"] in have and b["id"] in (res.get("saved") or [])}
+    return (res.get("project") if labels else None), labels
+
+
+def refs_for(bible, vo, labels):
+    """-> [{"label", "name"}] for the bible pictures this line names (at most two: a person and a place)."""
+    out = []
+    for e in (bible or {}).get("entities", []):
+        if e["id"] in labels and any(_has(vo or "", w) for w in e.get("words", [])):
+            out.append({"label": labels[e["id"]], "name": e.get("name") or e["id"]})
+    return out[:2]
+
+
 def prompt_of(e):
     frame = {"character": "Medium shot, eye level, the person centred and in sharp focus, neutral expression",
              "location": "Wide establishing shot, no people in the foreground",

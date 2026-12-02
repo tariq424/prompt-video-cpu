@@ -387,8 +387,12 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
         # character message and Flow made nothing (seaweed job, 2026-11-30); each scene gets its short written shot
         # owner 2026-12-02: each scene names the Asset Bible person/place it shows, in the bible's own words, so Flow's
         # picture is the same man and the same building, from a new angle (the beat still uses it when the bible still repeats)
+        # test 2026-12-02: the words alone gave Flow's Eisman curly hair and a heavier build than the bible's. The scenes now
+        # go into the bible's own Flow project and name its picture as the ingredient (the factory's REF sheets do the same)
+        project, labels = asset_bible.flow_refs(job, bible)
         flow_pics = flow_batch.run(cfg, job, [{"id": v["id"], "prompt": asset_bible.with_look(bible, vo, story_facts.shot_prompt(cfg, vo, log) or v.get("prompt") or vo),
-                                               "narration": vo} for v, vo, *_ in pending], log, stop)
+                                               "narration": vo, "refs": asset_bible.refs_for(bible, vo, labels)} for v, vo, *_ in pending],
+                                   log, stop, project=project, first_n=len(labels) + 1 if labels else 1)
         order = [v["id"] for sec in plan["sections"] for v in sec.get("visuals", [])]
         bible_shown = {}   # beat id -> the bible entity whose still it shows
         for visual, vo, attempt, rest, ctx in pending:

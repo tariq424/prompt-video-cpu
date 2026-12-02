@@ -31,7 +31,7 @@ def test_one_attempt_per_beat_with_the_seed(tmp_path, monkeypatch):
     calls = _setup(monkeypatch, [False])
     seed = tmp_path / "s.jpg"; seed.write_bytes(b"j")
     assert mr.video_rung({}, tmp_path, {"vo": "x"}, "b1", lambda m: None, image=seed) == (None, None, None)
-    assert len(calls) == 1 and calls[0][0] == "r7" and Path(calls[0][1]) == seed and calls[0][2] == 180
+    assert len(calls) == 1 and calls[0][0] == "r7" and Path(calls[0][1]) == seed and calls[0][2] == 120
 
 
 def test_service_failing_twice_is_skipped_for_the_job(tmp_path, monkeypatch):

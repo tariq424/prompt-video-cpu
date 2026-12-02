@@ -46,6 +46,26 @@ def _rematch(tv, rows, tiles, tries=2):
     return {}
 
 
+def _open_project(fa, tv, page, url):
+    """Reopen an earlier Flow project (the Asset Bible's) so its pictures can be ingredients. -> its URL, or None when it
+    did not open (the batch then starts a new project without ingredients)."""
+    try:
+        fa.goto(page, url)
+        page.wait_for_timeout(6000)
+        if not fa.run_gate(page):
+            raise fa.Blocker("Flow sign-in not confirmed")
+        fa.close_news(page)
+        if "/project/" not in page.url:
+            tv.log(f"Flow: the Asset Bible project did not open (at {page.url}); a new project without its pictures")
+            return None
+        return page.url
+    except fa.Blocker:
+        raise
+    except Exception as e:
+        tv.log(f"Flow: the Asset Bible project did not open ({str(e)[:120]}); a new project without its pictures")
+        return None
+
+
 def main():
     args = sys.argv[1:]
     batch, out = Path(args[0]), Path(args[1])
@@ -60,19 +80,29 @@ def main():
 
     data = json.loads(batch.read_text(encoding="utf-8"))
     beats = data["beats"]
-    rows = [{"n": i, "mode": "still", "prompt": b["prompt"], "narration": b.get("narration") or "", "extras": []}
-            for i, b in enumerate(beats, 1)]
-    todo = [{"asset": b["id"], "n": i, "extra": "", "mode": "still", "prompt": b["prompt"]} for i, b in enumerate(beats, 1)]
+    first = int(data.get("first_n") or 1)   # after the reference pictures already in a reopened project (S01, S02 ...)
+    rows = [{"n": i, "mode": "still", "prompt": b["prompt"], "narration": b.get("narration") or "", "extras": [],
+             "refs": b.get("refs") or []} for i, b in enumerate(beats, first)]
+    todo = [{"asset": b["id"], "n": i, "extra": "", "mode": "still", "prompt": b["prompt"]} for i, b in enumerate(beats, first)]
     code = 0
     pw = ctx = page = None
     try:
         pw, ctx, page = fa.attach_or_launch(onscreen=False, lock_desc="Video Studio flow batch")
-        res["project"] = tv._new_project(page)
-        tv.log(f"Flow project: {res['project']}")
+        res["project"] = _open_project(fa, tv, page, data.get("project")) if data.get("project") else None
+        if res["project"]:
+            tv.log(f"Flow project (reopened, with the Asset Bible pictures): {res['project']}")
+            for r in rows:   # owner 2026-12-02: the bible's own picture is the ingredient, so it is the same man
+                for ref in r["refs"]:
+                    r["prompt"] += (f" Use the reference image titled \"{ref['label']}\" in this project ({ref['name']}) "
+                                    f"as an ingredient so it looks exactly the same.")
+        else:
+            res["project"] = tv._new_project(page)
+            tv.log(f"Flow project: {res['project']}")
         ctx_line = str(data.get("context") or "").strip()   # the story facts, once for the whole message
         msg = tv.SCENE_PREAMBLE + (f"\nEvery scene stays true to these story facts: {ctx_line}" if ctx_line else "") \
             + "\n\n" + tv._scene_lines(rows) \
-            + ("\n\nIMPORTANT: start every item's title with its scene label, exactly S01, S02 ... (for example \"S04 server hall\"). "
+            + (f"\n\nIMPORTANT: start every item's title with its scene label, exactly S{first:02d}, S{first + 1:02d} ... "
+               f"(for example \"S{first:02d} server hall\"). "
                "Untitled or renamed items cannot be used.")   # 2026-12-01: a 9-scene batch came back titled "Man standing in data center"
         before = {x["key"] for x in tv._tiles(page)}
         tv.log(f"Flow message: {len(rows)} scene(s) in one Agent message")
