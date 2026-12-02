@@ -407,7 +407,7 @@ def _rung_blender(ctx):
         sd = _space(ctx, "blender")
         clip = stage_rung.render(ctx["cfg"], ctx["vo"], ctx["vo"], sd / f"{ctx['key']}_stage.mp4", ctx["W"], ctx["H"],
                                  max(3.0, float(ctx["need"] or 3.0)), ctx["log"], ctx["key"], sd,
-                                 plate=ctx.get("seed"), plate_kind=ctx.get("seed_kind"))
+                                 plate=ctx.get("seed"), plate_kind=ctx.get("seed_kind"), backdrop=ctx.get("backdrop"))
         if clip: return _checked(ctx, clip, "STAGE scene")
     return _checked(ctx, clip, "Blender scene") if clip else (None, None, "no complete Blender scene or STAGE scene")
 

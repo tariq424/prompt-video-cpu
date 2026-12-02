@@ -29,6 +29,9 @@
   // owner 2026-12-01: an Asset Bible picture (C.photo) stands in the scene as a lit photo board; loaded before the render
   const PHOTO = C.photo && C.photo.src ? new Image() : null;
   if (PHOTO) { (window.STAGE_PRELOAD = window.STAGE_PRELOAD || []).push(new Promise((ok) => { PHOTO.onload = ok; PHOTO.onerror = ok; })); PHOTO.src = C.photo.src; }
+  // ... and an Asset Bible location (C.backdrop) is the plate behind the whole scene
+  const BACK = C.backdrop && C.backdrop.src ? new Image() : null;
+  if (BACK) { (window.STAGE_PRELOAD = window.STAGE_PRELOAD || []).push(new Promise((ok) => { BACK.onload = ok; BACK.onerror = ok; })); BACK.src = C.backdrop.src; }
   const SANS = '"Inter", "Segoe UI", sans-serif';
   const D = Math.max(3, Math.min(12, Number(C.duration) || 6));
   const W = Number(C.width) || 1920, H = Number(C.height) || 1080, PORTRAIT = H > W;
@@ -251,17 +254,20 @@
         sheet: (u) => [(u[0] - 0.5) * 0.3, 0.05 + u[1] * 0.38, 0],
         ring: (u) => { const a = u[0] * Math.PI * 2; return [Math.cos(a) * 0.18, 0.22 + Math.sin(a) * 0.18, (u[1] - 0.5) * 0.03]; },
       };
+      // an Asset Bible picture on a framed board; a location (back) is the backdrop, set back and large
+      const picBoard = (g, o, img, back) => {
+        if (!img || !img.naturalWidth) return BUILD.box(g, o);
+        const asp = img.naturalWidth / img.naturalHeight;
+        const w = back ? SPREAD * 2.3 : 0.46, h = w / asp, tex = new T.Texture(img); tex.colorSpace = T.SRGBColorSpace; tex.anisotropy = 8; tex.needsUpdate = true;
+        const frame = mesh(new T.BoxGeometry(w + 0.03, h + 0.03, 0.02), 'ink', 'solid'); frame.position.y = h / 2 + (back ? 0 : 0.08); g.add(frame);
+        const face = new T.Mesh(new T.PlaneGeometry(w, h), new T.MeshBasicMaterial({ map: tex, toneMapped: false, color: back ? 0x9a9a9a : 0xffffff })); face.position.set(0, frame.position.y, 0.0115); g.add(face);
+        if (back) { g.userData.absolute = true; g.userData.backdrop = true; g.userData.bw = w; g.userData.bh = h; }   // placed with the camera below
+        else { const leg = mesh(new T.BoxGeometry(0.02, 0.1, 0.02), 'grey', 'solid'); leg.position.y = 0.05; g.add(leg); g.rotation.y = 0.22; }
+        return frame.position.y + h / 2;
+      };
       const BUILD = {
-        photo: (g, o) => {   // the Asset Bible picture on a framed board; a location's board is the backdrop, set back and large
-          if (!PHOTO || !PHOTO.naturalWidth) return BUILD.box(g, o);
-          const asp = PHOTO.naturalWidth / PHOTO.naturalHeight, back = C.photo.kind === 'location';
-          const w = back ? SPREAD * 2.3 : 0.46, h = w / asp, tex = new T.Texture(PHOTO); tex.colorSpace = T.SRGBColorSpace; tex.anisotropy = 8; tex.needsUpdate = true;
-          const frame = mesh(new T.BoxGeometry(w + 0.03, h + 0.03, 0.02), 'ink', 'solid'); frame.position.y = h / 2 + (back ? 0 : 0.08); g.add(frame);
-          const face = new T.Mesh(new T.PlaneGeometry(w, h), new T.MeshBasicMaterial({ map: tex, toneMapped: false })); face.position.set(0, frame.position.y, 0.0115); g.add(face);
-          if (back) { g.userData.absolute = true; g.userData.backdrop = true; g.userData.bw = w; g.userData.bh = h; }   // placed with the camera below
-          else { const leg = mesh(new T.BoxGeometry(0.02, 0.1, 0.02), 'grey', 'solid'); leg.position.y = 0.05; g.add(leg); g.rotation.y = 0.22; }
-          return frame.position.y + h / 2;
-        },
+        photo: (g, o) => picBoard(g, o, PHOTO, C.photo && C.photo.kind === 'location'),
+        backdrop: (g, o) => picBoard(g, o, BACK, true),
         airliner: (g, o) => airliner(g, o.color || 'white'),
         fragments: (g, o) => {
           const n = 150, r = K.rng(11 + OBJ.indexOf(o) * 7), into = SHAPES[o.into] ? o.into : 'sphere', parts = [];

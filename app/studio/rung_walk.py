@@ -242,6 +242,7 @@ def _repair_ctx(ctx):
         "images": ctx.setdefault("images", []),
         "seed": ctx.get("seed"),   # the Asset Bible picture the video rung animates
         "seed_kind": ctx.get("seed_kind"),
+        "backdrop": ctx.get("backdrop"),   # the Asset Bible location behind a STAGE scene
     }
 
 

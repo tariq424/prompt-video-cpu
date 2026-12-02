@@ -58,3 +58,20 @@ def test_match_prefers_the_character():
     assert ab.match(bible, "A new data center opened.")["id"] == "location_dc"
     assert ab.match(bible, "Rates went up.") is None
     assert ab.match(bible, "The eismanite rock") is None   # whole words only
+
+
+def test_a_place_filed_as_an_object_becomes_a_location():
+    beats = [("s1", "The data center draws power."), ("s2", "Another data center opens.")]
+    j = {"entities": [{"kind": "object", "name": "the data center", "words": ["data center"],
+                       "look": "A large industrial building housing servers.", "beats": ["s1", "s2"]}]}
+    out = ab._clean(j, beats, 8)
+    assert out[0]["kind"] == "location" and out[0]["id"] == "location_the_data_center"
+
+
+def test_backdrop_picks_the_location_alongside_the_character():
+    b = {"entities": [{"id": "character_x", "kind": "character", "words": ["eisman"], "file": "a.jpg"},
+                      {"id": "location_dc", "kind": "location", "words": ["data centers"], "file": "b.jpg"}]}
+    vo = "Eisman says data centers are the bubble."
+    assert ab.match(b, vo)["id"] == "character_x"
+    assert ab.backdrop(b, vo)["id"] == "location_dc"
+    assert ab.backdrop(b, "Eisman alone.") is None

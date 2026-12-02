@@ -193,9 +193,13 @@ def _blank(img_or_mp4, ffmpeg="ffmpeg"):
         return False
 
 
-def render(cfg, prompt, narration, out_mp4, width=1920, height=1080, duration=6.0, log=print, slot="beat", work=None, plate=None, plate_kind=None):
+def render(cfg, prompt, narration, out_mp4, width=1920, height=1080, duration=6.0, log=print, slot="beat", work=None, plate=None, plate_kind=None, backdrop=None):
     """-> out_mp4 (Path) or None. Never raises."""
-    t0 = time.time(); failed = None; gen = None; plate_path = None
+    t0 = time.time(); failed = None; gen = None; plate_path = back_path = None
+    if plate_kind == "location":   # a place is the backdrop, never a board in the scene
+        backdrop, plate, plate_kind = backdrop or plate, None, None
+    if backdrop and plate and Path(backdrop).resolve() == Path(plate).resolve():
+        backdrop = None
     try:
         if not cfg.get("stage_on", True):
             return None
@@ -206,7 +210,7 @@ def render(cfg, prompt, narration, out_mp4, width=1920, height=1080, duration=6.
         from . import flight_path   # a flight's descent: the chart of its published readings, no AI writing (owner, 2026-11-29)
         profile = flight_path.profile_for(f"{prompt}\n{narration}")
         style = pick_style(f"{prompt}\n{narration}", cfg); tpl = "profile-beat" if profile else template_for(style)
-        key = hashlib.sha256(json.dumps([tpl, prompt, narration, width, height, duration, str(plate or "")], sort_keys=True).encode()).hexdigest()[:12]
+        key = hashlib.sha256(json.dumps([tpl, prompt, narration, width, height, duration, str(plate or ""), str(backdrop or "")], sort_keys=True).encode()).hexdigest()[:12]
         wd = Path(work or Path(out_mp4).parent) / "stage"; wd.mkdir(parents=True, exist_ok=True)
         out_mp4 = Path(out_mp4)
         if out_mp4.exists() and out_mp4.stat().st_size > 10000:
@@ -272,12 +276,17 @@ def render(cfg, prompt, narration, out_mp4, width=1920, height=1080, duration=6.
             # renders on the atlas runtime (templates/scene-atlas.js); the STAGE-runtime scene-beat.js stays as the fallback
             content.update(name=slug, duration=duration, width=int(width), height=int(height))
             if plate and Path(plate).is_file() and cfg.get("atlas_bible_photo", True):
-                # owner 2026-12-01: the beat's Asset Bible picture stands in the scene (a location as the backdrop board)
+                # owner 2026-12-01: the beat's Asset Bible character/object stands in the scene as a lit photo board
                 psrc, pasp, plate_path = _plate_file(plate, key)
                 content["photo"] = {"src": psrc, "aspect": pasp, "kind": plate_kind or "character"}
-                spot = [0, -1] if plate_kind == "location" else [-0.75, -0.3]
-                content["objects"] = [{"kind": "photo", "at": spot, "motion": "fade" if plate_kind == "location" else "rise"}] + list(content.get("objects") or [])[:6]
+                content["objects"] = [{"kind": "photo", "at": [-0.75, -0.3], "motion": "rise"}] + list(content.get("objects") or [])[:6]
                 log(f"  {slot}: Asset Bible picture in the scene ({plate_kind or 'character'})")
+            if backdrop and Path(backdrop).is_file() and cfg.get("atlas_bible_photo", True):
+                # ... and the Asset Bible location stands behind the whole scene as the backdrop plate
+                bsrc, basp, back_path = _plate_file(backdrop, key + "_bg")
+                content["backdrop"] = {"src": bsrc, "aspect": basp}
+                content["objects"] = [{"kind": "backdrop", "at": [0, -1], "motion": "fade"}] + list(content.get("objects") or [])[:7]
+                log(f"  {slot}: Asset Bible location behind the scene (backdrop plate)")
             src = "window.STAGE_CONTENT = " + json.dumps(content, ensure_ascii=False) + ";\n" + (KIT / "templates" / "scene-atlas.js").read_text(encoding="utf-8")
             gen = KIT / "atlas" / "styles" / f"{slug}.js"
             page = ["--page", "atlas/player.html", "--w", str(int(width)), "--h", str(int(height))]
@@ -295,6 +304,12 @@ def render(cfg, prompt, narration, out_mp4, width=1920, height=1080, duration=6.
             r = subprocess.run([node, "tools/render.mjs", *page, "--style", slug, "--stills", f"{duration * 0.5:.2f},{duration - 0.3:.2f}",
                                 "--out", str(sd)], cwd=str(KIT), capture_output=True, text=True, timeout=min(180, timeout))
             stills = sorted(sd.glob("*.jpg")) if sd.exists() else []
+            if (r.returncode != 0 or len(stills) < 2) and not (r.stdout or "").strip() and not (r.stderr or "").strip():
+                log(f"  {slot}: the STAGE renderer quit with no output; one retry")   # a clash with a render still shutting down
+                time.sleep(3)
+                r = subprocess.run([node, "tools/render.mjs", *page, "--style", slug, "--stills", f"{duration * 0.5:.2f},{duration - 0.3:.2f}",
+                                    "--out", str(sd)], cwd=str(KIT), capture_output=True, text=True, timeout=min(180, timeout))
+                stills = sorted(sd.glob("*.jpg")) if sd.exists() else []
             if r.returncode != 0 or len(stills) < 2:
                 raise RuntimeError("stills failed: " + " ".join(((r.stdout or "") + (r.stderr or "")).split()[-30:])[:240])
             if any(_blank(p) for p in stills):
@@ -321,8 +336,8 @@ def render(cfg, prompt, narration, out_mp4, width=1920, height=1080, duration=6.
     finally:
         if gen is not None:
             gen.unlink(missing_ok=True)
-        if plate_path is not None:
-            plate_path.unlink(missing_ok=True)
+        for pp in (plate_path, back_path):
+            if pp is not None: pp.unlink(missing_ok=True)
     try:
         Path(out_mp4).unlink(missing_ok=True)
         if failed is not None:

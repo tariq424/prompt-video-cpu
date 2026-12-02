@@ -16,6 +16,10 @@ import shutil
 from pathlib import Path
 
 KINDS = ("character", "location", "object")
+# the words that make an "object" a place: it is then a location (a backdrop), not a board in the scene
+PLACE = re.compile(r"\b(data cent(?:er|re)s?|building|facility|facilities|factory|plant|campus|warehouse|office|headquarters|"
+                   r"site|city|town|street|port|airport|station|mine|refinery|farm|hospital|school|prison|stadium|mall|"
+                   r"skyline|district|neighbou?rhood|village|harbou?r|base|fab)\b", re.I)
 
 ASK = """Below is the full narration of a video, beat by beat, and its fact sheet.
 List the RECURRING visual entities: the characters (people), locations and specific objects that the narration refers to
@@ -23,7 +27,8 @@ in TWO OR MORE beats and that a viewer should recognise as the same one each tim
 (the economy, AI in general), companies as such (a logo is not an entity) and anything shown only once.
 
 For each give:
-- "kind": "character" | "location" | "object"
+- "kind": "character" | "location" | "object" (a building, facility, site, city or any place is a LOCATION: "the data center",
+  "the factory", "Wall Street"; an object is a thing you could hold or park: a chip, a car, a document)
 - "name": what the narration calls it ("Steve Eisman", "the data center")
 - "words": the words or short phrases in the narration that refer to it, lower case (names, surnames, roles, pronoun-free
   aliases such as "eisman", "the investor"); each must actually occur in the narration
@@ -64,6 +69,7 @@ def _clean(j, beats, n):
         look = " ".join(str(e.get("look") or "").split())[:300]
         words = [w for w in (" ".join(str(x).lower().split()) for x in e.get("words") or []) if len(w) >= 3 and w in text]
         if kind not in KINDS or not name or not look or not words: continue
+        if kind == "object" and PLACE.search(name): kind = "location"   # test 2026-12-01: "the data center" came back an object
         hit = [b for b, vo in beats if any(_has(vo, w) for w in words)]
         if len(hit) < 2: continue   # recurring only
         sid = f"{kind}_{slug(name)}"
@@ -151,4 +157,14 @@ def match(bible, vo):
         if not k: continue
         rank = (e["kind"] == "character", k)
         if best is None or rank > best[0]: best = (rank, e)
+    return best[1] if best else None
+
+
+def backdrop(bible, vo):
+    """-> the LOCATION this line names (most mentions), or None. Shown behind a STAGE scene while a character stands in it."""
+    best = None
+    for e in (bible or {}).get("entities", []):
+        if e.get("kind") != "location": continue
+        k = sum(1 for w in e.get("words", []) if _has(vo or "", w))
+        if k and (best is None or k > best[0]): best = (k, e)
     return best[1] if best else None
