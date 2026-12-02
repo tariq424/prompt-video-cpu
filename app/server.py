@@ -13,6 +13,13 @@ app = Flask(__name__, static_folder="static"); studio = Studio(port=VS_PORT)
 @app.get("/")
 def index(): return send_from_directory(app.static_folder, "index.html")
 
+# owner 2026-12-02: a tab opened before an update kept the old page (which dropped a job sent during a render). The page
+# asks for this version every few seconds and reloads itself when it changes.
+PAGE_VERSION = str(int(max(f.stat().st_mtime for f in Path(app.static_folder).glob("*.*"))))
+
+@app.get("/api/version")
+def page_version(): return jsonify(version=PAGE_VERSION)
+
 @app.get("/api/settings")
 def get_settings(): return jsonify(config.public())
 @app.post("/api/settings")
