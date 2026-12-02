@@ -330,8 +330,11 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
             ctx["render_unreal"] = lambda c: template_clip(c, "unreal")
             ent = asset_bible.match(bible, vo)
             if ent: ctx["seed"], ctx["seed_kind"] = str(job / ent["file"]), ent["kind"]   # video seed + Atlas photo board
-            loc = asset_bible.backdrop(bible, vo)
-            if loc: ctx["backdrop"] = str(job / loc["file"])   # the place stands behind the STAGE scene
+            # the place stands behind the STAGE scene: the one this line names, else the one its section names, else the
+            # video's main place (test 2026-12-02: "a single one costs ten billion" and the Moody's line never said "data
+            # center", so their STAGE scenes had no backdrop)
+            loc = asset_bible.backdrop(bible, vo) or asset_bible.backdrop(bible, section.get("vo")) or asset_bible.main_location(bible)
+            if loc: ctx["backdrop"] = str(job / loc["file"])
             def attempt(name, visual=visual, bid=bid, vo=vo, work=work, ctx=ctx):   # bound now: pass 2 calls it later
                 if name == "source":
                     if not visual["director"]["source_allowed"]:

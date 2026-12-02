@@ -90,3 +90,10 @@ def test_bare_small_words_and_spoken_years_are_not_figures():
               "Eisman says watch the gap between AI capital spending and actual customer revenue."):
         assert ab.kind(t) is None, t
     assert ab.spelled_as_digits("in nineteen eighty-four") == "in 1984"
+
+
+def test_one_scaled_figure_is_a_figure_beat():
+    # test 2026-12-02: one money figure and no data word in that half of the line missed STAGE
+    assert ab.kind("even open. Big tech plans roughly four hundred billion dollars on AI buildings this year.") == "data"
+    assert ab.kind("It rose to forty percent.") == "data" and ab.kind("It cost $72.") == "data"
+    assert ab.kind("He waited 3 hours.") is None

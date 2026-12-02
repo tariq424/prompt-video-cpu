@@ -111,9 +111,12 @@ def numbers(text):
 
 
 def kind(text):
-    """'data' when a beat is about figures (two or more values, or one value and a data word), else None."""
+    """'data' when a beat is about figures (two or more values, one value and a data word, or one value with a scale or
+    unit: "400 billion", "40 percent", "$72"), else None. Test 2026-12-02: "four hundred billion dollars on AI buildings"
+    said one figure and no data word in its half of the line, so it missed STAGE."""
     nums = numbers(text)
-    if len(nums) >= 2 or (len(nums) >= 1 and DATA_WORDS.search(text or "")):
+    scaled = any(re.search(r"[%$]|percent|per ?cent|thousand|million|billion|trillion|\bbn\b", n, re.I) for n in nums)
+    if len(nums) >= 2 or (len(nums) >= 1 and (scaled or DATA_WORDS.search(text or ""))):
         return "data"
     return None
 

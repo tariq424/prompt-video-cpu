@@ -75,3 +75,12 @@ def test_backdrop_picks_the_location_alongside_the_character():
     assert ab.match(b, vo)["id"] == "character_x"
     assert ab.backdrop(b, vo)["id"] == "location_dc"
     assert ab.backdrop(b, "Eisman alone.") is None
+
+
+def test_main_location_backs_a_scene_whose_line_names_no_place():
+    bible = {"entities": [{"id": "character_x", "kind": "character", "words": ["eisman"], "beats": ["a", "b", "c", "d"]},
+                          {"id": "location_dc", "kind": "location", "words": ["data center"], "beats": ["a", "b", "c"]},
+                          {"id": "location_ny", "kind": "location", "words": ["new york"], "beats": ["d"]}]}
+    assert ab.backdrop(bible, "Moody's projects a shortfall.") is None
+    assert ab.main_location(bible)["id"] == "location_dc"
+    assert ab.main_location({"entities": bible["entities"][2:]}) is None   # named in one beat only: not the video's place

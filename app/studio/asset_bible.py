@@ -160,6 +160,12 @@ def match(bible, vo):
     return best[1] if best else None
 
 
+def main_location(bible, least=3):
+    """-> the video's main place: the location named in the most beats, when it is named in at least `least` of them."""
+    locs = [e for e in (bible or {}).get("entities", []) if e.get("kind") == "location" and len(e.get("beats") or []) >= least]
+    return max(locs, key=lambda e: len(e.get("beats") or []), default=None)
+
+
 def backdrop(bible, vo):
     """-> the LOCATION this line names (most mentions), or None. Shown behind a STAGE scene while a character stands in it."""
     best = None
