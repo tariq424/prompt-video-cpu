@@ -57,10 +57,11 @@ def test_subshot_moves_map_to_atlas_moves():
 def test_skin_replaces_drawn_standins_and_keeps_two_props():
     sc = {"look": "neon", "objects": [
         {"kind": "extrude", "label": "Wing", "at": [0, 0]}, {"kind": "path", "label": "Airflow", "at": [0.1, 0]},
-        {"kind": "arrow", "label": "Lift", "at": [0.2, 0]}, {"kind": "ring", "label": "x", "at": [0.3, 0]}]}
+        {"kind": "arrow", "label": "Lift", "at": [0.2, 0]}, {"kind": "ring", "label": "x", "at": [0.3, 0]},
+        {"kind": "screen", "label": "Lift", "text": "40%", "at": [0.1, 0]}]}
     c = stage_rung.with_skin(sc, {"name": "wing", "motion": "flap"})
     kinds = [o["kind"] for o in c["objects"]]
-    assert kinds == ["skin", "path", "arrow"]
+    assert kinds == ["skin", "screen"]   # owner 2026-12-02: no arrows, paths or rings beside a Flow subject; a figure stays
     assert c["objects"][0]["enter"] == 0.0 and c["objects"][0]["skin"] == "wing" and c["objects"][0]["motion2"] == "flap"
     assert all(o["label"] == "" for o in c["objects"]) and all(abs(o["at"][0]) >= 0.5 for o in c["objects"][1:])
 
