@@ -607,6 +607,7 @@ def framed_copy(data, root, cfg, log=print, stop=lambda: False, roots=None):
     shots, oshots = _shots(data), _shots(out)
     index = _Index(_job_of(root))
     jobs, k, prev, last_spin = [], 0, None, -1e9
+    originals = {}     # id(new framed shot) -> the shot it replaced, for a render that fails
     drop = []          # sub-shots folded into the path of the picture before them
     last = None        # (beat id, picture src, the job, the output bg) of the last framed still
     for idx, ((b, bg, start, dur), (ob, obg, _, _)) in enumerate(zip(shots, oshots)):
@@ -639,11 +640,12 @@ def framed_copy(data, root, cfg, log=print, stop=lambda: False, roots=None):
         nb = {"type": "video", "src": "", "framed": True, "move": move, "moves": [move], "rate": 1.0, "from": bg.get("from", 0)}
         for x in ("slot", "inset", "tag", "cut"):
             if x in bg: nb[x] = bg[x]
-        ob["bgs"][ob["bgs"].index(obg)] = nb
+        ob["bgs"][_at(ob["bgs"], obg)] = nb
+        originals[id(nb)] = json.loads(json.dumps(bg))
         job = [img, [[move, round(dur, 3)]], None, broot, focus, box, nb]
         jobs.append(job); last = (b["id"], bg.get("src"), job, nb)
         prev = move; k += 1
-    for ob, obg in drop: ob["bgs"].remove(obg)
+    for ob, obg in drop: ob["bgs"].pop(_at(ob["bgs"], obg))
     for j in jobs:   # name each render by its picture + whole path, now that every path is complete
         j[1][-1][1] = round(j[1][-1][1] + TAIL, 3)
         h = hashlib.sha1(j[0].tobytes()[::97] + json.dumps([VERSION, j[1], j[4], j[5], W, H]).encode()).hexdigest()[:16]
@@ -669,10 +671,15 @@ def framed_copy(data, root, cfg, log=print, stop=lambda: False, roots=None):
         if errs: log(f"  camera moves: {len(errs)} shot(s) failed ({errs[0]}); those keep the old motion")
     elif jobs:
         log(f"Camera moves: {len(jobs)} framed still shot(s), all cached")
-    # a shot whose render failed goes back to its old look; then the dissolves: a framed shot fades in over a framed shot
-    for (b, bg, _, _), (ob, obg, _, _) in zip(shots, _shots(out)):
-        if obg.get("framed") and not (Path(roots.get(b["id"], root)) / obg["src"]).exists():
-            ob["bgs"][ob["bgs"].index(obg)] = json.loads(json.dumps(bg))
+    # a shot whose render failed goes back to ITS OWN old look. 2026-12-03 (Lex Fridman job): this loop paired the original
+    # shots with the output's by position, but the output had already lost the sub-shots folded into a camera path, so with 28
+    # failed renders it restored the wrong originals: two shots ran backwards in time, a headline card got a negative length
+    # and the final render died on the same frame three times. Each new shot now remembers its own original.
+    for ob in out.get("beats", []):
+        for i, obg in enumerate(ob.get("bgs", [])):
+            orig = originals.get(id(obg))
+            if orig is not None and obg.get("framed") and not (Path(roots.get(ob.get("id"), root)) / obg["src"]).exists():
+                ob["bgs"][i] = orig
     before = None
     for _, obg, _, _ in _shots(out):
         if obg.get("framed") and before is not None and before.get("framed") and not obg.get("cut"): obg["xf"] = True
@@ -682,6 +689,11 @@ def framed_copy(data, root, cfg, log=print, stop=lambda: False, roots=None):
         try: reframe.apply(out, root, roots, log)
         except Exception as e: log(f"  reframe skipped ({str(e)[:120]})")
     return out
+
+
+def _at(lst, item):
+    """The index of this very object in lst (list.index compares by value, and two shots can be equal)."""
+    return next(i for i, x in enumerate(lst) if x is item)
 
 
 def render_props(pub, cfg, log=print, stop=lambda: False):

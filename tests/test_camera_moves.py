@@ -221,3 +221,24 @@ def test_same_path_twice_renders_once_and_decodes(tmp_path):
     for c in set(calls):
         assert cm._undecodable(c) == ""
     assert not list(tmp_path.rglob("*.part.mp4"))
+
+
+def test_failed_renders_restore_each_shot_in_order(tmp_path, monkeypatch):
+    """2026-12-03 Lex Fridman job: with sub-shots folded into one camera path and the renders failing, the restore paired
+    shots by position and put two shots back in time (a headline got a negative length; the final render died at 0:48)."""
+    _, pub, _ = _job(tmp_path)
+    data = {"audio": "voice.wav", "total": 20.0, "tag": "", "beats": [
+        {"id": "b0", "start": 0.0, "dur": 20.0, "words": [], "graphics": [], "bgs": [
+            {"type": "image", "src": "media/a.jpg", "from": 0.0, "tag": "GENERATED"},
+            {"type": "image", "src": "media/a.jpg", "from": 3.0, "tag": "GENERATED", "cut": True},   # folded into a's path
+            {"type": "image", "src": "media/b.png", "from": 6.0},
+            {"type": "graphic", "g": {"kind": "headline", "text": "X"}, "from": 9.0},
+            {"type": "image", "src": "media/b.png", "from": 12.0, "cut": True},
+            {"type": "graphic", "g": {"kind": "headline", "text": "X"}, "from": 15.0}]}]}
+    def boom(*a, **k): raise RuntimeError("OpenCV assertion")
+    monkeypatch.setattr(cm, "render_path", boom)
+    out = cm.framed_copy(data, pub, {"camera_moves": "framed", "atlas_subshots": False, "reframe": False})
+    froms = [g["from"] for g in out["beats"][0]["bgs"]]
+    assert froms == sorted(froms) and len(set(froms)) == len(froms), froms
+    assert 15.0 in froms and 9.0 in froms                    # nothing after the failed shots was lost
+    assert not any(g.get("framed") for g in out["beats"][0]["bgs"])   # every failed shot is back to its own still
