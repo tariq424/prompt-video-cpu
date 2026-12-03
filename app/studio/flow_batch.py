@@ -65,7 +65,8 @@ def run(cfg, job, beats, log, stop=lambda: False, sub="flow_batch", project=None
         log(f"Flow batch: {len(beats)} picture(s) already made for this job"); return {b["id"]: have[b["id"]] for b in beats}
     for b in beats:   # one scene, one short prompt (the factory's own batches run ~300 characters a scene)
         b["prompt"] = " ".join(str(b.get("prompt") or "").split())[:int(cfg.get("flow_batch_prompt_chars", 800))]
-    batch = {"title": Path(job).name, "beats": beats, "context": (cfg.get("story_facts") or "")[:1200]}
+    batch = {"title": Path(job).name, "beats": beats, "context": (cfg.get("story_facts") or "")[:1200],
+             "first_wait_min": float(cfg.get("flow_batch_first_wait_min", 5))}
     if project and any(b.get("refs") for b in beats):
         batch.update(project=project, first_n=int(first_n))
         log(f"Flow batch: in the Asset Bible's Flow project, {sum(1 for b in beats if b.get('refs'))} scene(s) using its pictures")

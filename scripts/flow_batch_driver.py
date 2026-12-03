@@ -108,7 +108,15 @@ def main():
         before = {x["key"] for x in tv._tiles(page)}
         tv.log(f"Flow message: {len(rows)} scene(s) in one Agent message")
         tv._send(page, msg)
-        got = tv._wait_for(page, before, len(rows), wait_min, msg, False)
+        # profile 2026-12-03: four batches made 0 of 20 pictures and still waited 13-31 min each. Flow's first picture comes
+        # in 1-2 min when it works; nothing after `first_wait` minutes = this batch is not coming, stop now
+        first_wait = float(data.get("first_wait_min") or 5)
+        got = tv._wait_for(page, before, 1, min(first_wait, wait_min), msg, False)
+        if not got:
+            tv.log(f"Flow: nothing in the first {first_wait:g} min; not waiting the rest of the {wait_min:g} min")
+            res["error"] = f"no picture in the first {first_wait:g} min"
+        else:
+            got = tv._wait_for(page, before, len(rows), max(1.0, wait_min - first_wait), msg, False)
         tv.log(f"Flow: {len(got)} of {len(rows)} picture(s) made")
         res["labels"] = [t.get("label", "") for t in got]   # what Flow titled them (for the log)
         matched = tv._match(todo, got)

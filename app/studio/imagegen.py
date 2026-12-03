@@ -683,10 +683,27 @@ def _session_hf(cfg, sec, aspect, out, timeout, log, evidence, extras=()):
 
 
 def _text_prompt(cfg, sec, log, limit=700):
+    """The shot, then the people rule and the story facts, the WHOLE prompt within `limit` characters.
+    Profile 2026-12-03: the shot was cut to `limit` and the tails were added after the cut, so with long story facts every
+    Cloudflare prompt (limit 2048) was refused (78 of 78 in the Eisman job) and each picture fell to ChatGPT: 76 s, not 9 s.
+    Now the facts are capped and the shot gives way, so the tails always fit."""
     from .flow import visual_prompt
     prompt = re.sub(r"(?i)slow (cinematic )?camera move[^.]*\.?", "", sec.get("described_prompt") or visual_prompt(cfg, sec, log))
     from . import people
-    return re.sub(r"\s+", " ", people.scrub(prompt)).strip()[:limit] + people.tail(sec) + _facts()
+    shot = re.sub(r"\s+", " ", people.scrub(prompt)).strip()
+    tail = people.tail(sec) + _fit(_facts(), max(0, limit // 3))
+    room = max(200, limit - len(tail))
+    if len(shot) > room:
+        cut = shot[:room].rsplit(" ", 1)[0]
+        shot = cut.rstrip(" ,;:") + "."
+    return (shot + tail)[:limit]
+
+
+def _fit(text, n):
+    """text cut to n characters at a word boundary (an ellipsis when cut)."""
+    text = str(text or "")
+    if len(text) <= n: return text
+    return text[:max(0, n - 1)].rsplit(" ", 1)[0] + "\u2026"
 
 
 def _session_cloudflare(cfg, sec, aspect, out, timeout, log, evidence, extras=()):
@@ -694,7 +711,7 @@ def _session_cloudflare(cfg, sec, aspect, out, timeout, log, evidence, extras=()
     import requests, base64
     acct, tok = cfg.get("cloudflare_account_id"), cfg.get("cloudflare_api_token")
     if not (acct and tok): raise Skip("Cloudflare account id / API token not set")
-    prompt = _text_prompt(cfg, sec, log, 1800)
+    prompt = _text_prompt(cfg, sec, log, int(cfg.get("cloudflare_prompt_chars", 2000)))   # Cloudflare refuses over 2048
     log(f"  cloudflare: prompt ({len(prompt.split())} words): \"{prompt[:140]}...\"")
     url = f"https://api.cloudflare.com/client/v4/accounts/{acct}/ai/run/{CF_MODEL}"   # square 1024 image; the ladder crops it
     from PIL import Image
