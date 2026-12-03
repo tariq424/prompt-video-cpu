@@ -24,8 +24,18 @@ def _save(path, value):
     config._atomic_write(path, json.dumps(value, indent=2))
 
 
+def _word_edge(vo, i, back):
+    """i moved out to a word boundary (back: toward the start), so a cut never splits a word."""
+    while 0 < i < len(vo) and vo[i - 1].isalnum() and vo[i].isalnum():
+        i += -1 if back else 1
+    return i
+
+
 def split_short(plan):
-    """Separate written asides from proof without rewriting or dropping a narration word."""
+    """Separate written asides from proof without rewriting or dropping a narration word.
+    2026-12-03 (Cybersecurity job): a take matched partway into a word cut that word in two, the word check failed and the
+    WHOLE job stopped at short_script. Cuts now land on word boundaries, and a section that still can't be split cleanly
+    stays one beat; this step never stops a job."""
     result = []
     for section in plan["sections"]:
         vo = section["vo"]
@@ -35,9 +45,11 @@ def split_short(plan):
             text = str(section.get(field) or "").strip()
             start = vo.find(text) if text else -1
             if start >= 0:
-                cuts.update((start, start + len(text)))
-                spans.append((start, start + len(text), role))
+                a, b = _word_edge(vo, start, True), _word_edge(vo, start + len(text), False)
+                cuts.update((a, b))
+                spans.append((a, b, role))
         points = sorted(cuts)
+        pieces = []
         for a, b in zip(points, points[1:]):
             if not vo[a:b].strip():
                 continue
@@ -52,11 +64,16 @@ def split_short(plan):
                     item.pop(field, None)
             if a:
                 item["graphics"] = []  # original word triggers belong to the original beat
-            result.append(item)
+            pieces.append(item)
+        if " ".join(x["vo"] for x in pieces).split() == vo.split():
+            result.extend(pieces)
+        else:   # never rewrite a word: this section stays one beat
+            whole = copy.deepcopy(section); whole["parent_beat"] = section["id"]; whole.pop("source_visual", None)
+            result.append(whole)
     before = " ".join(s["vo"] for s in plan["sections"])
     after = " ".join(s["vo"] for s in result)
     if before.split() != after.split():
-        raise ValueError("Director beat split changed narration")
+        raise ValueError("Director beat split changed narration")   # unreachable: every section is checked above
     for i, section in enumerate(result):
         section["id"] = f"b{i}"
     plan["sections"] = result

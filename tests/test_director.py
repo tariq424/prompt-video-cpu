@@ -140,3 +140,18 @@ def test_long_source_failure_continues_into_generated_rungs(tmp_path, monkeypatc
     assert plan['sections'][1]['visuals'][0]['director_rung'] == 'unreal'
     record = json.loads((tmp_path / 'build/provenance.json').read_text())
     assert record['v0']['rung'] == 'unreal'
+
+
+def test_split_short_never_cuts_a_word_or_stops_the_job():
+    """2026-12-03 Cybersecurity job: a take matched partway into a word stopped the job at short_script."""
+    import copy
+    from studio import director
+    plan = {"sections": [
+        {"id": "b0", "vo": "Anthropic reportedly cracked encryption. Great, now even encryption retires early.",
+         "take": "ypted cracked", "punchline": "now even encryption retires early."},
+        {"id": "b1", "vo": "Patch Tuesday is coming. Nothing says innovator like a referee.",
+         "take": "atch Tuesday is", "punchline": "Nothing says innovator like a referee."}]}
+    before = " ".join(s["vo"] for s in plan["sections"]).split()
+    director.split_short(plan)
+    assert " ".join(s["vo"] for s in plan["sections"]).split() == before
+    assert all(s["id"] == f"b{i}" for i, s in enumerate(plan["sections"]))
