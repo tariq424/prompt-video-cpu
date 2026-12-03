@@ -5,6 +5,18 @@ import requests
 
 APP = Path(__file__).resolve().parent.parent
 
+# owner 2026-12-03: "a '402 Insufficient Balance' error immediately kills the job with a clear error message. It should not
+# retry for 25 minutes." (The Lex Fridman job retried every model call for 25 min until the stall guard stopped it.)
+BILLING = re.compile(r"(Error code: 402|\b402\b.*(balance|billing|payment)|insufficient[ _]balance|billing_error|"
+                     r"insufficient_quota|credit balance is too low|out of credits?)", re.I)
+DEAD_SECS = 300            # after an out-of-credit answer, calls to that provider fail at once (no network) for 5 min
+_dead = {}                 # provider -> (message, time)
+on_out_of_credit = None    # set by the job runner: called once with the message, stops the running job
+
+
+class OutOfCredit(RuntimeError):
+    """The model provider says the account has no credit: never retried; the job stops."""
+
 class LocalServer:
     """Local model via Ollama (http://127.0.0.1:11434). Unloads the model afterwards to free the GPU for WanGP."""
     def __init__(self, cfg, log):
@@ -61,10 +73,28 @@ class LLM:
     def name(self):
         return {"claude": self.cfg["script_model"], "zai": self.cfg["zai_model"], "deepseek": self.cfg["deepseek_model"], "local": self.cfg.get("ollama_model", "qwen3:14b") + " (local)"}[self.provider]
 
+    def _out_of_credit(self, e=None):
+        name = {"deepseek": "DeepSeek", "zai": "z.ai", "claude": "Anthropic"}.get(self.provider, self.provider)
+        msg = (f"{name} is out of credit (HTTP 402 Insufficient Balance). Top up the {name} account, then press Resume; "
+               f"finished work is kept.")
+        first = self.provider not in _dead or time.time() - _dead[self.provider][1] > DEAD_SECS
+        _dead[self.provider] = (msg, time.time())
+        if first:
+            self.log(f"OUT OF CREDIT: {msg}")
+            if on_out_of_credit:
+                try: on_out_of_credit(msg)
+                except Exception: pass
+        return OutOfCredit(msg)
+
     def chat(self, system, user, max_tokens=4000, web=False):
+        d = _dead.get(self.provider)
+        if d and time.time() - d[1] < DEAD_SECS:
+            raise OutOfCredit(d[0])   # known to be out of credit: no call, no wait
         for attempt in range(4):
             try: return self._chat(system, user, max_tokens, web)
             except Exception as e:
+                if BILLING.search(str(e)): raise self._out_of_credit(e)   # never retried
+
                 # a request the API rejects as invalid fails the same way every time: no retries (2026-11-29: a web search
                 # on deepseek-v4-pro was retried 48 times in 21 minutes until the stall guard stopped the job)
                 if attempt == 3 or "invalid_request_error" in str(e): raise

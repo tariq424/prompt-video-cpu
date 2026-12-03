@@ -237,6 +237,8 @@ class Studio:
         threading.Thread(target=self._editor_wait_watcher, daemon=True).start()
         threading.Thread(target=self._slow_job_watcher, daemon=True).start()
         threading.Thread(target=self._worker, daemon=True).start()
+        from . import llm as _llm
+        _llm.on_out_of_credit = self._out_of_credit
         if self.live:   # owner, 2026-11-25: a spinning or hung job is stopped with a written cause, the queue moves on
             from . import stall_guard
             self.guard = stall_guard.Guard(self)
@@ -514,6 +516,15 @@ class Studio:
         if j.state.get("status") in ("running", "queued"): self.stop(jid); return
         j.save(status="stopped", pause=None, pause_req=False); j.log("Aborted"); debug.trace(j.dir, {"ev": "abort"}); debug.render_md(j.dir)
     def stop(self, jid): self.cancel.add(jid); self.job(jid).log("Stop requested")   # hard stop (Abort): interrupts WanGP / Remotion
+
+    def _out_of_credit(self, msg):
+        """The model provider is out of credit: the running job stops now with that message (owner 2026-12-03)."""
+        jid = self.current
+        if not jid: return
+        j = self.job(jid)
+        j.save(error=f"Out of credit: {msg}")
+        j.log(f"STOPPED: {msg}")
+        self.cancel_job(jid)
 
     def cancel_job(self, jid):
         """'Stop video': cancel at the next safe point (before a stage, between AI stills, after a beat - never inside a render or
