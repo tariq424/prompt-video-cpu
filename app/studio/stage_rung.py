@@ -286,7 +286,10 @@ def render(cfg, prompt, narration, out_mp4, width=1920, height=1080, duration=6.
                 if skinned:
                     plate_path = skinned[2]
                     content["skins"] = {"subject": {"src": skinned[0], "aspect": round(skinned[1], 3)}}
-                    content.update(with_skin(content, {"name": "subject", "motion": "sway" if (plate_kind or "character") == "character" else "turn"}))
+                    from . import scene_beats as _sb
+                    kind_ = plate_kind or "character"
+                    mo = "sway" if kind_ == "character" else ("float" if _sb.floats(f"{prompt} {narration}") else "turn")
+                    content.update(with_skin(content, {"name": "subject", "motion": mo}))
                     log(f"  {slot}: Asset Bible picture wrapped on a 3D mesh ({plate_kind or 'character'})")
             if not skinned and plate and Path(plate).is_file() and cfg.get("atlas_bible_photo", True):
                 # owner 2026-12-01: the beat's Asset Bible character/object stands in the scene as a lit photo board
@@ -597,6 +600,7 @@ def skin_for(skins, text, prev=None):
 def with_skin(scene, skin):
     """A scene whose drawn stand-ins give way to the skin (centre, large); at most two simple props stay, unlabelled, aside."""
     c = json.loads(json.dumps(scene))
+    setting = [o for o in c.get("objects") or [] if o.get("kind") in ("water", "walls")]   # the stage itself, not props
     keep = [o for o in c.get("objects") or [] if o.get("kind") in KEEP_WITH_SKIN][:2]
     for i, o in enumerate(keep):
         o["label"] = ""
@@ -606,6 +610,6 @@ def with_skin(scene, skin):
                          "size": "m", "enter": 0.0, "motion": "fade", "motion2": "glide" if skin.get("motion") == "glide" else "flap",
                          "hz": skin.get("hz")}] + keep
         return c
-    c["objects"] = [{"kind": "skin", "skin": skin["name"], "label": "", "color": "", "at": [0.0, 0.0], "size": "l",
-                     "enter": 0.0, "motion": "fade", "motion2": skin.get("motion") or "sway"}] + keep
+    c["objects"] = setting + [{"kind": "skin", "skin": skin["name"], "label": "", "color": "", "at": [0.0, 0.0], "size": "l",
+                               "enter": 0.0, "motion": "fade", "motion2": skin.get("motion") or "sway"}] + keep
     return c

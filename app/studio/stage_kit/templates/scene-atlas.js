@@ -333,10 +333,10 @@
           const asp = Math.max(0.3, sk.aspect), w = Math.min(0.62, 0.42 * asp), h = w / asp, geo = new T.PlaneGeometry(w, h, 48, 12), base = Float32Array.from(geo.attributes.position.array);
           const mt = new T.MeshStandardMaterial({ map: tex, transparent: true, alphaTest: 0.45, side: T.DoubleSide, roughness: 0.65, metalness: 0,
             emissive: new T.Color('#ffffff'), emissiveMap: tex, emissiveIntensity: LOOKNAME === 'neon' || LOOKNAME === 'glass' ? 0.35 : 0.08 });
-          const m = new T.Mesh(geo, mt); m.castShadow = true; m.receiveShadow = false; m.userData.skin = true;
+          const mode0 = o.motion2; const m = new T.Mesh(geo, mt); m.castShadow = true; m.receiveShadow = false; m.userData.skin = true;
           m.customDepthMaterial = new T.MeshDepthMaterial({ map: tex, alphaTest: 0.45, depthPacking: T.RGBADepthPacking });
-          const lift = h / 2 + 0.06; m.position.y = lift; g.add(m);
-          const mode = ['flap', 'beat', 'sway', 'turn'].includes(o.motion2) ? o.motion2 : 'sway', pos = geo.attributes.position;
+          const lift = mode0 === 'float' ? h / 2 - 0.035 : h / 2 + 0.06; m.position.y = lift; g.add(m);   // a ship sits IN the water
+          const mode = ['flap', 'beat', 'sway', 'turn', 'float'].includes(o.motion2) ? o.motion2 : 'sway', pos = geo.attributes.position;
           g.userData.tick = (t) => {
             const fl = Math.sin(t * 5.2), bend = mode === 'flap' ? 0.55 * fl : mode === 'beat' ? 0.42 * fl : 0.18;
             for (let i = 0; i < pos.count; i++) { const x = base[i * 3], y = base[i * 3 + 1], u = (x / w + 0.5);   // 0 at the root, 1 at the tip
@@ -345,7 +345,8 @@
               pos.setXYZ(i, x, y + (mode === 'flap' ? 0.06 * fl * u * h : mode === 'beat' ? 0.05 * fl * e * h : 0), z); }
             pos.needsUpdate = true; geo.computeVertexNormals();
             m.rotation.y = mode === 'turn' ? K.lerp(-0.9, 0.9, K.ease(K.seg(t, 0, D))) : Math.sin(t * 0.55) * (mode === 'flap' ? 0.25 : 0.32);
-            m.rotation.x = mode === 'flap' ? -0.35 : -0.05; m.position.y = lift + (mode === 'flap' || mode === 'beat' ? 0.02 * Math.sin(t * 5.2 + 1) : 0.01 * Math.sin(t * 1.3));
+            m.rotation.x = mode === 'flap' ? -0.35 : -0.05; m.position.y = lift + (mode === 'flap' || mode === 'beat' ? 0.02 * Math.sin(t * 5.2 + 1) : mode === 'float' ? 0.006 * Math.sin(t * 1.2) : 0.01 * Math.sin(t * 1.3));
+            if (mode === 'float') { m.rotation.y = 0.18 * Math.sin(t * 0.3); m.rotation.z = 0.02 * Math.sin(t * 0.9); }
           };
           return h + 0.08; },
         // owner 2026-12-02: "a bird with wings that actually flap independently from the body". One cut-out Flow picture of a
@@ -400,6 +401,34 @@
             bird.rotation.y = turn; bird.rotation.z = (mode === 'glide' ? 0.22 : 0.08) * Math.sin(t * (mode === 'glide' ? 0.35 : 0.5));
           };
           return lift + 0.25; },
+        // owner 2026-12-03: the stage under a ship is WATER (a gently moving surface in the look's own palette), and a canal or
+        // a lock gets its two concrete walls; both are set pieces placed by the studio, not props the layout moves
+        water: (g, o) => { const col = { glass: '#16303c', paper: '#5f97b5', blueprint: '#1d3f8a', clay: '#3fa6ba', neon: '#062a3d', model: '#bcd6df' }[LOOKNAME] || '#4a8fa8';
+          const geo = new T.PlaneGeometry(4.2, 2.6, 90, 50); geo.rotateX(-Math.PI / 2); const base = Float32Array.from(geo.attributes.position.array);
+          const mt = new T.MeshStandardMaterial({ color: col, roughness: LOOKNAME === 'model' ? 0.35 : 0.12, metalness: 0.1, transparent: true, opacity: 0.93,
+            emissive: new T.Color(col), emissiveIntensity: LOOKNAME === 'neon' ? 0.35 : 0.04 });
+          const m = new T.Mesh(geo, mt); m.receiveShadow = true; m.position.y = 0.012; m.userData.plate = true; g.add(m);
+          g.userData.absolute = true; g.userData.setting = true; const pos = geo.attributes.position;
+          g.userData.tick = (t) => { for (let i = 0; i < pos.count; i++) { const x = base[i * 3], z = base[i * 3 + 2];
+            pos.setY(i, 0.006 * Math.sin(x * 9 + t * 1.6) + 0.004 * Math.sin(z * 13 - t * 1.1)); } pos.needsUpdate = true; geo.computeVertexNormals(); };
+          return 0.02; },
+        walls: (g, o) => { const c = LOOKNAME === 'neon' ? '#26323a' : LOOKNAME === 'glass' ? '#3a3f45' : '#b9b4aa';
+          [-0.3, 0.34].forEach((z) => { const w = new T.Mesh(new T.BoxGeometry(2.6, 0.13, 0.06), new T.MeshStandardMaterial({ color: c, roughness: 0.85 }));
+            w.position.set(0, 0.065, z); w.castShadow = true; w.receiveShadow = true; w.userData.plate = true; g.add(w); });
+          g.userData.absolute = true; g.userData.setting = true; return 0.13; },
+        // rain: streaks falling over the object's spot, from a low cloud; the look's own tint
+        rain: (g, o) => { const n = 140, r = K.rng(5), drops = [], col = LOOKNAME === 'neon' ? '#7fdcff' : LOOKNAME === 'glass' ? '#cfe8ff' : '#6aa5d8';
+          const cloud = mesh(new T.SphereGeometry(0.16, 20, 14), o.color || 'grey'); cloud.scale.set(1.8, 0.55, 1); cloud.position.y = 0.62; g.add(cloud);
+          const mt = new T.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.75 });
+          for (let i = 0; i < n; i++) { const d = new T.Mesh(new T.BoxGeometry(0.004, 0.05, 0.004), mt); d.userData.x = (r() - 0.5) * 0.5; d.userData.z = (r() - 0.5) * 0.3; d.userData.p = r(); g.add(d); drops.push(d); }
+          g.userData.tick = (t) => drops.forEach((d) => { const y = 0.58 - (((t * 0.9 + d.userData.p) % 1) * 0.58); d.position.set(d.userData.x, y, d.userData.z); });
+          return 0.7; },
+        // trees: a stand of low-poly trees (a jungle, a forest, a watershed)
+        trees: (g, o) => { const r = K.rng(9);
+          for (let i = 0; i < 9; i++) { const x = (r() - 0.5) * 0.55, z = (r() - 0.5) * 0.3, h = 0.16 + r() * 0.14;
+            const trunk = mesh(new T.CylinderGeometry(0.008, 0.012, h * 0.4, 6), '#6b4a2b'); trunk.position.set(x, h * 0.2, z); g.add(trunk);
+            const crown = mesh(new T.IcosahedronGeometry(h * 0.42, 0), o.color || 'green'); crown.position.set(x, h * 0.55, z); g.add(crown); }
+          return 0.32; },
         box: (g, o) => { const b = mesh(new T.BoxGeometry(0.24, 0.24, 0.24), o.color); b.position.y = 0.12; g.add(b); return 0.26; },
         cylinder: (g, o) => { const b = mesh(new T.CylinderGeometry(0.11, 0.11, 0.3, 40), o.color); b.position.y = 0.15; g.add(b); return 0.32; },
         sphere: (g, o) => { const b = mesh(new T.SphereGeometry(0.15, 40, 28), o.color); b.position.y = 0.16; g.add(b); return 0.32; },
@@ -470,7 +499,7 @@
         // a line or route that crosses the subject moves into the free space beside it (narrowed to fit), never behind it:
         // a glass subject shows what is behind it, and the line then looks as if it ran through the tail
         const xs0 = Math.min(-SPREAD, ...solid.map((s2) => foot(s2).x0)), xs1 = Math.max(SPREAD, ...solid.map((s2) => foot(s2).x1));
-        items.filter((it) => it.g.userData.absolute && !it.g.userData.backdrop).forEach((it) => {
+        items.filter((it) => it.g.userData.absolute && !it.g.userData.backdrop && !it.g.userData.setting).forEach((it) => {
           const f = foot(it);
           if (!(f.x0 < fm.x1 + GAP && f.x1 > fm.x0 - GAP)) return;
           const left = [xs0, fm.x0 - GAP], right = [fm.x1 + GAP, xs1], side = (right[1] - right[0]) >= (left[1] - left[0]) ? right : left;

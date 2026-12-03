@@ -27,6 +27,8 @@ KINDS = {
     "pin": "a map pin (a place)",
     "tower": "an airport control tower",
     "building": "a block of buildings (a city, a company, an institution)",
+    "rain": "rain falling from a low cloud (rain, a storm, a wet season, rainfall feeding something)",
+    "trees": "a stand of trees (a jungle, a forest, a watershed, a park)",
     "rack": "a row of server racks with blinking lights (a data center, computing, cloud, AI)",
     "person": "an abstract figure (a pilot, an official, a passenger); never a face",
     "phone": "a phone (posts, calls, social media)",
@@ -39,6 +41,17 @@ KINDS = {
     "extrude": 'YOUR OWN flat shape with thickness: "points": [[x, y], ...] outline (6-20 points), "depth": 0.02-0.2',
     "lathe": 'YOUR OWN turned shape: "profile": [[radius, height], ...] bottom to top (4-16 points) - a bottle, a rocket, a vase, a bell',
 }
+# owner 2026-12-03 (Panama test): an airliner stood in for "why does the canal run on rain", a cloud of shards for "every crossing
+# depends on rain", and the ship floated over an empty white set. A stand-in only when the line is about it; water under ships.
+AIR = re.compile(r"\b(plane|planes|aircraft|airliner|jet|jets|flight|flights|flying|flew|airport|pilot|pilots|cockpit|aviation|"
+                 r"airline|airlines|takeoff|take off|landing|runway)\b", re.I)
+BREAK = re.compile(r"\b(break|breaks|broke|broken|shatter\w*|explod\w*|explosion|burst\w*|crash\w*|collaps\w*|split\w*|"
+                   r"fragment\w*|pieces|debris|assembl\w*|come together|comes together|built from)\b", re.I)
+WATER = re.compile(r"\b(ship|ships|vessel|vessels|boat|boats|tanker|freighter|cargo ship|canal|canals|lock|locks|harbou?r|"
+                   r"port|river|sea|seas|ocean|oceans|water|waters|ferry|barge|sail\w*|navy|fleet)\b", re.I)
+LOCK = re.compile(r"\b(canal|canals|lock|locks|chamber|chambers|dam|dams)\b", re.I)
+SETTING = ("water", "walls")   # set pieces the studio adds (not the AI's objects)
+
 COLORS = ["amber", "blue", "teal", "red", "green", "violet", "pink", "gold", "cyan", "grey", "white", "orange", "navy", "ink"]
 MOTIONS = ["rise", "drop", "fly", "grow", "fade"]
 CAMERAS = ["dolly", "orbit", "crane", "track"]
@@ -66,6 +79,9 @@ Rules:
   scales for an event). If the story has an aircraft, show an airliner, not another vehicle.
 - Show what the line SAYS HAPPENS: things assembling ("fragments" into the thing), a route or a fall ("path"), a code on a
   "screen", a place ("pin", "tower", "building"), what is known ("check") against what is not ("question").
+- "airliner" ONLY when the line or the story is about aircraft; "fragments" ONLY when something breaks apart or comes
+  together. Never use either as a generic shape.
+- Weather and nature are never drawn shapes: rain is "rain", a jungle or forest is "trees".
 - When no listed kind fits a thing, DRAW it yourself with "extrude" (an outline) or "lathe" (a turned profile).
 - The stage: x from -1 (left) to 1 (right), z from -1 (back) to 1 (front). Spread the objects out; the main one near [0, 0]
   and "l".{' The frame is TALL: keep x between -0.7 and 0.7.' if portrait else ''}
@@ -107,6 +123,10 @@ def clean(content, duration, narration="", portrait=False):
     for i, o in enumerate((c.get("objects") or [])[:6]):
         if not isinstance(o, dict) or o.get("kind") not in KINDS:
             continue   # a thing the template can't draw: dropped, never replaced by a wrong object
+        if o["kind"] == "airliner" and not AIR.search(str(narration)):
+            continue   # a jet in a line that has no aircraft in it
+        if o["kind"] == "fragments" and not (BREAK.search(str(narration)) or (o.get("into") == "airliner" and AIR.search(str(narration)))):
+            continue   # shards where nothing breaks or comes together
         at = o.get("at") if isinstance(o.get("at"), list) and len(o.get("at")) >= 2 else [(-0.8 + i * 0.8), 0]
         row = {"kind": o["kind"], "label": _txt(o.get("label"), 14), "color": o.get("color") if o.get("color") in COLORS else "",
                "at": [round(_num(at[0], -xmax, xmax, 0), 2), round(_num(at[1], -1, 1, 0), 2)],
@@ -142,7 +162,22 @@ def clean(content, duration, narration="", portrait=False):
         out["objects"].append(row)
     if not out["objects"]:
         raise ValueError("no object the scene template can draw")
-    return _fill_frame(out, narration, duration, portrait)
+    return _setting(_fill_frame(out, narration, duration, portrait), narration)
+
+
+def _setting(out, narration):
+    """Water under a scene about ships, canals, rivers or the sea, and lock walls when it is about a canal or a lock."""
+    kinds = {o["kind"] for o in out["objects"]}
+    if WATER.search(str(narration or "")) and "water" not in kinds:
+        out["objects"].insert(0, {"kind": "water", "label": "", "color": "", "at": [0.0, 0.0], "size": "m", "enter": 0.0, "motion": "fade"})
+        if LOCK.search(str(narration or "")) and "walls" not in kinds:
+            out["objects"].insert(1, {"kind": "walls", "label": "", "color": "", "at": [0.0, 0.0], "size": "m", "enter": 0.0, "motion": "fade"})
+    return out
+
+
+def floats(text):
+    """True when a subject in this line belongs on water (a ship floats; it doesn't hover)."""
+    return bool(WATER.search(str(text or "")))
 
 
 def figure_label(narration):
