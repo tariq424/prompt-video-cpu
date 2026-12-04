@@ -1,10 +1,23 @@
 """Single shared visual rung registry for Shorts, explainers, interviews, and QC repair."""
 SHARED_RUNG_NAMES = (
-    "stock", "meta_chain", "ai_image", "chatgpt_chain", "unreal", "blender", "video",
+    "stock", "meta_chain", "ai_image", "chatgpt_chain", "unreal", "blender", "physics_react", "video",
     "cloud", "marble", "local_i2v_own_frame", "wangp", "static_image",
     "studio3d", "physics", "motion", "hyperframes", "threejs", "card",
 )
 TERMINAL_FLOOR = ("illustration", "silhouette", "card")
+
+
+def physics_after_stage(names):
+    """owner 2026-12-04: physics_react sits just below Atlas/STAGE (the blender rung), wherever a walk moves STAGE to."""
+    names = list(names)
+    if "physics_react" in names and "blender" in names:
+        names.remove("physics_react"); names.insert(names.index("blender") + 1, "physics_react")
+    return names
+
+
+def not_here(why):
+    """A gated rung that does not apply to this line (physics_react on a line without real physics): skipped, not failed."""
+    return str(why or "").startswith("not a physics line")
 def build_registry(handlers: dict):
     return [(n, handlers[n]) for n in SHARED_RUNG_NAMES if n in handlers]
 def short_order(own_footage: bool = False):
@@ -40,7 +53,8 @@ def picture_walk(cfg, text, work, job_dir, width, height, secs, log, skip=(), sr
                 if str(e) == "cancelled" or type(e).__name__ == "Paused": raise
                 clip, why = None, f"error: {type(e).__name__}: {str(e)[:120]}"
             return clip, why
-        res, off = rung_guard.run(guard, name, one, lambda r: "fired" if r[0] else "failed", lambda r: r[1], log, "    shared ")
+        res, off = rung_guard.run(guard, name, one, lambda r: "fired" if r[0] else ("skipped" if not_here(r[1]) else "failed"),
+                                  lambda r: r[1], log, "    shared ")
         if off:
             log(f"    shared {name}: skipped: {off}"); continue
         clip, why = res

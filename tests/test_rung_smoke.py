@@ -23,7 +23,8 @@ def test_the_summary_names_every_rung_pass_or_fail():
     assert len(lines) == len(SHARED_RUNG_NAMES) + 1
     assert lines[0].startswith("01  stock") and "FAIL" in lines[0]
     assert "PASS" in lines[ladder_names().index("card")]
-    assert lines[-1] == "1 passed, 17 failed, of 18"
+    n = len(SHARED_RUNG_NAMES)   # 19 with physics_react (owner 2026-12-04)
+    assert lines[-1] == f"1 passed, {n - 1} failed, of {n}"
 
 
 def test_a_failure_card_and_the_summary_are_a_few_seconds(tmp_path):

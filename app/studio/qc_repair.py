@@ -549,10 +549,19 @@ def _rung_threejs(ctx):
     return _checked(ctx, clip, why) if clip else (None, None, why)
 
 
+def _rung_physics_react(ctx):
+    """owner 2026-12-04: real Rapier physics as its own clip, only for a line that literally shows a physical event."""
+    if not ctx["vo"]: return None, None, "no narration for the span"
+    from . import physics_react, rung_walk
+    clip, why = physics_react.make(ctx["cfg"], ctx["vo"], ctx["need"] if ctx["need"] > 0 else 6.0, ctx["W"], ctx["H"], ctx["work"],
+                                   ctx["log"], key=f"phys_{ctx['key']}", picture=rung_walk.physics_picture(ctx))
+    return _checked(ctx, clip, why) if clip else (None, None, why)
+
+
 # One ladder. Order is SHARED_RUNG_NAMES (unreal immediately ahead of blender). Do not keep a second list.
 RUNGS = build_registry({
     "stock": _rung_stock, "meta_chain": _rung_metachain, "ai_image": _rung_aiimage, "chatgpt_chain": _rung_chatgpt,
-    "unreal": _rung_unreal, "blender": _rung_blender, "video": _rung_video, "cloud": _rung_cloud, "marble": _rung_marble,
+    "unreal": _rung_unreal, "blender": _rung_blender, "physics_react": _rung_physics_react, "video": _rung_video, "cloud": _rung_cloud, "marble": _rung_marble,
     "local_i2v_own_frame": _rung_ownframe, "wangp": _rung_wangp, "static_image": _rung_static,
     "studio3d": _rung_studio3d, "physics": _rung_physics, "motion": _rung_motion, "hyperframes": _rung_hyperframes,
     "threejs": _rung_threejs, "card": _rung_card,

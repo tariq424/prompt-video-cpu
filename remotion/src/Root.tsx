@@ -7,6 +7,7 @@ import { ReconBackdrop, Recon } from "./Recon";
 import { Shot } from "./Background";
 import { BeatClip, BeatClipProps } from "./BeatClip";
 import { Diorama, DioramaSpec } from "./Diorama";
+import { PhysicsReact, PhysicsProps } from "./physics/PhysicsReact";
 
 // one background shot on its own (visual-review thumbnails and 2-second previews): props {bg, secs}; --public-dir = the job's short folder
 type ShotProps = { bg: any; secs: number; w?: number; h?: number };
@@ -79,6 +80,19 @@ const Root: React.FC = () => (
     calculateMetadata={async ({ props }) => {
       const p = (props as TeaserProps).beats.length ? (props as TeaserProps) : ((await (await fetch(staticFile("teaser.json"))).json()) as TeaserProps);
       return { durationInFrames: Math.ceil(p.total * FPS), props: p, width: p.w || W, height: p.h || H };
+    }}
+  />
+  <Composition
+    id="PhysicsReact"
+    component={PhysicsReact as React.FC<any>}
+    fps={FPS}
+    width={1920}
+    height={1080}
+    durationInFrames={FPS * 6}
+    defaultProps={{ scene: "shatter", look: "glass", secs: 6 } as PhysicsProps}
+    calculateMetadata={async ({ props }) => {
+      const p = props as PhysicsProps;
+      return { durationInFrames: Math.ceil(p.secs * FPS), width: p.w || 1920, height: p.h || 1080 };
     }}
   />
   </>

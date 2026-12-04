@@ -420,6 +420,7 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                 # owner 2026-12-02: "map his bible picture onto a 3D panel, but build actual 3D server racks behind him": a line
                 # about a bible person in a bible place is a STAGE scene first (photo board, the place behind, 3D objects)
                 names.remove("blender"); names.insert(1, "blender")
+            from .rungs import physics_after_stage; names = physics_after_stage(names)   # physics_react just below STAGE, wherever STAGE went
             if batch_on:
                 # owner 2026-11-30: the cheap pass first (source, the STAGE rung for figures, stock); the beats still without
                 # a picture go to Flow in ONE batch, then walk the rest of the ladder with their Flow picture first

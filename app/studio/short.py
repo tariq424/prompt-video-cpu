@@ -1429,7 +1429,8 @@ def _gl(cfg):
 
 def _ensure_remotion(log):
     rdir = config.ROOT / "remotion"
-    need = [rdir / "node_modules" / "@remotion" / "cli", rdir / "node_modules" / "@remotion" / "three", rdir / "node_modules" / "d3-geo"]
+    need = [rdir / "node_modules" / "@remotion" / "cli", rdir / "node_modules" / "@remotion" / "three", rdir / "node_modules" / "d3-geo",
+            rdir / "node_modules" / "@dimforge" / "rapier3d-compat"]   # the physics_react rung's engine
     if not all(p.exists() for p in need):
         log("Installing the Remotion renderer and its parts (one time)...")
         subprocess.run([shutil.which("npm.cmd") or shutil.which("npm") or "npm", "install", "--no-audit", "--no-fund"], cwd=rdir, check=True, timeout=1800)

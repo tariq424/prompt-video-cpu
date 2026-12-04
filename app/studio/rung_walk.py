@@ -47,7 +47,8 @@ def walk_names(text=None):
         from . import atlas_beats
         if atlas_beats.kind(text) or atlas_beats.action(text):   # figures, and (owner 2026-12-02) physical actions
             names.remove("blender"); names.insert(0, "blender")
-    return names
+    from .rungs import physics_after_stage
+    return physics_after_stage(names)
 
 
 def _stock_after():
@@ -327,8 +328,9 @@ def _fire_picture(ctx, name, clip, img, why):
     from . import rung_guard
     rung_guard.check_live()
     if not clip:
+        from .rungs import not_here
         why = why or "nothing produced"
-        status = "skipped" if OFF_REASON.search(str(why)) else "failed"
+        status = "skipped" if OFF_REASON.search(str(why)) or not_here(why) else "failed"
         return status, why, None
     payload = {"how": why or name, "image": str(img) if img else "", "clip": str(clip), "_ctx": ctx}
     ok, reason = picture_matches(ctx.get("prompt") or "", payload)
@@ -361,6 +363,7 @@ def _switched_off(name, cfg):
         "motion": ("motion_rung", True, "motion graphics are off"),
         "hyperframes": ("hyperframes_on", True, "hyperframes is off"),
         "threejs": ("threejs_on", True, "threejs is off"),
+        "physics_react": ("physics_react_on", True, "physics_react is off"),
     }
     if name == "video" and not cfg.get("meta_video_on", True) and not cfg.get("flow_on", False):
         return "skipped", "no video provider is on"
@@ -368,6 +371,28 @@ def _switched_off(name, cfg):
     if row and not cfg.get(row[0], row[1]):
         return "skipped", row[2]
     return None
+
+
+def physics_picture(ctx):
+    """The Asset Bible picture printed across the physics wall/tower: the beat's object or place, never a person's face
+    (a face smashed to pieces reads as violence, not explanation)."""
+    if ctx.get("seed") and ctx.get("seed_kind") != "character" and Path(str(ctx["seed"])).is_file():
+        return ctx["seed"]
+    return ctx.get("backdrop") if ctx.get("backdrop") and Path(str(ctx["backdrop"])).is_file() else None
+
+
+def physics_attempt(ctx):
+    """physics_react (owner 2026-12-04): a line with real physics -> its own Rapier .mp4, slotted like any clip."""
+    from . import physics_react
+    from .rungs import not_here
+    cfg = ctx.get("cfg") or {}
+    clip, why = physics_react.make(cfg, ctx.get("prompt") or "", float(ctx.get("duration") or 6.0), ctx.get("width", 1920),
+                                   ctx.get("height", 1080), ctx["work"], ctx.get("log") or print,
+                                   key=f"phys_{ctx.get('slot_id') or 'slot'}", picture=physics_picture(ctx))
+    if not clip:
+        return ("skipped" if not_here(why) or OFF_REASON.search(str(why)) else "failed"), why, None
+    _apply_motion(ctx, clip, "GENERATED · PHYSICS")
+    return "fired", why, {"clip": str(clip), "how": why, "_ctx": ctx}
 
 
 def production_attempt(name, ctx):
@@ -414,6 +439,8 @@ def production_attempt(name, ctx):
     if name == "card":
         _apply_card(ctx)
         return "fired", "headline card", {"how": "headline card", "kind": "headline"}
+    if name == "physics_react":
+        return physics_attempt(ctx)
     custom = (ctx.get("handlers") or {}).get(name)
     if custom:
         return custom(ctx)

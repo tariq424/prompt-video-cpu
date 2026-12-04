@@ -16,6 +16,7 @@
     "world-atlas": "2.0.2",
     "@remotion/three": "4.0.531",
     "three": "0.169.0",
-    "@react-three/fiber": "8.17.10"
+    "@react-three/fiber": "8.17.10",
+    "@dimforge/rapier3d-compat": "0.14.0"
   }
 }
