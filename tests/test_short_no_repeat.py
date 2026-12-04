@@ -65,3 +65,32 @@ def test_safety_net_drops_a_repeated_line_but_never_empties_a_beat():
 def test_short_lines_and_cta_are_left_alone():
     plan = {"sections": [{"id": "b0", "vo": "Wow. Follow for more."}, {"id": "b1", "vo": "Wow. Follow for more.", "cta": True}]}
     assert writer.drop_repeated_lines(plan, log=lambda m: None) == 0
+
+
+def test_comment_with_other_quote_style_is_not_spoken_twice():
+    # Iran explainer: comment written with ', narration with a curly apostrophe -> said twice
+    com = "Our take: the panic isn't just rumor, it's official rhetoric, and that's arguably scarier."
+    vo = "Officials warned of strikes. " + com.replace("'", "’")
+    out = writer.order_commentary_beat_joke(vo, com)
+    assert writer._norm(out).count("our take") == 1
+
+
+def test_near_repeat_of_a_fact_is_dropped_and_the_fuller_line_kept():
+    plan = {"sections": [{"id": "b0", "vo": "That he ran away at thirteen only makes you wonder. "
+                          "He was tied to a pole and beaten with a two-by-four from ages five to twelve. "
+                          "From ages five to twelve, Katt Williams says he was tied to a pole in a basement and beaten, "
+                          "first with belts, then a water hose and a two-by-four."}]}
+    assert writer.drop_repeated_lines(plan, log=lambda m: None) == 1
+    vo = plan["sections"][0]["vo"]
+    assert "He was tied to a pole and beaten" not in vo and "in a basement" in vo and vo.startswith("That he ran away")
+
+
+def test_a_different_name_or_number_is_a_different_fact():
+    plan = {"sections": [{"id": "s4", "vo": "Now, Google's cash flow has gone negative this quarter for sure. "
+                          "Amazon's cash flow has gone negative this quarter for sure too."},
+                         {"id": "s5", "vo": "Iran bought 40 tons of uranium last year from them. Iran bought 60 tons of uranium last year from them."}]}
+    assert writer.drop_repeated_lines(plan, log=lambda m: None) == 0
+
+
+def test_abbreviations_do_not_end_a_sentence():
+    assert writer._vo_sentences("Iran braces for a U.S. strike. Mr. Smith left!") == ["Iran braces for a U.S. strike.", "Mr. Smith left!"]

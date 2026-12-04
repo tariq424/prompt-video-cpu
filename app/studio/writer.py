@@ -831,15 +831,30 @@ def _joke_span(s):
     return ""
 
 
+_QUOTES = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "-"})
+
+
+def _unq(t):
+    """Same length as t, curly quotes and dashes made plain: a comment written with ' is found in narration written with \u2019."""
+    return str(t).translate(_QUOTES)
+
+
+def _cut(body, part):
+    """body without its first copy of part (quote style ignored); None when part isn't in it."""
+    i = _unq(body).find(_unq(part)) if part else -1
+    return None if i < 0 else " ".join((body[:i] + " " + body[i + len(part):]).split())
+
+
 def order_commentary_beat_joke(vo, commentary, joke=""):
-    """Research narration, then the beat, then the joke. The comment before a joke is not left inside the beat."""
+    """Research narration, then the beat, then the joke. The comment before a joke is not left inside the beat.
+    2026-12-04: matched ignoring quote style - a comment written with ' was not found in narration written with \u2019, so it
+    was spoken twice (Iran explainer: 24 repeated lines)."""
     body = " ".join(str(vo or "").split())
     commentary = " ".join(str(commentary or "").split())
     joke = " ".join(str(joke or "").split())
-    if joke and joke in body:
-        body = " ".join(body.replace(joke, " ", 1).split())
-    if commentary and commentary in body:
-        body = " ".join(body.replace(commentary, " ", 1).split())
+    for part in (joke, commentary):
+        cut = _cut(body, part)
+        if cut is not None: body = cut
     return " ".join(part for part in (commentary, body, joke) if part)
 
 
@@ -851,11 +866,11 @@ def place_commentary_before_the_joke(plan):
     secs = plan.get("sections") or []
     for s in secs:
         if s.get("cta") or not s.get("vo") or s.get("parent_beat"): continue
-        others = [" ".join(str(x.get("vo") or "").split()) for x in secs if x is not s]
+        others = [_unq(" ".join(str(x.get("vo") or "").split())) for x in secs if x is not s]
         com = " ".join(str(s.get("commentary") or s.get("take") or "").split())
         joke = " ".join(str(s.get("punchline") or s.get("joke") or _joke_span(s) or "").split())
-        if com and any(com in o for o in others): com = ""
-        if joke and any(joke in o for o in others): joke = ""
+        if com and any(_unq(com) in o for o in others): com = ""
+        if joke and any(_unq(joke) in o for o in others): joke = ""
         new = order_commentary_beat_joke(s["vo"], com, joke)
         if new != " ".join(str(s["vo"]).split()):
             s["vo"] = new
@@ -864,29 +879,81 @@ def place_commentary_before_the_joke(plan):
     return n
 
 
-_SENT = re.compile(r"[^.!?]+[.!?]+[\"')\u201d\u2019]*|[^.!?]+$")
+_ABBR = re.compile(r"(?:\b[A-Z]|\b(?:Mr|Mrs|Ms|Dr|St|Jr|Sr|vs|No))\.$")
+
+
+def _vo_sentences(text):
+    """Sentences of narration; U.S., Mr., Dr. ... never end one."""
+    out = []
+    for piece in re.findall(r"\S.*?(?:[.!?]+[\"')”’]*(?=\s|$)|$)", " ".join(str(text or "").split())):
+        if out and _ABBR.search(out[-1]): out[-1] += " " + piece
+        else: out.append(piece)
+    return out
+
+
+_SENT = re.compile(r"[^.!?]+[.!?]+[\"')\u201d\u2019]*|[^.!?]+$")   # kept for callers; drop_repeated_lines uses _vo_sentences
 
 
 def _norm(t):
-    return " ".join(re.sub(r"[^\w\s]", " ", t.lower()).split())
+    return " ".join(re.sub(r"[^\w\s]", " ", _unq(t).lower().replace("'", "")).split())
 
 
-def drop_repeated_lines(plan, log=print, min_words=6):
-    """Safety net before the voice: a sentence (6+ words) already spoken earlier in the video is not spoken again.
-    A beat is never emptied: one that is nothing but a repeat keeps its words. Returns the number of lines dropped."""
-    seen, n = set(), 0
-    for s in plan.get("sections") or []:
-        if s.get("cta") or not s.get("vo"): continue
-        parts = [x.strip() for x in _SENT.findall(" ".join(str(s["vo"]).split())) if x.strip()]
-        keep = [x for x in parts if not (len(_norm(x).split()) >= min_words and _norm(x) in seen)]
-        if keep and keep != parts:
-            for x in parts:
-                if x not in keep: log(f"  {s.get('id')}: dropped a line already spoken earlier: \"{x[:70]}\"")
-            n += len(parts) - len(keep)
-            s["vo"] = " ".join(keep)
-            for f in ("take", "commentary", "punchline", "joke"):
-                if s.get(f) and isinstance(s[f], str) and " ".join(s[f].split()) not in s["vo"]: s.pop(f, None)
-        seen.update(_norm(x) for x in (keep or parts))
+_STOP = set(("a an the and or but so of to in on at for with from by as is was were be been are it its this that these those who "
+             "what which when where how not no just only then than very really also even about into over up out says said say like "
+             "he his him she her they them their we our you your i my me has have had do does did will would can could").split())
+_NUMW = {"one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9",
+         "ten": "10", "eleven": "11", "twelve": "12", "thirteen": "13", "hundred": "100", "thousand": "1000", "two-by-four": "2x4"}
+
+
+def _stem(w):
+    w = _NUMW.get(w, w)
+    for suf in ("ing", "en", "ed", "es", "s"):
+        if len(w) > 4 and w.endswith(suf): return w[:-len(suf)]
+    return w
+
+
+def _facts(sentence):
+    """(content words, names and numbers) of a sentence, for the near-repeat check."""
+    toks = re.findall(r"[\w'-]+", _unq(sentence))
+    words = {_stem(t.lower().strip("'")) for t in toks if t.lower() not in _STOP and len(t) > 1}
+    keys = {_stem(t.lower()) for i, t in enumerate(toks) if any(c.isdigit() for c in t) or t.lower() in _NUMW or (i and t[:1].isupper())}
+    return words, keys
+
+
+def drop_repeated_lines(plan, log=print, min_words=6, window=2, near=0.85):
+    """Safety net before the voice (Shorts and explainers), 2026-12-04:
+    - a sentence (6+ words) already spoken earlier in the video is not spoken again (quote style and punctuation ignored);
+    - a near repeat - a sentence whose facts (5+ content words, 85%+ of them, and every name and number) are all said again by
+      a fuller sentence within `window` beats - is dropped and the fuller one kept (Katt Short: "tied to a pole ... ages 5 to 12"
+      twice). On a tie the later copy goes.
+    A beat is never emptied. Returns the number of lines dropped."""
+    secs = [s for s in (plan.get("sections") or []) if not s.get("cta") and s.get("vo")]
+    rows = [[i, x, _norm(x), _facts(x), True] for i, s in enumerate(secs) for x in _vo_sentences(s["vo"])]
+    seen = set()
+    for r in rows:   # exact repeats
+        if len(r[2].split()) >= min_words and r[2] in seen: r[4] = False
+        seen.add(r[2])
+    live = [r for r in rows if r[4]]
+    for k, A in enumerate(live):   # near repeats
+        (wa, ka) = A[3]
+        if len(wa) < 5: continue
+        for m, B in enumerate(live):
+            if B is A or not B[4] or not A[4] or abs(A[0] - B[0]) > window: continue
+            (wb, kb) = B[3]
+            if len(wa) > len(wb) or (len(wa) == len(wb) and m > k): continue
+            if len(wa & wb) / len(wa) >= near and ka <= (wb | kb):
+                A[4] = False
+    n = 0
+    for i, s in enumerate(secs):
+        mine = [r for r in rows if r[0] == i]
+        keep = [r[1] for r in mine if r[4]]
+        if not keep or len(keep) == len(mine): continue
+        for r in mine:
+            if not r[4]: log(f"  {s.get('id')}: dropped a line already said: \"{r[1][:70]}\"")
+        n += len(mine) - len(keep)
+        s["vo"] = " ".join(keep)
+        for f in ("take", "commentary", "punchline", "joke"):
+            if s.get(f) and isinstance(s[f], str) and _unq(" ".join(s[f].split())) not in _unq(s["vo"]): s.pop(f, None)
     return n
 
 

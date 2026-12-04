@@ -55,10 +55,10 @@ def do_voice(job, plan, cfg, wg, log, stop):
 
 
 def _do_voice_inner(job, plan, cfg, wg, log, stop):
-    from .writer import place_commentary_before_the_joke
-    moved = place_commentary_before_the_joke(plan)
+    from .writer import place_commentary_before_the_joke, drop_repeated_lines
+    moved = place_commentary_before_the_joke(plan) + drop_repeated_lines(plan, log, window=1)   # 2026-12-04: never a line twice
     if moved:
-        log(f"  research narration, then the beat, then the joke ({moved} section(s))")
+        log(f"  research narration, then the beat, then the joke; no line said twice ({moved} change(s))")
         (job / "plan.json").write_text(json.dumps(plan, indent=1), encoding="utf-8")
     d = job / "voice"; d.mkdir(exist_ok=True)
     gap = d / "_gap.wav"; media.ff("-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", float(cfg.get("narration_gap_secs", 0.9)), gap)
