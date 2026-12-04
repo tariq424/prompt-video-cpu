@@ -82,7 +82,7 @@ SCENE_MOVES = ("wide", "pull", "spin")     # no single subject (landscape, crowd
 def mode(cfg):
     """owner 2026-12-03: static or real 3D; warped paper is banned (the CPU depth parallax is off everywhere). "static" (default): stills are shown as they are, no pre-rendered move. "atlas" (or the old "framed"): each
     still shot gets a real Atlas 3D move; a shot Atlas can't render stays static."""
-    m = str((cfg or {}).get("camera_moves", "static")).lower()
+    m = str((cfg or {}).get("camera_moves", "atlas")).lower()
     return "framed" if m in ("atlas", "framed") else "legacy"
 
 
