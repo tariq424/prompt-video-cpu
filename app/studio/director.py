@@ -59,7 +59,9 @@ def split_short(plan):
             role = next((r for x, y, r in spans if a >= x and b <= y), None)
             if role:
                 item["director_hint"] = role
-            for field in ("take", "punchline"):
+            # 2026-12-04 (Katt Short): a piece kept its parent's "commentary", and the voice step then spoke that line again at
+            # the start of every piece. A piece keeps only the asides it actually says.
+            for field in ("take", "punchline", "commentary", "joke"):
                 if str(item.get(field) or "").strip() not in item["vo"]:
                     item.pop(field, None)
             if a:

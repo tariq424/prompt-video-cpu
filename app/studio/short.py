@@ -1153,9 +1153,9 @@ def _do_voice_inner(job, plan, cfg, wg, log, stop):
     between beats, using whisper word timings on the batch audio. Writes voice/<beat>.wav and timings.json."""
     import unicodedata
     from . import captions
-    from .writer import place_commentary_before_the_joke
+    from .writer import place_commentary_before_the_joke, drop_repeated_lines
     sd = job / "short"; vd = sd / "voice"; vd.mkdir(parents=True, exist_ok=True)
-    moved = place_commentary_before_the_joke(plan)
+    moved = place_commentary_before_the_joke(plan) + drop_repeated_lines(plan, log)
     if moved:
         log(f"  research narration, then the beat, then the joke ({moved} beat(s))")
         (sd / "plan.json").write_text(json.dumps(plan, indent=1), encoding="utf-8")

@@ -844,17 +844,49 @@ def order_commentary_beat_joke(vo, commentary, joke=""):
 
 
 def place_commentary_before_the_joke(plan):
-    """Spoken order for every beat: the comment, then the beat, then the joke."""
+    """Spoken order for every beat: the comment, then the beat, then the joke.
+    2026-12-04 (Katt Short): beats the director already split (parent_beat) keep their order, and a comment or joke already
+    spoken in another beat is never added again: the Short had said one line up to three times."""
     n = 0
-    for s in plan.get("sections") or []:
-        if s.get("cta") or not s.get("vo"): continue
+    secs = plan.get("sections") or []
+    for s in secs:
+        if s.get("cta") or not s.get("vo") or s.get("parent_beat"): continue
+        others = [" ".join(str(x.get("vo") or "").split()) for x in secs if x is not s]
         com = " ".join(str(s.get("commentary") or s.get("take") or "").split())
         joke = " ".join(str(s.get("punchline") or s.get("joke") or _joke_span(s) or "").split())
+        if com and any(com in o for o in others): com = ""
+        if joke and any(joke in o for o in others): joke = ""
         new = order_commentary_beat_joke(s["vo"], com, joke)
         if new != " ".join(str(s["vo"]).split()):
             s["vo"] = new
             n += 1
         if com: s["commentary"] = com
+    return n
+
+
+_SENT = re.compile(r"[^.!?]+[.!?]+[\"')\u201d\u2019]*|[^.!?]+$")
+
+
+def _norm(t):
+    return " ".join(re.sub(r"[^\w\s]", " ", t.lower()).split())
+
+
+def drop_repeated_lines(plan, log=print, min_words=6):
+    """Safety net before the voice: a sentence (6+ words) already spoken earlier in the video is not spoken again.
+    A beat is never emptied: one that is nothing but a repeat keeps its words. Returns the number of lines dropped."""
+    seen, n = set(), 0
+    for s in plan.get("sections") or []:
+        if s.get("cta") or not s.get("vo"): continue
+        parts = [x.strip() for x in _SENT.findall(" ".join(str(s["vo"]).split())) if x.strip()]
+        keep = [x for x in parts if not (len(_norm(x).split()) >= min_words and _norm(x) in seen)]
+        if keep and keep != parts:
+            for x in parts:
+                if x not in keep: log(f"  {s.get('id')}: dropped a line already spoken earlier: \"{x[:70]}\"")
+            n += len(parts) - len(keep)
+            s["vo"] = " ".join(keep)
+            for f in ("take", "commentary", "punchline", "joke"):
+                if s.get(f) and isinstance(s[f], str) and " ".join(s[f].split()) not in s["vo"]: s.pop(f, None)
+        seen.update(_norm(x) for x in (keep or parts))
     return n
 
 
