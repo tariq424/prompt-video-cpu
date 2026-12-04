@@ -97,6 +97,18 @@ def clip_ok(cfg, clip, work, label=""):
     return True, ""
 
 
+def still_clip(img, out, secs, W, H):
+    """A plain clip of one picture (no move: Remotion moves the still in the final cut). -> Path or None."""
+    try:
+        out = Path(out); secs = max(1.0, float(secs or 6.0))
+        media.ff("-loop", 1, "-i", img, "-t", f"{secs:.2f}", "-vf",
+                 f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps=30",
+                 "-c:v", "libx264", "-preset", "veryfast", "-crf", 20, "-pix_fmt", "yuv420p", out, timeout=120)
+        return out if out.exists() and out.stat().st_size > 1000 else None
+    except Exception:
+        return None
+
+
 def image_to_video(img, out, secs, W, H, log=None):
     """The local Python image-to-video maker. Owner, 2026-11-11 ("ghosting... the parallax is broken. fuzzy images and ghosting
     are major issue"): the old cut-out parallax lifted the subject off a painted-in background, and the paint showed as grey
@@ -270,6 +282,23 @@ def _img_rung(ctx, img, tag):
             good, why = clip_ok(ctx["cfg"], clip, ctx["work"], f"{img.stem}_seed")
             if good: return Path(clip), img, f"{tag} -> {rung} (seeded)"
             _log(ctx["log"], f"    seeded {rung} failed the frame check ({why}); the picture keeps its camera move")
+    if ctx["cfg"].get("still_pictures", True):
+        # owner 2026-12-03: "use plain stills for simple pictures and let Remotion handle the push-in". The explainer shows a
+        # picture beat's STILL (picture_of) with its own move, so the Atlas plate made here was never seen (35 plates, 6 min
+        # in the Cybersecurity job), and the frame check sent 5 identical frames of it to the vision model. The picture is
+        # judged ONCE and a plain still clip (ffmpeg, ~1 s) stands in for previews and fallbacks.
+        from . import qc
+        try:
+            v = qc._judge(ctx["cfg"], img)
+        except Exception as e:
+            v = {"state": "unchecked", "prob": str(e)[:60]}
+        if v.get("state") == "bad" and v.get("prob") in qc.HARD:
+            ctx["images"].append(img)
+            return None, img, f"{tag}: picture check failed ({v.get('prob')})"
+        if v.get("state") != "unchecked":
+            out = ctx["work"] / f"{img.stem}_still.mp4"
+            clip = still_clip(img, out, ctx["need"], ctx["W"], ctx["H"])
+            if clip: return clip, img, f"{tag} (still; Remotion moves it)"
     if ctx["cfg"].get("atlas_plate_on", True):
         # owner 2026-12-01: the Asset Bible still moves in Atlas (a flat plane under a dolly / pan / crane / orbit, headless
         # Chrome), not the CPU depth parallax. Owner 2026-12-02: EVERY picture does (Flow batch, AI images): the depth is real,

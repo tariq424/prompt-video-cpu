@@ -66,6 +66,36 @@ def _open_project(fa, tv, page, url):
         return None
 
 
+def _wait_stall(fa, tv, page, before, expected, minutes, msg, first_wait=5.0, stall=3.0):
+    """Poll Flow's grid every 20 s until every picture is in, or no NEW picture has come for `stall` minutes (none at all:
+    `first_wait` minutes), or `minutes` in all. Owner 2026-12-03: the Cybersecurity batch had 7 of 20 by minute 5 and then
+    nothing, and still waited the full 15 minutes; the factory's own wait only gives up after 10 minutes."""
+    import time as _t
+    t0, last, changed, steady, approved = _t.time(), -1, _t.time(), 0, False
+    new = []
+    while _t.time() - t0 < minutes * 60:
+        page.wait_for_timeout(20000)
+        fa._session_refusal(page, msg)            # raises AutomationFlagged on a rate/unusual-activity notice
+        if not approved:
+            approved = tv._approve_once(page, False)
+        new = [t for t in tv._tiles(page) if t["key"] not in before]
+        if len(new) != last:
+            changed, steady = _t.time(), 0
+        else:
+            steady += 1
+        last = len(new)
+        quiet = (_t.time() - changed) / 60
+        tv.log(f"  {_t.time() - t0:4.0f} s: {len(new)} of {expected} new item(s)")
+        if len(new) >= expected and steady >= 1:
+            return new
+        if not new and _t.time() - t0 >= first_wait * 60:
+            return []
+        if new and quiet >= stall:
+            tv.log(f"  no new picture for {stall:g} min - continuing with the {len(new)} Flow made")
+            return new
+    return new
+
+
 def main():
     args = sys.argv[1:]
     batch, out = Path(args[0]), Path(args[1])
@@ -111,12 +141,11 @@ def main():
         # profile 2026-12-03: four batches made 0 of 20 pictures and still waited 13-31 min each. Flow's first picture comes
         # in 1-2 min when it works; nothing after `first_wait` minutes = this batch is not coming, stop now
         first_wait = float(data.get("first_wait_min") or 5)
-        got = tv._wait_for(page, before, 1, min(first_wait, wait_min), msg, False)
+        stall = float(data.get("stall_min") or 3)
+        got = _wait_stall(fa, tv, page, before, len(rows), wait_min, msg, first_wait, stall)
         if not got:
             tv.log(f"Flow: nothing in the first {first_wait:g} min; not waiting the rest of the {wait_min:g} min")
             res["error"] = f"no picture in the first {first_wait:g} min"
-        else:
-            got = tv._wait_for(page, before, len(rows), max(1.0, wait_min - first_wait), msg, False)
         tv.log(f"Flow: {len(got)} of {len(rows)} picture(s) made")
         res["labels"] = [t.get("label", "") for t in got]   # what Flow titled them (for the log)
         matched = tv._match(todo, got)
