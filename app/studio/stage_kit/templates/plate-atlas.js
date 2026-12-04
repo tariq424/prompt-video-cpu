@@ -15,6 +15,10 @@
   const img = new Image();
   (window.STAGE_PRELOAD = window.STAGE_PRELOAD || []).push(new Promise((ok) => { img.onload = ok; img.onerror = ok; }));
   img.src = C.src;
+  // owner 2026-12-03: "take some existing stills and make a photorealistic video out of it" - with C.depth (a greyscale
+  // depth map, white = near) the picture is wrapped on a MESH shaped by its depth, so the camera moves through real geometry
+  const dimg = C.depth ? new Image() : null;
+  if (dimg) { (window.STAGE_PRELOAD = window.STAGE_PRELOAD || []).push(new Promise((ok) => { dimg.onload = ok; dimg.onerror = ok; })); dimg.src = C.depth; }
   const FOV = 30, TAN = Math.tan(FOV * Math.PI / 360), OVER = 1.06;
   const PW = 16, PH = PW / IA;                                   // the plane, in world units
   // the distance at which the frame just fits inside the plane (cover), with a little overscan
@@ -26,7 +30,18 @@
     build(S) {
       const T = THREE, scene = S.scene, camera = S.camera;
       const tex = new T.Texture(img); tex.colorSpace = T.SRGBColorSpace; tex.anisotropy = 8; tex.needsUpdate = true;
-      const plane = new T.Mesh(new T.PlaneGeometry(PW, PH), new T.MeshBasicMaterial({ map: tex, toneMapped: false }));
+      let geo = new T.PlaneGeometry(PW, PH);
+      const DEEP = !!(dimg && dimg.width);
+      if (DEEP) {   // displace a fine grid toward the camera by the depth (relief ~11% of the picture's width)
+        const gx = 320, gy = Math.max(2, Math.round(gx / IA)); geo = new T.PlaneGeometry(PW, PH, gx, gy);
+        const cv = document.createElement('canvas'); cv.width = gx + 1; cv.height = gy + 1;
+        const g = cv.getContext('2d'); g.drawImage(dimg, 0, 0, gx + 1, gy + 1);
+        const px = g.getImageData(0, 0, gx + 1, gy + 1).data, pos = geo.attributes.position, RELIEF = PW * 0.11;
+        for (let i = 0; i < pos.count; i++) { const ix = i % (gx + 1), iy = Math.floor(i / (gx + 1));
+          pos.setZ(i, (px[(iy * (gx + 1) + ix) * 4] / 255 - 0.5) * RELIEF); }
+        pos.needsUpdate = true; geo.computeVertexNormals();
+      }
+      const plane = new T.Mesh(geo, new T.MeshBasicMaterial({ map: tex, toneMapped: false }));
       scene.add(plane);
       const slack = (d) => {                                     // how far the camera may slide at distance d and stay inside
         const vh = 2 * d * TAN, vw = vh * A;
@@ -35,14 +50,15 @@
       const update = (t) => {
         const u = K.ease.inOut(K.seg(t, 0, D));
         let x = 0, y = 0, z = dFit, tx = 0, ty = 0;
+        const G = DEEP ? 1.8 : 1;                                // real depth: the camera may travel further (parallax is real)
         if (MOVE === 'dolly') {                                  // push in, drifting a touch toward the upper third
-          z = K.lerp(dFit, dFit * 0.78, u); const s = slack(z); x = s[0] * 0.25 * u; y = s[1] * 0.3 * u; tx = x; ty = y;
+          z = K.lerp(dFit, dFit * (DEEP ? 0.62 : 0.78), u); const s = slack(z); x = s[0] * 0.25 * u; y = s[1] * 0.3 * u; tx = x; ty = y;
         } else if (MOVE === 'pan') {                             // a lateral track across the picture
           z = dFit * 0.82; const s = slack(z); x = K.lerp(-s[0], s[0], u) * 0.9; tx = x;
         } else if (MOVE === 'crane') {                           // rise up the picture, the aim leading the camera a little
           z = dFit * 0.82; const s = slack(z); y = K.lerp(-0.3 * s[1], s[1], u) * 0.9; ty = K.lerp(-0.3 * s[1], s[1], Math.min(1, u * 1.08)) * 0.9; x = 0; tx = 0;   // starts near the middle: a low start cut faces off
         } else {                                                 // orbit: a slow arc, so the plane turns in perspective
-          const a = K.lerp(-0.11, 0.11, u), d = dFit * 0.72; x = Math.sin(a) * d; z = Math.cos(a) * d; tx = 0;
+          const a = K.lerp(-0.11 * G, 0.11 * G, u), d = dFit * 0.72; x = Math.sin(a) * d; z = Math.cos(a) * d; tx = 0;
         }
         K.look(camera, [x, y, z], [tx, ty, 0], FOV);
         K.focus(camera, [tx, ty, 0], 0);

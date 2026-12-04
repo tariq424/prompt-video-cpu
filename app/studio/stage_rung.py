@@ -378,10 +378,28 @@ def _plate_file(image, key):
     return f"styles/_plates/{p.name}", im.width / im.height, p
 
 
-def render_plate(cfg, image, out_mp4, width=1920, height=1080, duration=6.0, move=None, log=print, slot="beat"):
+def _depth_file(image, key, log=print):
+    """A smoothed greyscale depth map of the picture (white = near) under the kit. -> (src, path) or None."""
+    try:
+        import numpy as np
+        from PIL import Image, ImageFilter
+        from . import depth
+        im = Image.open(image).convert("RGB")
+        d = depth.depth_map(im, log)
+        d = (d - d.min()) / max(1e-6, float(d.max() - d.min()))
+        dm = Image.fromarray((d * 255).astype("uint8")).resize((512, max(2, round(512 * im.height / im.width))), Image.BICUBIC)
+        dm = dm.filter(ImageFilter.GaussianBlur(4))   # soft edges: the mesh stretches a little at a contour instead of tearing
+        out = KIT / "atlas" / "styles" / "_plates" / f"{key}_depth.png"; out.parent.mkdir(parents=True, exist_ok=True); dm.save(out)
+        return f"styles/_plates/{out.name}", out
+    except Exception as e:
+        log(f"  depth map failed ({str(e)[:100]}); a flat plate instead")
+        return None
+
+
+def render_plate(cfg, image, out_mp4, width=1920, height=1080, duration=6.0, move=None, log=print, slot="beat", deep=False):
     """Owner 2026-12-01: an Asset Bible picture as a flat plane in 3D under an Atlas camera move (dolly, pan, crane, orbit),
     rendered by headless Chrome - not the CPU depth parallax. -> out_mp4 or None. Never raises."""
-    t0 = time.time(); gen = plate = None
+    t0 = time.time(); gen = plate = dep = None
     try:
         node = shutil.which("node")
         if not node or not (KIT / "tools" / "render.mjs").exists():
@@ -391,9 +409,11 @@ def render_plate(cfg, image, out_mp4, width=1920, height=1080, duration=6.0, mov
         key = hashlib.sha256(json.dumps([str(image), Path(image).stat().st_size, move, width, height, duration, slot]).encode()).hexdigest()[:12]   # slot: each beat its own move
         move = move if move in PLATE_MOVES else PLATE_MOVES[int(key, 16) % len(PLATE_MOVES)]
         src, aspect, plate = _plate_file(image, key)
+        dep = _depth_file(image, key, log) if deep else None
         slug = f"_plate_{key}"
         content = {"name": slug, "src": src, "aspect": aspect, "move": move, "duration": round(float(duration), 2),
                    "width": int(width), "height": int(height)}
+        if dep: content["depth"] = dep[0]
         gen = KIT / "atlas" / "styles" / f"{slug}.js"
         gen.write_text("window.STAGE_CONTENT = " + json.dumps(content) + ";" + chr(10) + (KIT / "templates" / "plate-atlas.js").read_text(encoding="utf-8"),
                        encoding="utf-8")
@@ -402,13 +422,13 @@ def render_plate(cfg, image, out_mp4, width=1920, height=1080, duration=6.0, mov
                            cwd=str(KIT), capture_output=True, text=True, timeout=int(cfg.get("atlas_plate_timeout_s", 240)))
         if r.returncode != 0 or not out_mp4.exists() or out_mp4.stat().st_size < 10000:
             raise RuntimeError(" ".join(((r.stdout or "") + (r.stderr or "")).split()[-30:])[:240])
-        log(f"  {slot}: Atlas plate ({move}) rendered in {time.time() - t0:.0f}s")
+        log(f"  {slot}: Atlas plate ({move}{', depth mesh' if dep else ''}) rendered in {time.time() - t0:.0f}s")
         return out_mp4
     except Exception as e:
         log(f"  {slot}: Atlas plate failed ({' '.join(str(e).split())[:160]})")
         return None
     finally:
-        for f in (gen, plate):
+        for f in (gen, plate, dep[1] if dep else None):
             try:
                 if f: f.unlink(missing_ok=True)
             except OSError:
