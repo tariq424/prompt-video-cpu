@@ -13,7 +13,7 @@ illustration clip's colour range differed.
 Media are hard-linked into build/public (no copies), audio = the narration with the same padding, loudness-normalised."""
 import json, os, re, shutil, subprocess, time
 from pathlib import Path
-from . import media, captions as C
+from . import media, config, captions as C
 
 LEAD, TAIL, END_SECS = 0.4, 0.8, 5.0
 TITLE_SECS = 3.0   # owner 2026-11-29: the title card is on screen ~3 s, then the hook's own pictures (it used to fill a hook slot)
@@ -133,7 +133,31 @@ def _credit_source(job, v, bg):
     if v.get("stock_src") == "source" or str(v.get("tag") or "").startswith("SOURCE"):
         from . import source_visuals
         c = source_visuals.side_credit(job)
-        if c: bg["side_credit"] = c
+        if c:
+            bg["side_credit"] = c
+            if _portal_on():   # owner 2026-12-04: someone else's clip plays in its own framed window, credit chip bottom-left
+                bg["fit"] = "portal"; bg.pop("credit", None)
+                a = aspect_of(job / v["stock"]) if v.get("stock") else 0
+                if a: bg["aspect"] = round(a, 4)
+
+
+def aspect_of(path):
+    """width / height of a picture or clip (0 when unknown) - the portal window takes the clip's own shape, never stretched."""
+    try:
+        path = Path(path)
+        if path.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"):
+            from PIL import Image
+            with Image.open(path) as im: return im.width / im.height
+        import cv2
+        c = cv2.VideoCapture(str(path)); w = c.get(cv2.CAP_PROP_FRAME_WIDTH); h = c.get(cv2.CAP_PROP_FRAME_HEIGHT); c.release()
+        return float(w) / float(h) if w > 0 and h > 0 else 0.0
+    except Exception:
+        return 0.0
+
+
+def _portal_on():
+    try: return bool(config.load().get("source_portal", True))
+    except Exception: return True
 
 
 def _visual_bg(job, pub, v, slot, s, log):
@@ -182,6 +206,37 @@ def _visual_bg(job, pub, v, slot, s, log):
         log(f"  {v.get('id')}: {str(e)[:80]} -> branded card"); return _card(title or s["vo"][:80])
 
 
+def _quotes(job, plan, cfg, log, stop):
+    """{section_id: (quote, clip, wav, secs)} - the source quotes (quotes.py) this explainer plays before those sections."""
+    if not cfg.get("source_quotes", True): return {}
+    out = {}
+    try:
+        from . import quotes as Q
+        for q in Q.plan_quotes(cfg, job, plan, log, stop):
+            got = Q.extract(job, q, log)
+            if got: out[q["before"]] = (q, *got)
+    except Exception as e:
+        if str(e) == "cancelled" or type(e).__name__ == "Paused": raise
+        log(f"Source quotes skipped ({' '.join(str(e).split())[:160]})")
+    return out
+
+
+def _quote_beat(job, pub, got, t):
+    """A quote as a timeline beat of its own: the excerpt in its portal, credited, captioned from its own caption cues."""
+    from . import quotes as Q, source_visuals
+    q, clip, wav, secs = got
+    D = round(secs + 0.25, 3)
+    bg = {"type": "video", "src": _link(clip, pub, "vid"), "rate": 1.0, "from": 0.0, "fit": "portal", "quote": True,
+          "tag": "SOURCE · QUOTE"}
+    credit = source_visuals.side_credit(job)
+    if credit: bg["side_credit"] = credit
+    a = aspect_of(clip)
+    if a: bg["aspect"] = round(a, 4)
+    words = Q.beat_words(q, secs)
+    return ({"id": f"quote_{q['before']}", "quote": True, "start": round(t, 3), "dur": D, "words": words, "bgs": [bg],
+             "graphics": [], "icons": []}, wav, D)
+
+
 def build(job, plan, cfg, log, stop=lambda: False):
     """Write build/public/teaser.json + voice.wav for the whole explainer. -> total seconds."""
     b = job / "build"; pub = b / "public"; pub.mkdir(parents=True, exist_ok=True)
@@ -204,12 +259,18 @@ def build(job, plan, cfg, log, stop=lambda: False):
             cbgs.append(bg); a += sec
         sil = cold_open.silence(job / "voice" / "_cold_open.wav", C)
         beats.append({"id": "cold_open", "start": 0.0, "dur": C, "words": [], "bgs": cbgs, "graphics": [], "icons": []})
-        audio_parts.append((sil, C)); t += C
+        audio_parts.append((sil, C, 0.0)); t += C
+    quotes = _quotes(job, plan, cfg, log, stop)
     for si, s in enumerate(secs):
         if stop(): raise RuntimeError("cancelled")
         progress(job, si + 1, len(secs))
+        if si and s["id"] in quotes:   # the source says it (its own sound, in its portal), then this section delivers the take
+            qb, qa, qd = _quote_beat(job, pub, quotes[s["id"]], t)
+            beats.append(qb); audio_parts.append((qa, qd, 0.0)); t += qd
         vo = job / "voice" / f"{s['id']}.wav"; vd = media.dur(vo)
-        D = LEAD + vd + TAIL + (float(cfg.get("explainer_pause_secs", 2.5)) if si < len(secs) - 1 else 0.0)   # a pause: picture holds, music comes up
+        pause = float(cfg.get("explainer_pause_secs", 2.5)) if si < len(secs) - 1 else 0.0   # a pause: picture holds, music comes up
+        if si < len(secs) - 1 and secs[si + 1]["id"] in quotes: pause = min(pause, 0.5)   # straight into the quote
+        D = LEAD + vd + TAIL + pause
         wt, groups = section_words(cfg, job, s, log)
         vis = list(s["visuals"])
         if si == 0: vis = [{"id": "_title", "type": "chart", **({"card": title_card} if title_card else {})}] + vis
@@ -244,7 +305,7 @@ def build(job, plan, cfg, log, stop=lambda: False):
         words = [[w, round(LEAD + a, 3), round(LEAD + e, 3)] for w, a, e in wt]
         icons = [{"at": round(LEAD + g["start"], 3), "dur": round(max(0.8, g["end"] - g["start"]), 3), "e": g["emoji"]} for g in groups if g.get("emoji")]
         beats.append({"id": s["id"], "start": round(t, 3), "dur": round(D, 3), "words": words, "bgs": bgs, "graphics": [], "icons": icons})
-        audio_parts.append((vo, D)); t += D
+        audio_parts.append((vo, D, LEAD)); t += D
     # end card: its own beat after the narration - no captions, no icons
     endp = job / end_card if end_card and (job / end_card).is_file() else job / "charts" / "_end.png"
     end_bg = {"type": "image", "src": _link(endp, pub, "charts"), "fit": "still", "from": 0} if endp.exists() else dict(_card("Thanks for watching"), **{"from": 0})
@@ -252,9 +313,9 @@ def build(job, plan, cfg, log, stop=lambda: False):
     total = t + END_SECS
     # audio: every section's narration with the same LEAD / TAIL padding, then silence under the end card; loudness-normalised
     ins, fl = [], []
-    for i, (vo, D) in enumerate(audio_parts):
+    for i, (vo, D, lead) in enumerate(audio_parts):
         ins += ["-i", str(vo)]
-        fl.append(f"[{i}:a]aresample=48000,adelay={int(LEAD * 1000)}:all=1,apad,atrim=duration={D:.3f}[a{i}]")
+        fl.append(f"[{i}:a]aresample=48000,adelay={int(lead * 1000)}:all=1,apad,atrim=duration={D:.3f}[a{i}]")
     fl.append("".join(f"[a{i}]" for i in range(len(audio_parts))) + f"concat=n={len(audio_parts)}:v=0:a=1,apad,atrim=duration={total:.3f},"
               + media.VOICE_FX + "[out]")
     media.ff(*ins, "-filter_complex", ";".join(fl), "-map", "[out]", "-ar", 48000, pub / "voice.wav")

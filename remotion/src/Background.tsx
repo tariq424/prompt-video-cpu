@@ -19,7 +19,8 @@ export const Shot: React.FC<{ bg: Bg; dur: number; seed: number }> = (props) => 
     <AbsoluteFill>
       <ShotInner {...props} />
       {inset?.src ? <Inset inset={inset} dur={props.dur} /> : null}
-      {(props.bg as any).side_credit ? <SideCredit text={(props.bg as any).side_credit} /> : null}
+      {(props.bg as any).side_credit ? ((props.bg as any).fit === "portal" ? <CreditChip text={(props.bg as any).side_credit} aspect={(props.bg as any).aspect} />
+        : <SideCredit text={(props.bg as any).side_credit} />) : null}
     </AbsoluteFill>
   );
 };
@@ -33,6 +34,38 @@ const SideCredit: React.FC<{ text: string }> = ({ text }) => {
     <div style={{ position: "absolute", right: Math.round(fs * 0.6), top: Math.round(height * 0.08), maxHeight: Math.round(height * 0.5),
       writingMode: "vertical-rl", whiteSpace: "nowrap", overflow: "hidden", fontFamily: "Inter, sans-serif", fontWeight: 600,
       fontSize: fs, letterSpacing: 0.5, color: "rgba(255,255,255,0.72)", textShadow: "0 1px 3px rgba(0,0,0,0.85)" }}>{text}</div>
+  );
+};
+
+// the portal window's box (the same in the picture and its credit chip)
+const portalBox = (width: number, height: number, aspect?: number) => {
+  const tall = height > width, asp = Number(aspect) || 16 / 9;
+  const maxW = width * (tall ? 0.9 : 0.78), maxH = height * (tall ? 0.6 : 0.78);
+  const bw = Math.min(maxW, maxH * asp), bh = bw / asp;
+  return { bw, bh, left: (width - bw) / 2, top: (height - bh) / 2 - Math.round(height * 0.03) };
+};
+
+// Portal credit (owner, 2026-12-04): a chip on the window's top-right corner while someone else's clip plays - the platform's
+// mark and the channel ("Clip: <channel> · YouTube"), white on a dark box, like a reposted clip's handle. Captions sit
+// bottom-centre, cards top-left and icons bottom-right, so the corner is clear (the first try sat bottom-left, under the captions).
+const CreditChip: React.FC<{ text: string; aspect?: number }> = ({ text, aspect }) => {
+  const { width, height } = useVideoConfig(); const f = useCurrentFrame();
+  const box = portalBox(width, height, aspect);
+  const fs = Math.round(Math.max(18, Math.min(width, height) * 0.026));
+  const m = /^Clip:\s*(.*?)(?:\s*·\s*(.+))?$/.exec(text) || [];
+  const name = (m[1] || text).trim(); const site = (m[2] || "").trim();
+  const a = interpolate(f, [0, 8], [0, 1], { extrapolateRight: "clamp" });
+  const yt = /youtube/i.test(site);
+  return (
+    <div style={{ position: "absolute", right: Math.round(width - box.left - box.bw + fs * 0.6), top: Math.round(box.top + fs * 0.6), display: "flex", alignItems: "stretch",
+      gap: Math.round(fs * 0.35), opacity: a, fontFamily: "Inter, sans-serif", fontWeight: 600, fontSize: fs }}>
+      {site ? <div style={{ display: "flex", alignItems: "center", justifyContent: "center", padding: `0 ${Math.round(fs * 0.45)}px`,
+        background: yt ? "#ff0033" : "rgba(10,10,12,0.85)", borderRadius: Math.round(fs * 0.25), color: "#fff" }}>
+        {yt ? <div style={{ width: 0, height: 0, borderTop: `${Math.round(fs * 0.36)}px solid transparent`, borderBottom: `${Math.round(fs * 0.36)}px solid transparent`,
+          borderLeft: `${Math.round(fs * 0.6)}px solid #fff` }} /> : site}</div> : null}
+      <div style={{ padding: `${Math.round(fs * 0.3)}px ${Math.round(fs * 0.6)}px`, border: "2px solid rgba(255,255,255,0.92)", borderRadius: Math.round(fs * 0.2),
+        background: "rgba(10,10,12,0.72)", color: "#fff", whiteSpace: "nowrap", maxWidth: width * 0.42, overflow: "hidden", textOverflow: "ellipsis" }}>{name}</div>
+    </div>
   );
 };
 
@@ -163,6 +196,25 @@ const ShotInner: React.FC<{ bg: Bg; dur: number; seed: number }> = ({ bg, dur, s
         <AbsoluteFill style={{ alignItems: "center", justifyContent: "center" }}>
           <div style={{ width: width, height: (width * 9) / 16, overflow: "hidden", boxShadow: "0 30px 80px rgba(0,0,0,0.6)", transform: `translateY(40px) scale(${z})` }}>
             <Vid bg={bg} style={{ width: "100%", height: "100%", objectFit: "contain" }} />
+          </div>
+        </AbsoluteFill>
+      </AbsoluteFill>
+    );
+  }
+  if ((bg as any).fit === "portal" && (bg.type === "video" || bg.type === "image")) {
+    // owner 2026-12-04: someone else's clip plays in its own framed window over a blurred, enlarged copy of itself (portrait or
+    // landscape: the window takes the clip's own shape, never stretched), held still - no zoom, no punch-in
+    const { bw, bh } = portalBox(width, height, (bg as any).aspect);
+    const s0 = interpolate(t, [0, 0.4], [0.965, 1], { extrapolateRight: "clamp" });
+    const media = (style: React.CSSProperties) => bg.type === "video" ? <Vid bg={bg} style={style} /> : <Img src={asset(bg.src)} style={style} />;
+    return (
+      <AbsoluteFill style={{ opacity: fadeIn, overflow: "hidden", background: "#000" }}>
+        {media({ width: "100%", height: "100%", objectFit: "cover", filter: "blur(42px) brightness(0.5) saturate(1.1)", transform: "scale(1.18)" })}
+        <AbsoluteFill style={{ alignItems: "center", justifyContent: "center" }}>
+          <div style={{ width: bw, height: bh, overflow: "hidden", borderRadius: Math.round(Math.min(width, height) * 0.018),
+            border: "3px solid rgba(255,255,255,0.85)", boxShadow: "0 30px 90px rgba(0,0,0,0.7)", background: "#000",
+            transform: `translateY(${-Math.round(height * 0.03)}px) scale(${s0})` }}>
+            {media({ width: "100%", height: "100%", objectFit: "contain" })}
           </div>
         </AbsoluteFill>
       </AbsoluteFill>

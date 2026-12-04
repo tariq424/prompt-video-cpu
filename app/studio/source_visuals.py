@@ -237,7 +237,9 @@ def _request(sec, max_s=3.0):
     purpose = str(req.get("purpose") or "").strip()
     if not math.isfinite(start) or start < 0 or not math.isfinite(duration) or duration <= 0 or len(purpose.split()) < 4:
         return None
-    return {"kind": kind, "start": start, "duration": min(float(max_s), max(2.0, duration)), "purpose": purpose[:350]}
+    out = {"kind": kind, "start": start, "duration": min(float(max_s), max(2.0, duration)), "purpose": purpose[:350]}
+    if req.get("person"): out["person"] = True   # a face-checked person clip (person_request)
+    return out
 
 
 STOP = set("the a an and or but of to in on at for with from by is are was were be been it its this that these those as "
@@ -286,6 +288,55 @@ def auto_request(job, sec, min_overlap=3, secs=2.5):
     return {"kind": "clip", "start": start, "duration": float(secs), "purpose": purpose, "auto": True, "match": score}
 
 
+def person_request(job, vo, frac=None, secs=6.0, taken=(), feat=None, tries=40):
+    """owner 2026-12-04: "replace the cardboard cutout with a source clip": a beat about a person the source shows gets a real
+    clip of them. Candidates: the cue whose words best match the line (1+ shared word), then the cues nearest the beat's place
+    in the video (frac of the source's running time); the intro and any start already used (taken) are skipped.
+    feat (faces.py): the person's face - a candidate is kept only if that person is the main face at three points of it (not
+    the host, not an ad for another episode inside the source). -> request or None."""
+    cands = []
+    req = auto_request(job, {"vo": vo}, min_overlap=1, secs=secs)
+    if req: cands.append((req["start"], req["purpose"]))
+    try: cues = json.loads((Path(job) / "src" / "source_cues.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError): cues = []
+    starts = []
+    for c in cues if isinstance(cues, list) else []:
+        try: starts.append((float(c["start"]), str(c.get("text") or "")))
+        except (KeyError, TypeError, ValueError): pass
+    starts = [x for x in starts if x[0] >= 15]
+    if starts:
+        want = (frac if frac is not None else 0.5) * max(a for a, _ in starts)
+        near = sorted(starts, key=lambda x: abs(x[0] - want))
+        cands += [(a, "The person this line is about, in the source: " + " ".join(t.split())[:200]) for a, t in near]
+    looked = 0
+    for a, purpose in cands:
+        if any(abs(a - t) < secs for t in taken): continue
+        if feat is not None:
+            if looked >= tries: return None
+            looked += 1
+            if not _shows(job, a, secs, feat): continue
+        return {"kind": "clip", "start": a, "duration": float(secs), "auto": True, "match": 0, "person": feat is not None,
+                "purpose": purpose if len(purpose.split()) >= 4 else "The person this line is about, in the source"}
+    return None
+
+
+def _shows(job, start, secs, feat):
+    """The person (face feature) is the main face at the start, middle and end of [start, start + secs] of the source."""
+    from . import faces, render
+    src = render._source_video(job)
+    if not src: return False
+    import cv2, numpy as np
+    cap = cv2.VideoCapture(str(src))
+    try:
+        for t in (start + 0.6, start + secs / 2, start + secs - 0.6):
+            cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000); ok, img = cap.read()
+            fs = faces.faces(img) if ok else []
+            if not fs or float(np.dot(fs[0][0], feat)) < faces.SAME: return False
+        return True
+    finally:
+        cap.release()
+
+
 def _extract(job, req, dest, meta, log):
     local = job / "src" / "source_video.mp4"
     if not local.is_file() and full_path(job).is_file():
@@ -319,11 +370,14 @@ def _extract(job, req, dest, meta, log):
         with Image.open(dest) as image:
             image.verify()
     else:
-        media.ff("-ss", start, "-i", source, "-t", duration, "-an", "-vf", "fps=30,scale=960:-2",
+        media.ff("-ss", start, "-i", source, "-t", duration, "-an", "-vf", "fps=30,scale=1280:-2",
                  "-c:v", "libx264", "-crf", 20, "-pix_fmt", "yuv420p", dest, timeout=120)
         total = _quick_dur(local) if source == local else float(inspect_video(source).get("duration") or 0)
         start0 = start
-        try: start = _best_own_frame(source, start, duration, dest, total, req, log) if own(job) else _best_framed(source, start, duration, dest, total, req, log)
+        try:
+            if req.get("person"): pass   # face-checked person clip (person_request + faces.share): identity, not framing, decides
+            elif own(job): start = _best_own_frame(source, start, duration, dest, total, req, log)
+            else: start = _best_framed(source, start, duration, dest, total, req, log)
         except ValueError:
             if source != local: source.unlink(missing_ok=True)
             raise
@@ -354,7 +408,7 @@ def _best_framed(local, start, duration, dest, total, req, log):
         for d in SHIFTS:
             s2 = start + d
             if s2 < 0 or s2 + min(duration, 2.0) > total: continue
-            media.ff("-ss", s2, "-i", local, "-t", min(duration, total - s2), "-an", "-vf", "fps=30,scale=960:-2",
+            media.ff("-ss", s2, "-i", local, "-t", min(duration, total - s2), "-an", "-vf", "fps=30,scale=1280:-2",
                      "-c:v", "libx264", "-crf", 20, "-pix_fmt", "yuv420p", tmp, timeout=120)
             sc = reframe.framing(tmp)
             if sc > best[0]:
@@ -464,6 +518,11 @@ def make(cfg, job, workspace, sec, log):
         if not dest.exists():
             try:
                 _extract(job, req, dest, meta, log)
+                if sec.get("person_feat") is not None and req["kind"] == "clip":   # owner 2026-12-04: the right person
+                    from . import faces
+                    got = faces.share(dest, sec["person_feat"])
+                    if got < 0.6:
+                        raise ValueError(f"the clip shows someone else most of the time ({got:.0%} of frames are the person)")
             except Exception as error:
                 failed[key] = " ".join(str(error).split())[:300]
                 try: failed_path.write_text(json.dumps(failed, indent=1), encoding="utf-8")
@@ -641,7 +700,7 @@ def _best_own_frame(local, start, duration, dest, total, req, log):
                 if sc > best_s: best_s, best_t = sc, t
             except Exception: pass
     if abs(best_t - start) >= 0.4:
-        media.ff("-ss", best_t, "-i", local, "-t", duration, "-an", "-vf", "fps=30,scale=960:-2", "-c:v", "libx264", "-crf", "20", "-pix_fmt", "yuv420p", dest, timeout=120)
+        media.ff("-ss", best_t, "-i", local, "-t", duration, "-an", "-vf", "fps=30,scale=1280:-2", "-c:v", "libx264", "-crf", "20", "-pix_fmt", "yuv420p", dest, timeout=120)
         log(f"  own_footage frame-score: nudged {start:.1f}s -> {best_t:.1f}s (score={best_s:.2f})")
     return best_t
 def make_many(cfg, job, sd, beat, log, count=3, used_starts=None):

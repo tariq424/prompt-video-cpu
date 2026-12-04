@@ -306,10 +306,12 @@ def explainer_layout(job):
     """Visual slots of a Remotion explainer: [{id, sid, si, vi, start, dur, label, vo, editable, visual, beat}] (seconds of the output)."""
     from .pipeline import Job
     tz = _tl_json(job, "explainer"); plan = Job(job).plan(); secs = plan["sections"]; out = []
-    beats = [b for b in tz["beats"] if b["id"] != "end" and not b.get("insert")]   # your inserts (insert.py) are not sections
-    for si, b in enumerate(beats):
-        if si >= len(secs): break
-        sec = secs[si]; vis = ([{"id": "_title", "type": "chart"}] if si == 0 else []) + list(sec["visuals"])
+    # owner 2026-12-04: matched by SECTION ID, not position - the cold open (and the source quotes) are beats of their own
+    # before a section, so by position every label read one section late ("s8_5 Source clip" over s7_5's STAGE scene)
+    at = {sec["id"]: k for k, sec in enumerate(secs)}
+    beats = [b for b in tz["beats"] if b["id"] in at and not b.get("insert")]   # your inserts (insert.py) are not sections
+    for b in beats:
+        si = at[b["id"]]; sec = secs[si]; vis = ([{"id": "_title", "type": "chart"}] if si == 0 else []) + list(sec["visuals"])
         gs = _slots(b)
         for gi, (slot, idx) in enumerate(gs):
             f0 = b["bgs"][idx[0]]["from"]; f1 = b["bgs"][gs[gi + 1][1][0]]["from"] if gi + 1 < len(gs) else b["dur"]
@@ -795,7 +797,10 @@ def _tl_props(job, k, sd, bid, lay, dest):
         changed = bid
     else:   # explainer: replace one slot inside its section beat; the new bgs keep the slot number so the layout stays stable
         lb = next(x for x in explainer_layout(job) if x["id"] == bid); b = next(x for x in tz["beats"] if x["id"] == lb["beat"])
-        for i, bg in enumerate(b["bgs"]): bg.setdefault("slot", i)
+        # owner 2026-12-04: numbered by the beat's SLOTS, not list positions - since shot cuts (2026-11-29) a slot can hold several
+        # sub-shots, so "slot = position" swapped the wrong picture and gave the edited slot no frames ("--frames" 22926-22925)
+        for sl, ix in _slots(b):
+            for i in ix: b["bgs"][i].setdefault("slot", sl)
         idx = next(ix for sl, ix in _slots(b) if sl == lb["vi"])
         for bg in bgs: bg["from"] = round(lb["f0"] + bg["from"], 3); bg["slot"] = lb["vi"]
         b["bgs"] = b["bgs"][:idx[0]] + bgs + b["bgs"][idx[-1] + 1:]

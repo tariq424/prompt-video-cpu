@@ -333,6 +333,21 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
     bible_uses, bible_cap = {}, int(cfg.get("asset_bible_max_uses", 3))
     _ids = [v["id"] for sec in plan["sections"] for v in sec.get("visuals", [])]   # where each beat sits, for a source still
     _frac = {b: (k + 0.5) / max(1, len(_ids)) for k, b in enumerate(_ids)}
+    _faces = {}
+    def _face(picture):   # the source person an Asset Bible portrait shows (faces.py), or None
+        if picture not in _faces:
+            try:
+                from . import faces
+                got = faces.who(job, picture, log) if faces.available() else None
+                # a clear pick only: like him (0.2+) and clearly more like him than anyone else in the source (0.1+ ahead)
+                _faces[picture] = got["feat"] if got and got.get("sim", 0) >= 0.2 and got.get("margin", 1) >= 0.1 else None
+            except Exception as e:
+                log(f"  faces: unavailable ({str(e)[:120]})"); _faces[picture] = None
+        return _faces[picture]
+    def _taken():   # source starts already shown (so a person's clips are different moments)
+        try: led = json.loads((job / "build" / "source_excerpts" / "usage.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError): return ()
+        return tuple(float(e.get("start") or 0) for e in led.values())
     for section in plan["sections"]:
         for visual in section.get("visuals", []):
             if visual.get("edit_bgs") or visual.get("edit_clip"):
@@ -348,7 +363,7 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                    "src_mp4": render._source_video(job)}
             ctx["render_unreal"] = lambda c: template_clip(c, "unreal")
             ent = asset_bible.match(bible, vo)
-            if ent: ctx["seed"], ctx["seed_kind"] = str(job / ent["file"]), ent["kind"]   # video seed + Atlas photo board
+            if ent: ctx["seed"], ctx["seed_kind"], ctx["seed_name"] = str(job / ent["file"]), ent["kind"], ent.get("name") or ent.get("id")   # video seed + Atlas photo board
             # the place stands behind the STAGE scene: the one this line names, else the one its section names, else the
             # video's main place (test 2026-12-02: "a single one costs ten billion" and the Moody's line never said "data
             # center", so their STAGE scenes had no backdrop)
@@ -356,9 +371,31 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
             if loc: ctx["backdrop"] = str(job / loc["file"])
             def attempt(name, visual=visual, bid=bid, vo=vo, work=work, ctx=ctx):   # bound now: pass 2 calls it later
                 if name == "source":
+                    sec_ = {**visual, "vo": vo}
                     if not visual["director"]["source_allowed"]:
-                        return "skipped", "context/fact/joke needs independent illustration", None
-                    item = source_visuals.make(cfg, job, job / "build", {**visual, "vo": vo}, log)
+                        # owner 2026-12-04: a line about a person the source shows plays a real clip of them, never a
+                        # cut-out of their picture on a STAGE scene
+                        req = None
+                        if ctx.get("seed_kind") == "character" and cfg.get("source_people_first", True):
+                            feat = _face(ctx["seed"])
+                            if feat is not None:
+                                sec_["person_feat"] = feat
+                                req = source_visuals.person_request(job, vo, _frac.get(bid), taken=_taken(), feat=feat)
+                            else:
+                                log(f"  {bid}: {ctx.get('seed_name') or 'the person'} could not be matched to a face in the source; no person clip")
+                        if not req:
+                            return "skipped", "context/fact/joke needs independent illustration", None
+                        log(f"  {bid}: a line about {ctx.get('seed_name') or 'a person'}: their own clip from the source at {req['start']:.1f}s")
+                        tried = list(_taken())
+                        for _ in range(3):   # a moment with no well-framed face is refused; two other moments are tried
+                            item = source_visuals.make(cfg, job, job / "build", {**sec_, "source_visual": req,
+                                                       "director": {**visual["director"], "source_allowed": True}}, log)
+                            if item: break
+                            tried.append(req["start"])
+                            req = source_visuals.person_request(job, vo, _frac.get(bid), taken=tuple(tried), feat=feat)
+                            if not req: break
+                    else:
+                        item = source_visuals.make(cfg, job, job / "build", sec_, log)
                     if not item:
                         return "failed", "no suitable source asset; continue full ladder", None
                     rel = str(Path(item["path"]).relative_to(job)).replace("\\", "/")
@@ -417,7 +454,7 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
             drawn = [n for n in names if n in ("studio3d", "physics", "motion", "hyperframes", "threejs", "illustration")]
             at = names.index(drawn[0]) if drawn else names.index("card") if "card" in names else len(names)
             names[at:at] = ["snapshot", "pattern"]
-            if ent and ent["kind"] == "character" and loc and "blender" in names and cfg.get("stage_bible_scenes", True):
+            if ent and ent["kind"] == "character" and loc and "blender" in names and cfg.get("stage_bible_scenes", True)                     and cfg.get("stage_people_cutouts", False):   # the photo-board scene needs the person cut out
                 # owner 2026-12-02: "map his bible picture onto a 3D panel, but build actual 3D server racks behind him": a line
                 # about a bible person in a bible place is a STAGE scene first (photo board, the place behind, 3D objects)
                 names.remove("blender"); names.insert(1, "blender")

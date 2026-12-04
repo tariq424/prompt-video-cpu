@@ -26,6 +26,7 @@ def still_ok(bg):
     if bg.get("type") != "image" or _own(bg): return False
     if bg.get("fit") == "still": return False                      # a slide / chart stays readable
     if bg.get("fit") == "frame" and bg.get("credit"): return False  # a credited photo is shown whole
+    if bg.get("fit") == "portal": return False                     # someone else's picture in its framed window
     return bool(bg.get("src"))
 
 
@@ -40,7 +41,8 @@ def designed(bg):
 
 
 def clip_ok(bg):
-    return bg.get("type") == "video" and not _own(bg) and not designed(bg) and bool(bg.get("src"))
+    # a quote (quotes.py) plays whole with its own sound: never cut, sped or re-started
+    return bg.get("type") == "video" and not _own(bg) and not designed(bg) and not bg.get("quote") and bool(bg.get("src"))
 
 
 def split(data, sub_secs, clip_len, log=print):
@@ -78,7 +80,7 @@ def split(data, sub_secs, clip_len, log=print):
                     st = round(room * STARTS[k % len(STARTS)], 2) + float(bg.get("start", 0) or 0) * (k == 0)
                     if st > 0: sb["start"] = st
                     else: sb.pop("start", None)
-                    p = None if bg.get("fit") == "frame" else PUNCH[k % len(PUNCH)]   # a landscape clip shown whole: cut, no crop
+                    p = None if bg.get("fit") in ("frame", "portal") else PUNCH[k % len(PUNCH)]   # a landscape clip shown whole: cut, no crop
                     if p: sb["punch"] = p
                     if k: sb["cut"] = True
                     if sub > d - 0.05: sb["freezeAt"] = max(0.1, round(d - (sb.get("start") or 0) - 0.12, 2))   # a very short clip
@@ -100,7 +102,7 @@ def face_punches(data, root, log=print):
     cache, k, added = {}, 0, 0
     for b in data.get("beats", []):
         for bg in b.get("bgs") or []:
-            if bg.get("type") != "video" or not str(bg.get("tag") or "").startswith("SOURCE") or bg.get("punch") or bg.get("fit") == "frame":
+            if bg.get("type") != "video" or not str(bg.get("tag") or "").startswith("SOURCE") or bg.get("punch") or bg.get("fit") in ("frame", "portal"):
                 continue
             k += 1
             if k % 2: continue   # every other source shot stays whole

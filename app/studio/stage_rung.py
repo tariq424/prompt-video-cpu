@@ -276,6 +276,11 @@ def render(cfg, prompt, narration, out_mp4, width=1920, height=1080, duration=6.
             # renders on the atlas runtime (templates/scene-atlas.js); the STAGE-runtime scene-beat.js stays as the fallback
             content.update(name=slug, duration=duration, width=int(width), height=int(height))
             skinned = None
+            if plate and (plate_kind or "character") == "character" and not cfg.get("stage_people_cutouts", False):
+                # owner 2026-12-04: "he seems like a flat cutout zooming in like a poster ... look at the elbow, it seems cut out":
+                # a person is never cut out onto a STAGE scene (board or skin); people beats show a real clip of them instead
+                log(f"  {slot}: no cut-out person in the scene (stage_people_cutouts off); objects and place only")
+                plate = None
             if plate and Path(plate).is_file() and cfg.get("stage_skins", True):
                 # owner 2026-12-02: "use the Flow images as materials on the 3D geometry" - the bible subject is cut out and
                 # wrapped on a bending mesh (a person: a curved billboard turning slowly; an object: a turn), not a flat board

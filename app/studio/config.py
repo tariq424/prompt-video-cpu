@@ -192,6 +192,11 @@ DEFAULTS = {
     "studio3d_samples": 32, "studio3d_fps": 24, "studio3d_max_secs": 10, "studio3d_timeout": 1500,
     "republish_watch": True,   # owner, 2026-11-19: a finished video changed outside the editor still replaces its published / staged copies
     "newsroom_staging": "F:/videos/newsroom/staging",   # where Newsroom keeps its staged copies (compared with the job's files)
+    "stage_people_cutouts": False,   # owner 2026-12-04: no cut-out people in STAGE (flat poster, clipped elbows); a person -> source clip
+    "source_people_first": True,     # owner 2026-12-04: a beat about a person shows a real clip of them from the source first
+    "source_portal": True,           # owner 2026-12-04: someone else's clip plays in a framed window over its blurred self, credit chip
+    "source_quotes": True,           # owner 2026-12-04: the source says it (its own sound), then our narration delivers the take
+    "source_quotes_max": 4,          # quotes per explainer (each 3-9 s: short excerpts with commentary)
     "commons_on": True,    # owner 2026-12-04: Wikimedia Commons video in the stock search (PD / CC0 / CC BY / BY-SA; credited)
     "dvids_on": False,     # owner 2026-12-04: DVIDS wired, OFF until DVIDS_API_KEY is in the .env and this is switched on
     "physics_react_on": True,   # owner 2026-12-04: real Rapier physics clips, just below STAGE; only for lines with literal physics
