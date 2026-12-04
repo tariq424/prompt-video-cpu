@@ -309,6 +309,11 @@ def _img_rung(ctx, img, tag):
         if clip:
             good, why = clip_ok(ctx["cfg"], clip, ctx["work"], f"{img.stem}_plate")
             if good: return Path(clip), img, f"{tag} -> Atlas plate"
+    if not ctx["cfg"].get("cpu_parallax", False):   # owner 2026-12-03: static or real 3D; warped paper is banned (the CPU depth parallax is off everywhere): a plain still clip instead
+        clip = still_clip(img, ctx["work"] / f"{img.stem}_still.mp4", ctx["need"], ctx["W"], ctx["H"])
+        if clip: return clip, img, f"{tag} (still)"
+        ctx["images"].append(img)
+        return None, img, f"{tag}: could not make a still clip"
     out = ctx["work"] / f"{img.stem}_i2v.mp4"
     clip = image_to_video(img, out, ctx["need"], ctx["W"], ctx["H"], ctx["log"])
     good, why = clip_ok(ctx["cfg"], clip, ctx["work"], img.stem)

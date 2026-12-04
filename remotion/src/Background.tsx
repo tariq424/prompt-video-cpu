@@ -209,6 +209,7 @@ const ShotInner: React.FC<{ bg: Bg; dur: number; seed: number }> = ({ bg, dur, s
       </AbsoluteFill>
     );
   }
+  const stillMove = false;                      // no drift / zoom on a plain still (real moves are Atlas shots)
   const imgW = (height * 1920) / 1088;          // rendered width of a 16:9 still at full frame height
   const range = (imgW - width) * 0.85;           // how far we can scroll
   const leftToRight = seed % 2 === 0;
@@ -217,8 +218,14 @@ const ShotInner: React.FC<{ bg: Bg; dur: number; seed: number }> = ({ bg, dur, s
   const z = interpolate(p, [0, 1], [1.02, 1.08]);
   return (
     <AbsoluteFill style={{ opacity: fadeIn, overflow: "hidden" }}>
-      <Img src={asset(bg.src)} style={{ position: "absolute", top: 0, left: 0, height: "100%", width: imgW, maxWidth: "none",
-        transform: `translateX(${x}px) scale(${z})`, transformOrigin: "center center" }} />
+      {/* owner 2026-12-03: "static images are fine, warped paper is banned". The old pan set the width for a 16:9 picture, so
+          a square Cloudflare picture was stretched 1.78x sideways; a still now fills the frame at its own aspect, still */}
+      {/* owner 2026-12-03: "a square image on a blurred cinematic image is fine, stretch is not": the picture is shown WHOLE
+          (contain) over a blurred, enlarged copy of itself; a 16:9 picture simply fills the frame */}
+      <Img src={asset(bg.src)} style={{ position: "absolute", top: 0, left: 0, width: "100%", height: "100%", objectFit: "cover",
+        filter: "blur(38px) brightness(0.55)", transform: "scale(1.15)" }} />
+      <Img src={asset(bg.src)} style={{ position: "absolute", top: 0, left: 0, width: "100%", height: "100%", objectFit: "contain",
+        ...(stillMove ? { transform: `translateX(${x * (width / imgW)}px) scale(${z})`, transformOrigin: "center center" } : {}) }} />
       <AbsoluteFill style={{ background: shade }} />
     </AbsoluteFill>
   );

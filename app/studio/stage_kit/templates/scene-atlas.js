@@ -338,7 +338,8 @@
           const lift = mode0 === 'float' ? h / 2 - 0.035 : h / 2 + 0.06; m.position.y = lift; g.add(m);   // a ship sits IN the water
           const mode = ['flap', 'beat', 'sway', 'turn', 'float'].includes(o.motion2) ? o.motion2 : 'sway', pos = geo.attributes.position;
           g.userData.tick = (t) => {
-            const fl = Math.sin(t * 5.2), bend = mode === 'flap' ? 0.55 * fl : mode === 'beat' ? 0.42 * fl : 0.18;
+            // owner 2026-12-03: "warped paper is banned" - a card that is not a wing stays rigid (no curve, no flex)
+            const fl = Math.sin(t * 5.2), bend = mode === 'flap' ? 0.55 * fl : mode === 'beat' ? 0.42 * fl : 0;
             for (let i = 0; i < pos.count; i++) { const x = base[i * 3], y = base[i * 3 + 1], u = (x / w + 0.5);   // 0 at the root, 1 at the tip
               const e = Math.abs(u - 0.5) * 2;   // 'beat': a whole bird, both wings beat about the body in the middle
               const z = mode === 'flap' ? bend * w * u * u : mode === 'beat' ? bend * w * e * e * 0.5 : bend * w * (u - 0.5) * (u - 0.5) * 2;

@@ -54,3 +54,12 @@ def test_flow_returns_as_soon_as_all_are_in(monkeypatch):
     page, tv, fa, clock, t0 = _fake(monkeypatch, {60: 20})
     assert len(_driver()._wait_stall(fa, tv, page, set(), 20, 15, "msg", 5, 3)) == 20
     assert (clock.t - t0) < 120
+
+
+def test_no_cpu_warp_anywhere_by_default():
+    """Owner 2026-12-03: static or real 3D; warped paper is banned."""
+    from studio import config, camera_moves
+    assert config.DEFAULTS["camera_moves"] == "static" and not config.DEFAULTS.get("cpu_parallax", False)
+    assert camera_moves.mode({}) == "legacy" and camera_moves.mode({"camera_moves": "atlas"}) == "framed"
+    src = (ROOT / "remotion" / "src" / "Background.tsx").read_text(encoding="utf-8")
+    assert 'objectFit: "contain"' in src and "const stillMove = false" in src and "blur(38px)" in src

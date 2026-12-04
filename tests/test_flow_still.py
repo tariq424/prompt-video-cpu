@@ -19,7 +19,8 @@ def test_route_registered():
 def test_provider_order_cheapest_first():
     assert "flow" in imagegen.PROVIDERS
     order = config.DEFAULTS["imagegen_providers"]
-    assert order.index("cloudflare") < order.index("hf") < order.index("flow") < order.index("chatgpt")
+    # 2026-12-03 measured speeds: Cloudflare 9 s, HF 20 s, Bing 52 s, ChatGPT 76 s (per-prompt Flow is off: flow_on)
+    assert order.index("cloudflare") < order.index("hf") < order.index("bing") < order.index("chatgpt")
     assert "flow" not in imagegen.GOOGLE_IMAGE_PROVIDERS   # it keeps its place; Gemini alone is pushed last
 
 

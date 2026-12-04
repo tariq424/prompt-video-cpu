@@ -80,7 +80,10 @@ SCENE_MOVES = ("wide", "pull", "spin")     # no single subject (landscape, crowd
 
 
 def mode(cfg):
-    return "framed" if str((cfg or {}).get("camera_moves", "framed")).lower() == "framed" else "legacy"
+    """owner 2026-12-03: static or real 3D; warped paper is banned (the CPU depth parallax is off everywhere). "static" (default): stills are shown as they are, no pre-rendered move. "atlas" (or the old "framed"): each
+    still shot gets a real Atlas 3D move; a shot Atlas can't render stays static."""
+    m = str((cfg or {}).get("camera_moves", "static")).lower()
+    return "framed" if m in ("atlas", "framed") else "legacy"
 
 
 def ease(p):
@@ -668,6 +671,9 @@ def framed_copy(data, root, cfg, log=print, stop=lambda: False, roots=None):
             # owner 2026-12-02: "no flat parallax" - each sub-shot is the picture on a plane in 3D under an Atlas camera move;
             # the CPU depth-warp path is the fallback when Atlas can't render
             if atlas and j[1][0][0] != "whole" and _atlas_shot(cfg, j, W, H): return
+            if not cfg.get("cpu_parallax", False):   # owner 2026-12-03: no CPU warp; the shot stays a static still
+                with lock: errs.append("Atlas could not render it; shown static")
+                return
             try: render_path(j[0], j[1], j[2], focus=j[3], size=(W, H), box=j[4])
             except Exception as e:
                 with lock: errs.append(str(e)[:160])
