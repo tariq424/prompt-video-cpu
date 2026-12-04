@@ -128,6 +128,8 @@ def _cards(job, plan, log):
 
 def _credit_source(job, v, bg):
     """A clip of someone else's video carries a small side credit while it plays (source_visuals.side_credit)."""
+    if v.get("clip_credit") and v.get("stock"):   # a free-licence clip (Wikimedia Commons, DVIDS): its author and licence
+        bg["side_credit"] = v["clip_credit"]; return
     if v.get("stock_src") == "source" or str(v.get("tag") or "").startswith("SOURCE"):
         from . import source_visuals
         c = source_visuals.side_credit(job)

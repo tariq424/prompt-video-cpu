@@ -188,6 +188,25 @@ def _named_people_near(path):
     return []
 
 
+def _extra_sources():
+    """{"commons": True|False, "dvids": key|None} from the settings (commons_on, dvids_on) and the .env key."""
+    try: cfg = config.load()
+    except Exception: cfg = {}
+    key = _keys().get("DVIDS_API_KEY") if cfg.get("dvids_on", False) else None
+    return {"commons": bool(cfg.get("commons_on", True)), "dvids": key or None}
+
+
+# the fields a chosen clip keeps (credits: CC BY / BY-SA and DVIDS need them in the description and on screen)
+KEEP = ("id", "src", "orient", "query", "dur", "w", "h", "file", "page", "author", "desc", "license", "credit", "clip_credit")
+
+
+def apply_credit(v, c):
+    """A chosen clip's credits onto its visual: the description line and the on-screen side credit (free-licence sources)."""
+    for k in ("credit", "clip_credit"):
+        if c.get(k): v[k] = c[k]
+        else: v.pop(k, None)
+
+
 def search_slot(queries, orient, text, log, want_long_side, cache, people=None):
     """All candidates for one slot, interleaved across sources and queries. cache: dict persisted by the caller.
     A named person, and a person-only query that would stand in for one, is not sent."""
@@ -211,6 +230,20 @@ def search_slot(queries, orient, text, log, want_long_side, cache, people=None):
                 from . import archive
                 cache[k] = archive.videos(q, orient, log, want_long_side)
             lists.append(cache[k])
+        if i == 0 and orient != "portrait":   # owner 2026-12-04: Wikimedia Commons video (real event footage, free licences);
+            ext = _extra_sources()            # DVIDS only once its key is set and dvids_on is on
+            if ext.get("commons"):
+                k = f"commons|{orient}|{q}"
+                if k not in cache:
+                    from . import extra_footage
+                    cache[k] = extra_footage.commons(q, orient, log, want_long_side)
+                lists.append(cache[k])
+            if ext.get("dvids"):
+                k = f"dvids|{orient}|{q}"
+                if k not in cache:
+                    from . import extra_footage
+                    cache[k] = extra_footage.dvids(q, orient, log, ext["dvids"], want_long_side)
+                lists.append(cache[k])
         if space and i == 0:
             k = f"nasa|{q}"
             if k not in cache: cache[k] = nasa(q, log)
@@ -1001,9 +1034,9 @@ def fill(cfg, slots, orient, need, out_dir, log, stop, want_long_side, max_secs,
                 if not ok:
                     log(f"  {s['id']}: skipped {c['src']} clip {cid} ({why})")
                     st.setdefault("rejected", {}).setdefault(s["id"], []).append({"id": cid, "src": c["src"], "why": why, "sheet": str(sh), "desc": c.get("desc", "")[:80],
-                        "clip": {k: c.get(k) for k in ("id", "src", "orient", "query", "dur", "w", "h", "file", "page", "author", "desc")}})
+                        "clip": {k: c.get(k) for k in KEEP}})
                     continue
-                c["seen"] = seen; got.append({k: c.get(k) for k in ("id", "src", "orient", "query", "dur", "w", "h", "file", "page", "author", "desc", "seen")}); used.add(cid)
+                c["seen"] = seen; got.append({k: c.get(k) for k in KEEP + ("seen",)}); used.add(cid)
             st["picked"][s["id"]] = got; save()
             lock = f" [subject: {sj['name']}]" if sj else ""
             if got:
@@ -1085,6 +1118,7 @@ def long_broll(job, plan, cfg, log, stop, safe=None):
         c = (picked.get(v["id"]) or [None])[0]
         if c and media.ok(d / "clips" / f"{c['id']}.mp4"):
             v["stock"] = str((d / "clips" / f"{c['id']}.mp4").relative_to(job)).replace("\\", "/"); v["stock_src"] = c["src"]; n += 1
+            apply_credit(v, c)
     # locked shots with no confirmed footage: 3D reconstruction clips (never a photo-real AI image of the wrong livery/model)
     miss = [(s, v) for s, v in vis if v.get("subject") and not v.get("stock")]
     if miss:

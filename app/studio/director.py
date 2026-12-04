@@ -402,6 +402,7 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                             for field in ("g", "chart", "illustration"):
                                 visual.pop(field, None)
                             visual.update(stock=str(src.relative_to(job)).replace("\\", "/"), stock_src="stock")
+                            footage.apply_credit(visual, clip)   # CC BY / DVIDS: description credit + on-screen side credit
                             return "fired", "checked stock clip", clip
                     return "failed", "no suitable stock", None
                 if name == "blender" and cfg.get("blender_on", True):

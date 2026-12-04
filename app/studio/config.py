@@ -192,6 +192,8 @@ DEFAULTS = {
     "studio3d_samples": 32, "studio3d_fps": 24, "studio3d_max_secs": 10, "studio3d_timeout": 1500,
     "republish_watch": True,   # owner, 2026-11-19: a finished video changed outside the editor still replaces its published / staged copies
     "newsroom_staging": "F:/videos/newsroom/staging",   # where Newsroom keeps its staged copies (compared with the job's files)
+    "commons_on": True,    # owner 2026-12-04: Wikimedia Commons video in the stock search (PD / CC0 / CC BY / BY-SA; credited)
+    "dvids_on": False,     # owner 2026-12-04: DVIDS wired, OFF until DVIDS_API_KEY is in the .env and this is switched on
     "physics_react_on": True,   # owner 2026-12-04: real Rapier physics clips, just below STAGE; only for lines with literal physics
     "threejs_on": True,   # owner, 2026-11-21: our own Three.js 3D diorama rung, just before the card in both ladders (60 s cap)
     "hyperframes_on": True,   # owner, 2026-11-18: HyperFrames motion graphic rung (local render only), after motion, before the card
