@@ -18,6 +18,7 @@ import math
 import os
 import subprocess
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -656,10 +657,13 @@ def framed_copy(data, root, cfg, log=print, stop=lambda: False, roots=None):
     jobs = [(j[0], j[1], j[2], j[4], j[5]) for j in jobs]
     # one render per output file: the same picture with the same path is used in several slots (253 renders for 176 clips),
     # and two workers writing one file at once corrupted it
-    todo, mine = [], set()
+    todo, mine, known_bad = [], set(), 0
     for j in jobs:
         if j[2] in mine or (j[2].exists() and j[2].stat().st_size > 1000): continue
+        if _failed(j[2]).exists():   # owner 2026-12-04: a shot Atlas could not render stays static; it is not retried on every
+            known_bad += 1; continue  # beat edit (two such shots cost ~245 s per edit on the Katt video)
         mine.add(j[2]); todo.append(j)
+    if known_bad: log(f"Camera moves: {known_bad} shot(s) that could not be rendered before stay static")
     if todo:
         n = max(1, min(int(cfg.get("camera_moves_workers", 0) or 0) or max(2, (os.cpu_count() or 4) // 4), 8, len(todo)))
         if cfg.get("atlas_subshots", True): n = min(n, 3)   # each Atlas shot is a headless Chrome on the GPU
@@ -673,6 +677,7 @@ def framed_copy(data, root, cfg, log=print, stop=lambda: False, roots=None):
             if atlas and j[1][0][0] != "whole" and _atlas_shot(cfg, j, W, H): return
             if not cfg.get("cpu_parallax", False):   # owner 2026-12-03: no CPU warp; the shot stays a static still
                 with lock: errs.append("Atlas could not render it; shown static")
+                _mark_failed(j[2], "Atlas could not render it")
                 return
             try: render_path(j[0], j[1], j[2], focus=j[3], size=(W, H), box=j[4])
             except Exception as e:
@@ -700,6 +705,19 @@ def framed_copy(data, root, cfg, log=print, stop=lambda: False, roots=None):
         try: reframe.apply(out, root, roots, log)
         except Exception as e: log(f"  reframe skipped ({str(e)[:120]})")
     return out
+
+
+def _failed(target):
+    return Path(target).with_name(Path(target).stem + ".failed")
+
+
+def _mark_failed(target, why):
+    """Remember that this exact shot (picture + path + size: the file name is its hash) could not be rendered."""
+    try:
+        Path(target).parent.mkdir(parents=True, exist_ok=True)
+        _failed(target).write_text(json.dumps({"why": why, "t": time.time()}), encoding="utf-8")
+    except OSError:
+        pass
 
 
 def _at(lst, item):

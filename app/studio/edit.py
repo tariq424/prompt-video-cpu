@@ -777,11 +777,12 @@ def preview(job, bid, cids, fit, cfg, log):
 def _short_props(job, sd, bid, lay, dest):
     return _tl_props(job, "short", sd, bid, lay, dest)
 
-def _tl_props(job, k, sd, bid, lay, dest):
+def _tl_props(job, k, sd, bid, lay, dest, tz=None, swap_only=False):
     """Teaser props with this beat's (Short) / visual slot's (explainer) backgrounds replaced (media as http URLs for the preview
-    renderer). -> (props, (a, e)), or with dest (the real splice) (props, (a, e), timeline to save)"""
+    renderer). -> (props, (a, e)), or with dest (the real splice) (props, (a, e), timeline to save).
+    tz: a timeline already in memory, changed in place (apply_many swaps several slots into one timeline)."""
     from . import review
-    tz = _tl_json(job, k); pub = _tl_pub(job, k)
+    tz = _tl_json(job, k) if tz is None else tz; pub = _tl_pub(job, k)
     story = _story(job)
     bgs = [to_bg(sd, it, p, s0, story, dest=dest) for it, p, s0, _ in lay]
     if k == "short":
@@ -807,6 +808,7 @@ def _tl_props(job, k, sd, bid, lay, dest):
         changed = lb["beat"]
     frames = short_frames(tz)[0] if k == "short" else _frames_of(tz)[0]
     a, e = next((x[1], x[2]) for x in frames if x[0] == bid)
+    if swap_only: return None, (a, e), tz   # apply_many: the camera-move pass runs once for the whole batch
     bid = changed
     from . import camera_moves, config as _cfg
     ccfg = _cfg.load()   # framed camera moves: stills pre-rendered for Remotion; the saved timeline only remembers each still's move
@@ -1004,11 +1006,20 @@ def can_undo(job): return _ie().can_undo(job) if _iv(job) else (bool(history(job
 
 def status(job): return _busy.get(str(Path(job)), "")
 
+_pending = {}   # job dir -> {beat id: (cids, fit)}: applies sent while one was running (go in together, apply_many)
+
+
 def start_apply(job, bid, cids, fit, cfg, log):
     if _iv(job): return _ie().start_apply(job, bid, cids, fit, cfg, log)
     key = str(Path(job))
     with _lk:
-        if _busy.get(key): return "Already applying an edit to this video."
+        if _busy.get(key):
+            # owner 2026-12-04: a beat applied while another is being spliced waits, and every waiting beat then goes into the
+            # video in ONE pass (apply_many) instead of one full pass each
+            _pending.setdefault(key, {})[bid] = (list(cids), fit)
+            log(f"Edit {bid}: queued - it goes into the video together with the other waiting beats when the current splice ends")
+            _busy[key] = _busy[key].split(" (+")[0] + f" (+{len(_pending[key])} queued)"
+            return ""
         _busy[key] = f"Applying the new visual to {bid}..."
     def run():
         from .pipeline import Job
@@ -1018,6 +1029,12 @@ def start_apply(job, bid, cids, fit, cfg, log):
         try:
             with gpu_lock.holder(desc=f"editor-apply:{jid}:{bid}"):
                 apply(job, bid, cids, fit, cfg, log)
+                while True:   # the beats queued meanwhile, all in one pass
+                    with _lk:
+                        more = _pending.pop(key, {})
+                        if more: _busy[key] = f"Applying {len(more)} queued beat(s) in one pass..."
+                    if not more: break
+                    apply_batch(job, [(b_, c_, f_) for b_, (c_, f_) in more.items()], cfg, log)
         except Exception as e:
             import traceback
             msg = LOCKED_MSG if isinstance(e, FileLocked) or "WinError 5" in str(e) or "WinError 32" in str(e) else str(e)[:300]
@@ -1034,10 +1051,36 @@ def start_apply(job, bid, cids, fit, cfg, log):
                     if rv and bid in rv.get("beats", {}): rv["beats"][bid]["msg"] = f"Not applied: {msg}"; review.save(ws, rv)
             except Exception: pass
         finally:
-            _busy[key] = ""
+            with _lk:
+                _busy[key] = ""; left = _pending.pop(key, {})
             editor_session.apply_finished(jid)
+            for b_, (c_, f_) in left.items():   # queued behind an edit that failed: never dropped - they run now (batched)
+                start_apply(job, b_, c_, f_, cfg, log)
     _busy.pop(key + ":err", None)
     threading.Thread(target=run, daemon=True).start(); return ""
+
+def apply_batch(job, items, cfg, log):
+    """Several beats from the editor at once: items = [(bid, cids, fit)]. One beat -> apply(); more -> apply_many (one pass)."""
+    from . import review
+    if len(items) == 1: return apply(job, *items[0], cfg, log)
+    job = Path(job); planned = []
+    for bid, cids, fit in items:
+        k, ws, sd, rv, d, lay, mode, why = _plan_beat(job, bid, cids, fit, cfg)
+        planned.append((bid, cids, sd, lay, mode, why, ws))
+        log(f"Edit {bid}: {', '.join(RUNG(rv, c) for c in cids)} -> {FIT_NAME.get(mode, mode)} ({why})")
+    apply_many(job, [(bid, sd, lay) for bid, _, sd, lay, _, _, _ in planned], cfg, log,
+               label=f"{len(planned)} beats: " + ", ".join(x[0] for x in planned))
+    ws = planned[0][6]
+    with review._lock(ws):
+        rv = review.load(ws)
+        for bid, cids, _, _, mode, why, _ in planned:
+            b = rv["beats"].get(bid)
+            if not b: continue
+            b["edit"] = {"cands": list(cids), "fit": mode, "why": why, "t": time.strftime("%H:%M")}
+            b["decision"], b["chosen"] = "chosen", list(cids); b["current"] = list(cids)
+            b["msg"] = f"Applied ({FIT_NAME.get(mode, mode)}, with {len(planned) - 1} other beat(s) in one pass)."
+        review.save(ws, rv)
+
 
 def apply(job, bid, cids, fit, cfg, log):
     """Render the beat with its new visual and splice it into the output MP4 in place (no re-render of other beats).
@@ -1123,6 +1166,151 @@ def _splice(job, k, outp, a, e, seg, log, keep_old=None):
         youtube_main.queue(job, delay=600)
     except Exception:
         pass
+
+def _splice_many(job, k, outp, ranges, log):
+    """Several beats' frames swapped in ONE pass over the file (apply_many): ranges = [(a, e, seg, keep_old)], frame ranges that
+    don't overlap. One copy of the video track, one cut at every boundary, one join, one remux - instead of all of that per beat.
+    Falls back to one _splice per range when the keyframes don't line up."""
+    ranges = sorted(ranges, key=lambda r: r[0])
+    if any(r1[0] < r0[1] for r0, r1 in zip(ranges, ranges[1:])): raise ValueError("edited ranges overlap")
+    ed = Path(job) / "edit"; ed.mkdir(exist_ok=True)
+    total = tl_frames(job, k)[1]
+    parts = ed / "parts"; shutil.rmtree(parts, ignore_errors=True); parts.mkdir()
+    bounds = sorted({x for a, e, _, _ in ranges for x in (a, e) if 0 < x < total})
+    vcopy = ed / "video_only.mp4"; media.ff("-i", outp, "-map", "0:v", "-c", "copy", vcopy)
+    total_before = _nframes(vcopy)
+    if bounds:
+        media.ff("-i", vcopy, "-c", "copy", "-f", "segment", "-segment_times", ",".join(f"{x / FPS_S - 0.001:.6f}" for x in bounds),
+                 "-reset_timestamps", 1, parts / "p%03d.mp4")
+    else:
+        shutil.copy2(vcopy, parts / "p000.mp4")
+    ps = sorted(parts.glob("p*.mp4")); starts = [0] + bounds
+    ok = len(ps) == len(starts)
+    swap = {}
+    if ok:
+        for a, e, seg, keep in ranges:
+            i = starts.index(a)
+            if _nframes(ps[i]) != e - a: ok = False; break
+            swap[i] = seg
+            if keep is not None: shutil.copy2(ps[i], keep)
+    newv = ed / "video_new.mp4"
+    if ok:
+        lst = ed / "join.txt"
+        lst.write_text("".join(f"file '{Path(swap.get(i, q)).resolve().as_posix()}'\n" for i, q in enumerate(ps)), encoding="utf-8")
+        media.ff("-f", "concat", "-safe", 0, "-i", lst, "-c", "copy", newv)
+        ok = _nframes(newv) == total_before
+    if not ok:
+        log("  keyframes didn't line up for a one-pass splice; splicing the beats one at a time")
+        for q in (vcopy, newv): Path(q).unlink(missing_ok=True)
+        shutil.rmtree(parts, ignore_errors=True)
+        for a, e, seg, keep in ranges: _splice(job, k, outp, a, e, seg, log, keep_old=keep)
+        return
+    tmp = outp.with_name("_edit_" + outp.name)
+    media.ff("-i", newv, "-i", outp, "-map", "0:v", "-map", "1:a?", "-c", "copy", "-movflags", "+faststart", tmp)
+    if abs(_nframes(tmp) - total_before) > 0: tmp.unlink(missing_ok=True); raise RuntimeError("the edited video has a different length; the original is unchanged")
+    try: how = replace_file(tmp, outp, log)
+    finally:
+        for q in (vcopy, newv): Path(q).unlink(missing_ok=True)
+        shutil.rmtree(parts, ignore_errors=True)
+    if how == "copied": log("  (the video was open elsewhere: written over it in place)")
+    try:
+        from . import youtube_main
+        youtube_main.queue(job, delay=600)
+    except Exception:
+        pass
+
+
+def _urlify_props(props, pub, k):
+    from . import review
+    base = review.files_url(pub) + "/"
+    if k == "explainer": props["progress"] = False
+    props["audio"] = base + props["audio"]
+    for b in props["beats"]:
+        for g in b["bgs"]:
+            if g.get("src") and not g["src"].startswith("http"): g["src"] = base + g["src"]
+            if g.get("layers"): g["layers"] = [x if x.startswith("http") else base + x for x in g["layers"]]
+            if (g.get("inset") or {}).get("src") and not g["inset"]["src"].startswith("http"): g["inset"]["src"] = base + g["inset"]["src"]
+        for gr in b.get("graphics", []):
+            th = gr.get("g", {}).get("thumb")
+            if th and not str(th).startswith("http"): gr["g"]["thumb"] = base + th
+    return props
+
+
+def apply_many(job, edits, cfg, log, label="batch"):
+    """owner 2026-12-04: "if doing several beats in one pass would be much faster, then please make that change". Several
+    explainer slots / Short beats re-made at once: edits = [(bid, sd, lay)] (lay as layout() gives it). Each beat's frames are
+    rendered on their own (a Remotion start is ~5 s), but the keyframe check, the camera-move pass, the before/after file
+    check and the splice into the video happen ONCE for all of them. One undo step brings them all back. -> {bid: (a, e)}"""
+    from .pipeline import Job
+    from . import camera_moves, config as _cfg
+    job = Path(job); k = kind(job)
+    if k not in TL: raise ValueError("batch edits work on Remotion timelines (explainer, Short)")
+    if not edits: return {}
+    t0 = time.time(); outp = _tl_out(job, k); ed = job / "edit"; ed.mkdir(exist_ok=True)
+    ensure_keyframes(job, log, k)
+    clean_leftovers(job); _clear_prev(job)
+    pre = _vstats(outp); pub = _tl_pub(job, k)
+    hd = _hnew(job); shutil.copy2(pub / "teaser.json", hd / "teaser.json")
+    tz = _tl_json(job, k); got, ranges, plan_prev = {}, [], []
+    try:
+        for bid, sd, lay in edits:   # every swap into ONE timeline (no camera-move pass per beat: _tl_props' own is skipped below)
+            _, (a, e), tz = _tl_props(job, k, sd, bid, lay, dest=pub, tz=tz, swap_only=True)
+            got[bid] = (a, e)
+        ccfg = _cfg.load()
+        props = _urlify_props(camera_moves.framed_copy(tz, pub, ccfg, log=lambda *_: None), pub, k)
+        if camera_moves.mode(ccfg) == "framed":   # a framed shot right after an edit dissolves over it: render it too
+            frames = short_frames(tz)[0] if k == "short" else _frames_of(tz)[0]
+            starts = camera_moves.first_framed_at(props)
+            for bid, (a, e) in list(got.items()):
+                while e in starts:
+                    nxt = next((x[2] for x in frames if x[1] == e), None)
+                    if nxt is None or nxt <= e: break
+                    e = nxt
+                got[bid] = (a, e)
+        for n, (bid, (a, e)) in enumerate(sorted(got.items(), key=lambda x: x[1][0])):
+            raw, seg = ed / f"segraw_{n}.mp4", ed / f"segnew_{n}.mp4"
+            tr = time.time()
+            _render(job, "Teaser", props, raw, cfg, log, frames=(a, e - 1), scale=1.0, audio=False)
+            media.ff("-i", raw, "-an", *ENC_S, "-frames:v", e - a, "-force_key_frames", "0", "-forced-idr", 1, seg)
+            raw.unlink(missing_ok=True)
+            if _nframes(seg) != e - a: raise RuntimeError(f"rendered {_nframes(seg)} frames for {bid}, expected {e - a}")
+            ranges.append((a, e, seg, hd / f"old_{n}.mp4"))
+            log(f"  {bid}: rendered {e - a} frames in {time.time() - tr:.0f}s")
+        _splice_many(job, k, outp, ranges, log)
+    except Exception:
+        shutil.rmtree(hd, ignore_errors=True)
+        for q in list(ed.glob("segraw_*.mp4")) + list(ed.glob("segnew_*.mp4")): q.unlink(missing_ok=True)
+        raise
+    (pub / "teaser.json").write_text(json.dumps(tz, indent=1, ensure_ascii=False), encoding="utf-8")
+    if k != "short":   # remembered in the plan, so a full re-render keeps the edits (explainer.build reads edit_bgs)
+        j = Job(job); plan = j.plan(); lays = {x["id"]: x for x in explainer_layout(job)}
+        for bid, _, _ in edits:
+            lb = lays[bid]; tb = next(x for x in tz["beats"] if x["id"] == lb["beat"])
+            idx = next(ix for sl, ix in _slots(tb) if sl == lb["vi"])
+            vi = lb["vi"] - (1 if lb["si"] == 0 else 0)
+            if 0 <= vi < len(plan["sections"][lb["si"]]["visuals"]):
+                v = plan["sections"][lb["si"]]["visuals"][vi]
+                plan_prev.append({"si": lb["si"], "vi": vi, "edit_bgs": v.get("edit_bgs"), "edit_slot": v.get("edit_slot")})
+                v["edit_bgs"] = [dict({x: y for x, y in tb["bgs"][i].items() if x != "slot"}, **{"from": round(tb["bgs"][i]["from"] - lb["f0"], 3)}) for i in idx]
+                v["edit_slot"] = round(lb["f1"] - lb["f0"], 3)
+        j.save_plan(plan)
+    _stamp_keyframes(job, k)
+    for _, _, seg, _ in ranges: Path(seg).unlink(missing_ok=True)
+    post = _vstats(outp)
+    ver = {"frames_same": pre["frames"] == post["frames"], "decode_ok": post["decode_errors"] == 0,
+           "audio_same": pre["audio_md5"] == post["audio_md5"], "frames": post["frames"]}
+    meta = {"beat": ",".join(b for b, _, _ in edits), "beats": [b for b, _, _ in edits], "kind": k, "type": "batch",
+            "t": time.strftime("%Y-%m-%d %H:%M"), "label": label,
+            "ranges": [[a, e, f"old_{n}.mp4"] for n, (a, e, _, _) in enumerate(ranges)],
+            "plan_prev": plan_prev, "after": _ostamp(outp), "out": str(outp)}
+    (hd / "meta.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
+    j = Job(job); es = j.state.get("edits", [])
+    es += [{"beat": b, "fit": "batch", "t": time.time(), "verify": ver, "kind": k, "h": int(hd.name), "user": False} for b, _, _ in edits]
+    j.save(edits=es, edit_last={"beat": meta["beat"], "ok": True, "msg": f"Applied {len(edits)} beats in one pass.", "t": time.time()})
+    log(f"Batch edit: {len(edits)} beat(s) spliced in {time.time() - t0:.0f}s; frames {'same' if ver['frames_same'] else 'CHANGED'}, "
+        f"audio {'unchanged' if ver['audio_same'] else 'CHANGED'}, decoding {'clean' if ver['decode_ok'] else 'ERRORS'} (undo step {int(hd.name)})")
+    return got
+
 
 def _apply_short(job, bid, sd, lay, cfg, log, hd=None):
     return _apply_timeline(job, "short", bid, sd, lay, cfg, log, hd)
@@ -1217,6 +1405,19 @@ def undo(job, log):
     if m.get("type") == "insert":   # your clip / still put in between beats (insert.py): the whole video from before it
         from . import insert as _ins
         _ins.undo(job, hd, m, log)
+    elif m.get("type") == "batch":   # apply_many: every beat of the batch back in one pass
+        ensure_keyframes(job, log, k)
+        _splice_many(job, k, outp, [(a, e, hd / f, None) for a, e, f in m["ranges"]], log)
+        shutil.copy2(hd / "teaser.json", _tl_pub(job, k) / "teaser.json")
+        if m.get("plan_prev"):
+            plan = j.plan()
+            for pp in m["plan_prev"]:
+                v = plan["sections"][pp["si"]]["visuals"][pp["vi"]]
+                for key in ("edit_bgs", "edit_slot"):
+                    if pp.get(key) is None: v.pop(key, None)
+                    else: v[key] = pp[key]
+            j.save_plan(plan)
+        _stamp_keyframes(job, k)
     elif k in TL:
         ensure_keyframes(job, log, k)   # no-op: the boundaries are still keyframes
         _splice(job, k, outp, m["a"], m["e"], hd / "old.mp4", log)
