@@ -12,6 +12,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 from . import media
 from .render_media import inspect_video
@@ -64,6 +65,84 @@ def _stream_range(url, start, duration, dest):
     if not part.is_file() or part.stat().st_size < 10000:
         raise RuntimeError("stream seek produced no video")
     return part
+
+
+# owner 2026-12-03: "if the job has a YouTube link, download the full video to the local drive at the start of the script
+# phase, then cut all clips locally". The Cybersecurity job downloaded a 26-second range from YouTube for each of its 45 clips
+# (22.6 s each, ~17 min). The whole source is fetched once in the background (720p, video only: clips are muted) into
+# src/cache/ - NOT src/, where render._source_video would take any video for the job's own footage - and every clip is cut
+# from it locally (1-2 s). Until it is there (or if it fails) the range download stays the fallback.
+_FULL = {}   # job dir -> the download thread
+
+
+_DUR = {}
+
+
+def _quick_dur(path):
+    """A video's length by ffprobe, cached per file version."""
+    st = Path(path).stat(); k = (str(path), st.st_size, st.st_mtime_ns)
+    if k not in _DUR: _DUR[k] = float(media.dur(path, tries=2))
+    return _DUR[k]
+
+
+def full_path(job):
+    return Path(job) / "src" / "cache" / "source_full.mp4"
+
+
+def start_full_download(job, url, log, cfg=None):
+    """Start fetching the whole YouTube source in the background (once per job). Never raises."""
+    try:
+        import threading
+        from .transcript import video_id
+        from urllib.parse import urlparse
+        if not (cfg or {}).get("source_full_download", True) or not url: return
+        host = urlparse(url).hostname or ""
+        if host not in ("youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "www.youtu.be") or not video_id(url): return
+        dest = full_path(job)
+        if dest.is_file(): return
+        t = _FULL.get(str(job))
+        if t is not None and t.is_alive(): return
+
+        def run():
+            t0 = time.time()
+            tmp = dest.with_name("source_full.part.%(ext)s")
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            cmd = [sys.executable, "-m", "yt_dlp", "--quiet", "--no-warnings", "--no-playlist", "--force-overwrites",
+                   "--socket-timeout", "30", "-f", "bestvideo[height<=720][ext=mp4]/best[height<=720][ext=mp4]/best[height<=720]",
+                   "-o", str(tmp), "--print", "after_move:%(filepath)j", url]
+            try:
+                out = _run_downloader(cmd, timeout=int((cfg or {}).get("source_full_download_timeout_s", 1800)))
+                got = None
+                for line in reversed(out.splitlines()):
+                    try:
+                        p = Path(json.loads(line))
+                        if p.is_file(): got = p; break
+                    except (ValueError, TypeError):
+                        continue
+                if not got: raise RuntimeError("no file")
+                secs = media.dur(got, tries=1)   # a quick probe (inspect_video decodes the whole file)
+                if secs < 5: raise RuntimeError("the download is not a video")
+                got.replace(dest)
+                log(f"  source video downloaded once for local clips: {dest.stat().st_size // 2**20} MB, "
+                    f"{secs / 60:.0f} min of video, in {time.time() - t0:.0f}s")
+            except Exception as e:
+                log(f"  source video download failed ({' '.join(str(e).split())[:160]}); clips download their own ranges")
+                for f in dest.parent.glob("source_full.part*"):
+                    try: f.unlink()
+                    except OSError: pass
+
+        t = threading.Thread(target=run, daemon=True); _FULL[str(job)] = t; t.start()
+        log("  downloading the whole source video in the background (clips will be cut locally)")
+    except Exception as e:
+        log(f"  source video download not started ({str(e)[:120]})")
+
+
+def wait_full_download(job, log, minutes=10):
+    """Before cutting clips: let a running background download finish (up to `minutes`)."""
+    t = _FULL.get(str(job))
+    if t is None or not t.is_alive(): return
+    log(f"  waiting for the source video download (up to {minutes:g} min)")
+    t.join(minutes * 60)
 
 
 def _download_range(url, start, duration, dest):
@@ -175,9 +254,11 @@ def auto_request(job, sec, min_overlap=3, secs=2.5):
 
 def _extract(job, req, dest, meta, log):
     local = job / "src" / "source_video.mp4"
+    if not local.is_file() and full_path(job).is_file():
+        local = full_path(job)   # the YouTube source, downloaded once (cut locally, no range download)
     start, duration = req["start"], req["duration"]
     if local.is_file():
-        info = inspect_video(local)
+        info = {"duration": _quick_dur(local)}   # a probe, not a full decode (a 2-hour source took >3 min to inspect)
         if start >= info["duration"] or (req["kind"] == "clip" and start + 2.0 > info["duration"]):
             raise ValueError("source timestamp is outside the video")
         duration = min(duration, info["duration"] - start)   # a clip near the end is cut short, not refused
@@ -206,7 +287,7 @@ def _extract(job, req, dest, meta, log):
     else:
         media.ff("-ss", start, "-i", source, "-t", duration, "-an", "-vf", "fps=30,scale=960:-2",
                  "-c:v", "libx264", "-crf", 20, "-pix_fmt", "yuv420p", dest, timeout=120)
-        total = inspect_video(local)["duration"] if source == local else float(inspect_video(source).get("duration") or 0)
+        total = _quick_dur(local) if source == local else float(inspect_video(source).get("duration") or 0)
         start0 = start
         try: start = _best_own_frame(source, start, duration, dest, total, req, log) if own(job) else _best_framed(source, start, duration, dest, total, req, log)
         except ValueError:

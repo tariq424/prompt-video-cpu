@@ -690,8 +690,14 @@ class Studio:
                 gpu_lock.release()
                 gpu_held = False
 
+        if s.get("url"):   # owner 2026-12-03: the whole YouTube source, fetched once in the background for local clips
+            from . import source_visuals
+            source_visuals.start_full_download(j.dir, s["url"], log, cfg)
         for st in stages_for(mode):
             if st in j.state.get("done", []): continue
+            if st in ("short_stock", "broll") and s.get("url"):
+                from . import source_visuals
+                source_visuals.wait_full_download(j.dir, log, float(cfg.get("source_download_wait_min", 10)))
 
             if gpu_held and st not in GPU_STAGES:
                 release_gpu()
