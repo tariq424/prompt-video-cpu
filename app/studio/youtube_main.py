@@ -264,8 +264,13 @@ def process(cfg, job_dir, log=None):
     led.pop("pending_drop", None)
     lp.write_text(json.dumps(led, indent=1), encoding="utf-8")
     if rows.get("short", {}).get("link_error") and rows.get("long", {}).get("video_id"):
-        say(f"Short's Related video not set yet; trying again in {LINK_DELAY // 60} min")
-        queue(job_dir, None, delay=LINK_DELAY)
+        # owner 2026-12-04: a Short can only point at a PUBLISHED explainer (the publisher refuses: "publish the explainer first"), and drops stay Unlisted, so the 30-minute retries could never succeed (8 refusals per job). The link is set when the pair is published; until then nothing is retried.
+        if str(long_d.get("visibility") or "").lower() in ("unlisted", "private"):
+            say("Short's Related video waits for the pair to be published (the explainer is not published yet)")
+            _mark_waiting(job_dir, n)
+        else:
+            say(f"Short's Related video not set yet; trying again in {LINK_DELAY // 60} min")
+            queue(job_dir, None, delay=LINK_DELAY)
     keep = int(cfg.get("youtube_main_keep") or 2)
     try:   # owner: "only last two videos of the same render stay in the channel"
         pr = _http(cfg, "/drops/prune", data={"channel": channel, "job": job, "keep": keep}, timeout=1800)
@@ -275,6 +280,14 @@ def process(cfg, job_dir, log=None):
     except Exception as e:   # the next drop prunes again; a missed delete is never a failed drop
         say(f"older drops not pruned yet ({str(e)[:120]})")
     return True
+
+def _mark_waiting(job_dir, n):
+    """This drop's Short link waits for the pair to be published: no more retries (start-up sweep included)."""
+    lp, led = _ledger(job_dir)
+    for d in led.get("drops") or []:
+        if d.get("n") == n: d["link_waits_publish"] = True
+    lp.write_text(json.dumps(led, indent=1), encoding="utf-8")
+
 
 def _publish(cfg, body):
     """/publish -> task id. An earlier try that stopped part-way left its upload as a Studio draft: the publisher then refuses
@@ -292,6 +305,8 @@ def _relink(cfg, job_dir, job, channel, last, say):
     lo, sh = last.get("long") or {}, last.get("short") or {}
     target = lo.get("video_id")
     if not (target and sh.get("video_id")) or sh.get("related") == target: return True
+    if last.get("link_waits_publish"):
+        return True   # nothing to retry until the pair is published (the publisher sets the link then)
     tries = int(last.get("link_tries") or 0)
     if tries >= LINK_TRIES:
         return True
@@ -304,6 +319,8 @@ def _relink(cfg, job_dir, job, channel, last, say):
         except Exception as e:
             say(f"Short link: its draft couldn't be rebuilt ({str(e)[:120]})"); return False
     ok = _link_only(cfg, {"long": lo, "short": sh}, say)
+    if ok == "unpublished":
+        _mark_waiting(job_dir, last.get("n")); return True
     lp, led = _ledger(job_dir)
     for d in led.get("drops") or []:
         if d.get("n") == last.get("n"):
@@ -323,6 +340,9 @@ def _link_only(cfg, mine, say):
     body.pop("confirm_replace", None)
     try: tid = _http(cfg, "/publish", data=body)["task_id"]
     except Exception as e:
+        if "not published yet" in str(e):
+            say("Short's Related video waits for the pair to be published (the explainer is not published yet)")
+            return "unpublished"
         say(f"Short link not set yet ({str(e)[:120]})"); return False
     t = {}
     for _ in range(60):

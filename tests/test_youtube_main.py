@@ -155,3 +155,22 @@ def test_sweep_uses_the_real_finish_time_not_the_state_file_mtime(tmp_path, monk
     os.remove(old / "state.json"); (old / "state.json").write_text("{}")   # no finished_at: the video's own time
     t = ym.SINCE - 86400; os.utime(old / "output" / "x_explainer_1080p.mp4", (t, t))
     queued.clear(); assert ym.sweep(tmp_path) == 1 and queued == [new.name]
+
+
+def test_unpublished_explainer_stops_the_link_retries(tmp_path, monkeypatch):
+    """Owner 2026-12-04: a Short can only link to a published explainer; an Unlisted drop waits for publishing."""
+    import json
+    from studio import youtube_main as ym
+    job = tmp_path / "job"; (job / "output").mkdir(parents=True)
+    led = {"drops": [{"n": 1, "long": {"video_id": "L"}, "short": {"video_id": "S", "metadata": {"x": 1}}}]}
+    (job / "output" / "youtube_main.json").write_text(json.dumps(led), encoding="utf-8")
+    def refuse(cfg, path, data=None, **k):
+        raise RuntimeError("This Short links to its explainer, which is not published yet. Publish the explainer first")
+    monkeypatch.setattr(ym, "_http", refuse)
+    queued = []; monkeypatch.setattr(ym, "queue", lambda *a, **k: queued.append(a))
+    logs = []
+    assert ym._relink({}, job, "job", "ch", led["drops"][0], logs.append) is True
+    saved = json.loads((job / "output" / "youtube_main.json").read_text(encoding="utf-8"))
+    assert saved["drops"][0]["link_waits_publish"] is True and not queued
+    calls = []; monkeypatch.setattr(ym, "_http", lambda *a, **k: calls.append(a))
+    assert ym._relink({}, job, "job", "ch", saved["drops"][0], logs.append) is True and not calls   # never retried again
