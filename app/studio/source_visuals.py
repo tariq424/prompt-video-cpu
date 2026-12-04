@@ -137,6 +137,40 @@ def start_full_download(job, url, log, cfg=None):
         log(f"  source video download not started ({str(e)[:120]})")
 
 
+def still_of_source(cfg, job, sec, dest, log, frac=None):
+    """Owner 2026-12-03: "if none of the rungs fire then don't force it - take a static snapshot of the source video and
+    narrate on top of it". A still frame from the moment whose words match the line (else from the same point of the
+    source as the beat is in the video), skipping dark frames. -> (dest, seconds, credit) or None."""
+    job = Path(job)
+    local = job / "src" / "source_video.mp4"
+    if not local.is_file(): local = full_path(job)
+    if not local.is_file(): return None
+    try:
+        total = _quick_dur(local)
+    except Exception:
+        return None
+    req = None
+    try: req = auto_request(job, sec, min_overlap=1, secs=3.0)
+    except Exception: req = None
+    t0 = float(req["start"]) + 1.0 if req else total * min(0.95, max(0.05, float(frac if frac is not None else 0.5)))
+    from PIL import Image, ImageStat
+    for d in (0.0, 2.0, -2.0, 5.0, -5.0, 9.0):
+        t = min(max(0.0, t0 + d), max(0.0, total - 0.5))
+        try:
+            media.ff("-ss", f"{t:.2f}", "-i", local, "-frames:v", 1, "-q:v", 2, dest, timeout=60)
+            with Image.open(dest) as im:
+                if sum(ImageStat.Stat(im.convert("L").resize((64, 36))).mean) > 18: break
+        except Exception:
+            continue
+    else:
+        return None
+    meta = {}
+    try: meta = json.loads((job / "src" / "meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError): pass
+    credit = str(meta.get("channel") or meta.get("uploader") or meta.get("title") or "Original source")
+    return Path(dest), round(t, 2), credit
+
+
 def wait_full_download(job, log, minutes=10):
     """Before cutting clips: let a running background download finish (up to `minutes`)."""
     t = _FULL.get(str(job))

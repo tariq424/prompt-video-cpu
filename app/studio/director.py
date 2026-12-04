@@ -331,6 +331,8 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
     from . import asset_bible
     bible = asset_bible.build(cfg, job, plan, log, stop) if batch_on else {}
     bible_uses, bible_cap = {}, int(cfg.get("asset_bible_max_uses", 3))
+    _ids = [v["id"] for sec in plan["sections"] for v in sec.get("visuals", [])]   # where each beat sits, for a source still
+    _frac = {b: (k + 0.5) / max(1, len(_ids)) for k, b in enumerate(_ids)}
     for section in plan["sections"]:
         for visual in section.get("visuals", []):
             if visual.get("edit_bgs") or visual.get("edit_clip"):
@@ -366,6 +368,26 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                     visual.update(type="motion" if item["type"] == "video" else "still", stock=rel,
                                   stock_src="source", tag=item["tag"], timestamp=item.get("timestamp"))
                     return "fired", f"source at {item.get('timestamp')}s", item
+                if name == "snapshot":
+                    pic = work / "snapshot.jpg"
+                    got = source_visuals.still_of_source(cfg, job, {**visual, "vo": vo}, pic, log, frac=_frac.get(bid))
+                    if not got:
+                        return "failed", "no source video to take a still from", None
+                    _, t, credit = got
+                    rung_guard.check_live()
+                    for field in ("g", "chart", "illustration"):
+                        visual.pop(field, None)
+                    visual.update(type="still", stock=str(pic.relative_to(job)).replace("\\", "/"), stock_src="source",
+                                  tag=f"SOURCE · {credit[:40]}", timestamp=t)
+                    return "fired", f"a still of the source at {t:.1f}s", {"path": str(pic), "rung": "snapshot"}
+                if name == "pattern":
+                    from . import stage_rung, scene_beats
+                    clip = stage_rung.render_pattern(cfg, work / "pattern.mp4", ctx.get("width", 1920), ctx.get("height", 1080),
+                                                     max(3.0, float(ctx.get("duration") or 6.0)), scene_beats.last_look(job / "build" / "director"), log, bid)
+                    if not clip:
+                        return "failed", "the pattern did not render", None
+                    rung_walk._apply_motion(ctx, clip, "GENERATED · PATTERN")
+                    return "fired", "an abstract STAGE pattern", {"clip": str(clip), "_ctx": ctx}
                 if name == "stock":
                     d = work / "stock"
                     found = footage.fill(cfg, [{"id": bid, "text": vo, "queries": [visual.get("prompt") or vo],
@@ -389,6 +411,11 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                         return "fired", why, {"clip": str(clip), "_ctx": ctx}
                 return rung_walk.production_attempt(name, ctx)
             names = ["source"] + rung_walk.walk_names(vo)
+            # owner 2026-12-03: "if none of the rungs fire then don't force it": a still of the source, else an abstract STAGE
+            # pattern, before any drawn animation (the drawn floor runs only if both fail; the card stays last)
+            drawn = [n for n in names if n in ("studio3d", "physics", "motion", "hyperframes", "threejs", "illustration")]
+            at = names.index(drawn[0]) if drawn else names.index("card") if "card" in names else len(names)
+            names[at:at] = ["snapshot", "pattern"]
             if ent and ent["kind"] == "character" and loc and "blender" in names and cfg.get("stage_bible_scenes", True):
                 # owner 2026-12-02: "map his bible picture onto a 3D panel, but build actual 3D server racks behind him": a line
                 # about a bible person in a bible place is a STAGE scene first (photo board, the place behind, 3D objects)

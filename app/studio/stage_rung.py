@@ -613,3 +613,25 @@ def with_skin(scene, skin):
     c["objects"] = setting + [{"kind": "skin", "skin": skin["name"], "label": "", "color": "", "at": [0.0, 0.0], "size": "l",
                                "enter": 0.0, "motion": "fade", "motion2": skin.get("motion") or "sway"}] + keep
     return c
+
+
+def render_pattern(cfg, out_mp4, width=1920, height=1080, duration=6.0, look=None, log=print, slot="pattern"):
+    """Owner 2026-12-03: when no rung fires, "just make a random pattern on STAGE and narrate over it". Rings, spheres and
+    pulses drift in the video's look; no model call, no words. -> out_mp4 or None."""
+    import random
+    from . import scene_beats
+    rnd = random.Random(str(slot))
+    look = look if look in scene_beats.LOOKS else rnd.choice(sorted(scene_beats.LOOKS))
+    colors = ["teal", "amber", "blue", "violet", "cyan", "gold"]
+    objs = []
+    for i, kind in enumerate(rnd.sample(["ring", "sphere", "signal", "ring", "sphere"], 4)):
+        objs.append({"kind": kind, "label": "", "color": rnd.choice(colors), "at": [round(rnd.uniform(-0.8, 0.8), 2), round(rnd.uniform(-0.5, 0.5), 2)],
+                     "size": rnd.choice(["s", "m", "l"]), "enter": round(0.2 + i * 0.5, 2), "motion": rnd.choice(["grow", "rise", "fade"])})
+    content = {"look": look, "kicker": "", "title": "", "line": "", "camera": rnd.choice(["orbit", "dolly", "crane"]), "objects": objs}
+    try:
+        content = scene_beats.clean(content, float(duration), "", int(height) > int(width))
+        content.update(look=look, kicker="", title="")
+    except Exception as e:
+        log(f"  {slot}: pattern not built ({str(e)[:80]})"); return None
+    clip, _ = render_sequence(cfg, [("", 0.0, float(duration))], out_mp4, width, height, look=look, log=log, slot=slot, scenes=[content])
+    return clip
