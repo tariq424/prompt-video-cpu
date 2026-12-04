@@ -41,3 +41,17 @@ def test_chapters_pair_by_section_id_with_a_cold_open():
     src = (Path(__file__).resolve().parents[1] / "app" / "studio" / "explainer.py").read_text(encoding="utf-8")
     assert 'chap = [(by_id[s["id"]], s["title"]) for s in plan["sections"] if s["id"] in by_id]' in src
     assert "chap[0] = (0.0, chap[0][1])" in src
+
+
+def test_cold_open_never_uses_the_opening_pictures(tmp_path):
+    """Owner 2026-12-04: the AI-network hall closed the cold open and filled the first beat after the title."""
+    job = tmp_path / "job"; (job / "stills").mkdir(parents=True)
+    secs = []
+    for i in range(4):
+        vis = []
+        for k in range(2):
+            bid = f"s{i}_{k}"; (job / "stills" / f"{bid}_pic.jpg").write_bytes(b"x")
+            vis.append({"id": bid, "picture": f"stills/{bid}_pic.jpg"})
+        secs.append({"id": f"s{i}", "vo": "word " * 20, "visuals": vis})
+    got = [b for _, _, b in cold_open._candidates(job, {"sections": secs})]
+    assert not any(b.startswith("s0_") for b in got) and got

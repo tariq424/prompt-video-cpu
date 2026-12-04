@@ -19,9 +19,19 @@ def _candidates(job, plan):
     from .explainer import picture_of
     secs = plan.get("sections") or []
     order = list(range(len(secs) // 3, len(secs))) + list(range(0, len(secs) // 3))
+    # owner 2026-12-04: the teaser shows what is COMING - never a picture the video shows right after the title. Beats that start
+    # in the narration's first minute (~150 words), or its first quarter in a short video, are left out.
+    words = [len(str(s.get("vo") or "").split()) for s in secs]
+    skip_until = min(150, 0.25 * sum(words))
+    early, w = set(), 0
+    for s, n in zip(secs, words):
+        if w < skip_until:
+            early.update(v["id"] for v in s.get("visuals", []))
+        w += n
     out = []
     for si in order:
         for v in secs[si].get("visuals", []):
+            if v["id"] in early: continue
             if v.get("stock_src") == "source": continue
             mo = job / "motion" / f"{v['id']}.mp4"
             if v.get("director_rung") == "blender" and mo.is_file():
