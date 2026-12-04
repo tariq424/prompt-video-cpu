@@ -31,6 +31,22 @@ def _models():
     return _m["det"], _m["rec"]
 
 
+def has_face(image, min_frac=0.04):
+    """True when a picture (path) shows a person's face (YuNet only, no recognition). False if the models are missing."""
+    try:
+        import cv2
+        if not (MODELS / "face_detection_yunet_2023mar.onnx").is_file(): return False
+        img = cv2.imread(str(image))
+        if img is None: return False
+        h, w = img.shape[:2]
+        if w > 1600: img = cv2.resize(img, (1600, round(h * 1600 / w))); h, w = img.shape[:2]
+        det = cv2.FaceDetectorYN.create(str(MODELS / "face_detection_yunet_2023mar.onnx"), "", (w, h), 0.8, 0.3, 50)
+        _, found = det.detect(img)
+        return any(f[3] / h >= min_frac for f in (found if found is not None else []))
+    except Exception:
+        return False
+
+
 def faces(img, min_frac=0.06):
     """[(feature, face height / frame height)] of the whole faces in a BGR image, largest first."""
     det, rec = _models()

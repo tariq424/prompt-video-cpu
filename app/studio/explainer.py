@@ -83,6 +83,39 @@ def _bounds(wt, n, D):
     return b
 
 
+MIN_RATE = 0.6   # the slowest a clip is played (Teaser rate floor); past that it freezes
+
+
+def playable(job, v):
+    """How long a visual can fill without freezing: a source clip its own length (+0.4 s), another clip its length at MIN_RATE,
+    an edited slot its edited length; a still, chart or graphic has no limit (None)."""
+    if v.get("edit_bgs"): return None
+    if v.get("g") or v.get("chart") or v.get("type") == "chart": return None
+    m = slot_media(job, v)
+    if not m or Path(m).suffix.lower() != ".mp4": return None
+    if picture_of(job, v): return None   # a picture rung's still is shown with camera moves, not its drift clip
+    d = media.dur(m) or 0
+    if d <= 0: return None
+    return d + 0.4 if v.get("stock_src") == "source" else d / MIN_RATE
+
+
+def fill_slots(D, caps):
+    """Share D seconds over visuals in order: an even share each, a visual with a limit (caps[i], None = none) gets at most its
+    limit and the rest is shared among the others. -> (lengths, seconds no visual could fill). Leftover time (every visual at its
+    limit) is spread in proportion to the limits, so the holds are short and even instead of one long freeze."""
+    n = len(caps); out = [0.0] * n; free = list(range(n)); left = float(D)
+    while free:
+        share = left / len(free)
+        capped = [i for i in free if caps[i] is not None and caps[i] < share]
+        if not capped:
+            for i in free: out[i] = share
+            return out, 0.0
+        for i in capped:
+            out[i] = caps[i]; left -= caps[i]; free.remove(i)
+    tot = sum(out) or 1.0
+    return [x + left * x / tot for x in out], left
+
+
 PICTURE_RUNGS = ("ai_image", "chatgpt_chain", "cloud", "wangp", "static_image")
 
 
@@ -278,19 +311,23 @@ def build(job, plan, cfg, log, stop=lambda: False):
         if si == 0 and len(vis) > 1 and bnd[1] > TITLE_SECS:   # the title for ~3 s, then the hook's pictures share the rest
             n = len(vis)
             bnd = [0.0, TITLE_SECS] + [TITLE_SECS + (D - TITLE_SECS) * k / (n - 1) for k in range(1, n - 1)] + [D]
-        # a source clip is ~2.5 s: it gets only its own length (plus 0.4 s), the neighbouring visual takes the rest of the
-        # slot. Stretched over a whole slot it played slowed, then froze for up to 15 s and looked like a still.
-        for vi, v in enumerate(vis):
-            if v.get("stock_src") != "source" or len(vis) < 2 or not (job / v.get("stock", "")).is_file(): continue
-            d = (media.dur(job / v["stock"]) or 2.5) + 0.4
-            if bnd[vi + 1] - bnd[vi] <= d + 0.5: continue
-            if vi + 1 < len(vis):   # the later visuals share the freed time evenly, starting right after the clip
-                a, rest = bnd[vi] + d, len(vis) - vi - 1
-                for k in range(1, rest + 1): bnd[vi + k] = a + (D - a) * (k - 1) / rest
-            else:                   # last slot: the earlier visuals share the freed time
-                b = bnd[vi + 1] - d
-                for k in range(1, vi): bnd[k] = b * k / vi
-                bnd[vi] = b
+        # 2026-12-04 (Katt explainer s1): each source clip got only its own length and pushed the freed time onto the visuals
+        # AFTER it, so after five clips the last one (a 6 s STAGE clip) had to cover 57 s - slowed, frozen, then a text card.
+        # Now every visual has a playable length (a clip: its length at the slowest allowed rate; a still or graphic: no
+        # limit) and the section's time is shared evenly up to those limits (fill_slots); boundaries snap to word starts.
+        lo = 1 if (si == 0 and len(vis) > 1) else 0
+        caps = [playable(job, v) for v in vis[lo:]]
+        if any(c is not None for c in caps) and len(vis) - lo >= 2:
+            a0 = bnd[lo]
+            lens, short = fill_slots(D - a0, caps)
+            if short > 0.5: log(f"  {s['id']}: its pictures can fill only {D - a0 - short:.0f} of {D - a0:.0f}s; the rest is shared as holds")
+            starts = [LEAD + x for _, x, _ in wt]
+            nb, acc = bnd[:lo + 1], a0
+            for L in lens[:-1]:
+                acc += L
+                near = min(starts, key=lambda x: abs(x - acc)) if starts else acc
+                nb.append(max(nb[-1] + 0.8, near if abs(near - acc) <= 0.6 else acc))
+            bnd = nb + [D]
         bgs = []
         for vi, v in enumerate(vis):
             slot = bnd[vi + 1] - bnd[vi]

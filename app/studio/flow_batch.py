@@ -61,10 +61,18 @@ def run(cfg, job, beats, log, stop=lambda: False, sub="flow_batch", project=None
     wd = Path(job) / "build" / sub   # "asset_bible": the pre-production reference pictures
     wd.mkdir(parents=True, exist_ok=True)
     have = {p.stem: p for p in wd.glob("*.jpg")}
-    if all(b["id"] in have for b in beats):
-        log(f"Flow batch: {len(beats)} picture(s) already made for this job"); return {b["id"]: have[b["id"]] for b in beats}
     for b in beats:   # one scene, one short prompt (the factory's own batches run ~300 characters a scene)
         b["prompt"] = " ".join(str(b.get("prompt") or "").split())[:int(cfg.get("flow_batch_prompt_chars", 800))]
+    # 2026-12-04: a picture is reused only for the same prompt (a beat re-planned without people must not get its old drawing
+    # of them back), and a video sends ONE Flow batch (owner): once it has been sent, later runs only reuse its pictures
+    try: sent = {x["id"]: x.get("prompt") for x in json.loads((wd / "batch.json").read_text(encoding="utf-8")).get("beats", [])}
+    except (OSError, ValueError, AttributeError): sent = None
+    same = {b["id"]: have[b["id"]] for b in beats if b["id"] in have and (sent is None or sent.get(b["id"]) == b["prompt"])}
+    if len(same) == len(beats):
+        log(f"Flow batch: {len(beats)} picture(s) already made for this job"); return same
+    if sent is not None and (wd / "result.json").exists() and cfg.get("flow_batch_once", True):
+        log(f"Flow batch: this video's batch was already sent; {len(same)} of {len(beats)} picture(s) reused, the rest walk on without Flow")
+        return same
     batch = {"title": Path(job).name, "beats": beats, "context": (cfg.get("story_facts") or "")[:1200],
              "first_wait_min": float(cfg.get("flow_batch_first_wait_min", 5)),
              "stall_min": float(cfg.get("flow_batch_stall_min", 3))}

@@ -118,7 +118,12 @@ const Vid: React.FC<{ bg: any; style: React.CSSProperties }> = ({ bg, style }) =
   const v = <VideoComponent src={asset(bg.src)} muted playbackRate={bg.rate ?? 0.85} trimBefore={bg.start ? Math.round(bg.start * fps) : undefined} style={style}
     {...({ onError: mediaError(bg.src) } as any)} />;
   if (bg.loop) return <Loop durationInFrames={Math.max(1, Math.round(bg.loop * fps))} layout="none">{v}</Loop>;
-  if (bg.freezeAt != null) { const n = Math.max(0, Math.round(bg.freezeAt * fps) - 1); if (f > n) return <Freeze frame={n}>{v}</Freeze>; }
+  if (bg.freezeAt != null) {
+    const n = Math.max(0, Math.round(bg.freezeAt * fps) - 1);
+    // owner 2026-12-04: a held last frame never sits dead still - a slow push-in (1.2% a second, at most 8%)
+    if (f > n) { const k = 1 + Math.min(0.08, ((f - n) / fps) * 0.012);
+      return <div style={{ width: "100%", height: "100%", overflow: "hidden" }}><div style={{ width: "100%", height: "100%", transform: `scale(${k})` }}><Freeze frame={n}>{v}</Freeze></div></div>; }
+  }
   return v;
 };
 

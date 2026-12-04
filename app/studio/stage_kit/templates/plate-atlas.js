@@ -64,6 +64,9 @@
         } else {                                                 // orbit: a slow arc, so the plane turns in perspective
           const a = K.lerp(-0.11 * G, 0.11 * G, u), d = dFit * 0.72; x = Math.sin(a) * d; z = Math.cos(a) * d; tx = 0;
         }
+        // the closest the camera may come: C.maxzoom (from the picture's resolution, stage_rung.render_plate); nearer smears it
+        const zmin = dFit / (Number(C.maxzoom) > 1 ? Number(C.maxzoom) : 2.0);
+        if (MOVE !== 'orbit' && z < zmin) { z = zmin; const s = slack(z), cl = (v, m) => Math.max(-m, Math.min(m, v)); x = cl(x, s[0]); y = cl(y, s[1]); tx = cl(tx, s[0]); ty = cl(ty, s[1]); }
         K.look(camera, [x, y, z], [tx, ty, 0], FOV);
         K.focus(camera, [tx, ty, 0], 0);
       };

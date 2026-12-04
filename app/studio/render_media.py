@@ -100,12 +100,40 @@ def sanitize_timeline(data, public_dir, log, stop=lambda: False):
                     bg['freezeAt'] = min(freeze, safe)
                 log(f"Media preflight: {bg['src']} OK ({info['frames']} decoded frames; safe hold {safe:.3f}s)")
             except (OSError, ValueError, KeyError, TypeError, ZeroDivisionError) as error:
+                still = still_of_clip(public_dir, bg['src']) if bg.get('type') == 'video' and bg.get('src') else None
+                if still:
+                    beat['bgs'][index] = _still_bg(bg, still)
+                    log(f"Media preflight: {bg.get('src', '?')} invalid ({error}) -> a still of the clip")
+                    continue
                 title = beat.get('title') or ' '.join(str(w[0]) for w in beat.get('words', [])[:12]) or beat['id'].replace('_', ' ')
                 beat['bgs'][index] = {**{k: bg[k] for k in ('from', 'slot') if k in bg},
                     'type': 'graphic', 'g': {'kind': 'headline', 'text': title[:90],
                     'kicker': 'VIDEO STUDIO', 'sub': ''}}
                 log(f"Media preflight: {bg.get('src', '?')} invalid ({error}) -> headline card")
     return data
+
+
+def still_of_clip(public_dir, src):
+    """owner 2026-12-04 (Katt s1_7: a STAGE park clip the compositor could not read became a text card): a frame from the middle
+    of the clip as a JPEG under img/, so the slot keeps its picture. -> relative src or None."""
+    import subprocess
+    root = Path(public_dir); clip = root / src
+    out = root / "img" / (Path(src).stem + "_still.jpg"); out.parent.mkdir(parents=True, exist_ok=True)
+    if out.is_file() and out.stat().st_size > 2000: return f"img/{out.name}"
+    try:
+        d = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(clip)],
+                                 capture_output=True, text=True, timeout=30).stdout.strip() or 0)
+        for t in ([d * 0.5, d * 0.25, 0.0] if d > 0 else [0.0]):
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{t:.2f}", "-i", str(clip), "-frames:v", "1", "-q:v", "2", str(out)],
+                           capture_output=True, timeout=60)
+            if out.is_file() and out.stat().st_size > 2000: return f"img/{out.name}"
+    except Exception:
+        pass
+    return None
+
+
+def _still_bg(bg, still):
+    return {**{k: bg[k] for k in ("from", "slot", "tag", "side_credit", "cut") if k in bg}, "type": "image", "src": still, "cam": "push"}
 
 
 def fallback_failed_video(timeline, public_dir, error, log):
@@ -140,11 +168,15 @@ def fallback_failed_video(timeline, public_dir, error, log):
     for beat in data.get("beats", []):
         for i, bg in enumerate(beat.get("bgs", [])):
             if bg.get("type") != "video" or bg.get("src") != src: continue
-            text = beat.get("title") or " ".join(str(w[0]) for w in beat.get("words", [])[:12]) or beat.get("id", "Video")
-            beat["bgs"][i] = {**{k:bg[k] for k in ("from", "slot") if k in bg},
-                "type":"graphic", "g":{"kind":"headline", "text":text[:90], "kicker":"VIDEO STUDIO", "sub":""}}
+            still = still_of_clip(root, src)
+            if still:
+                beat["bgs"][i] = _still_bg(bg, still)
+            else:
+                text = beat.get("title") or " ".join(str(w[0]) for w in beat.get("words", [])[:12]) or beat.get("id", "Video")
+                beat["bgs"][i] = {**{k:bg[k] for k in ("from", "slot") if k in bg},
+                    "type":"graphic", "g":{"kind":"headline", "text":text[:90], "kicker":"VIDEO STUDIO", "sub":""}}
             replaced += 1
     if not replaced: return False
     path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    log(f"Runtime media recovery: {src} failed in compositor; {replaced} slot(s) -> headline card; original file retained")
+    log(f"Runtime media recovery: {src} failed in compositor; {replaced} slot(s) -> a still of the clip (a headline card only if no frame could be read); original file retained")
     return True

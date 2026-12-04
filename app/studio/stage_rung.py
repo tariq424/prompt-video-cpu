@@ -419,10 +419,23 @@ def render_plate(cfg, image, out_mp4, width=1920, height=1080, duration=6.0, mov
         key = hashlib.sha256(json.dumps([str(image), Path(image).stat().st_size, move, width, height, duration, slot]).encode()).hexdigest()[:12]   # slot: each beat its own move
         move = move if move in PLATE_MOVES else PLATE_MOVES[int(key, 16) % len(PLATE_MOVES)]
         src, aspect, plate = _plate_file(image, key)
+        if deep and cfg.get("plate_depth_on_faces", False) is not True:
+            # owner 2026-12-04 ("look at the long noses"): the depth mesh pushes each pixel toward the camera by its depth, so a
+            # nose juts out and stretches as the camera moves. A picture with a face gets the flat plane (a real 3D move, no warp).
+            from . import faces as _faces
+            if _faces.has_face(image):
+                deep = False; log(f"  {slot}: a face in the picture - flat plane, no depth mesh")
         dep = _depth_file(image, key, log) if deep else None
+        # owner 2026-12-04: a 1376 px picture was pushed in 2.4x and looked smeared. The closest a move may get is set by the
+        # picture's own resolution (1.35x its pixels per output pixel, at least 1.15x, at most 2x).
+        try:
+            from PIL import Image as _I
+            with _I.open(image) as _im: iw = min(2400, _im.width)
+        except Exception: iw = int(width)
+        maxz = max(1.15, min(2.0, 1.35 * iw / float(width)))
         slug = f"_plate_{key}"
         content = {"name": slug, "src": src, "aspect": aspect, "move": move, "duration": round(float(duration), 2),
-                   "width": int(width), "height": int(height)}
+                   "width": int(width), "height": int(height), "maxzoom": round(maxz, 3)}
         if dep: content["depth"] = dep[0]
         gen = KIT / "atlas" / "styles" / f"{slug}.js"
         gen.write_text("window.STAGE_CONTENT = " + json.dumps(content) + ";" + chr(10) + (KIT / "templates" / "plate-atlas.js").read_text(encoding="utf-8"),
