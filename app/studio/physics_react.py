@@ -13,7 +13,6 @@ the picture itself breaks.
 import hashlib
 import json
 import re
-import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -94,25 +93,32 @@ def plan(cfg, vo, log=print, llm=None, key="physics"):
     return {"scene": j["scene"], "look": j["look"], "seed": seed}, str(j.get("why") or "")[:100]
 
 
+def _data_url(picture, side=1024):
+    """The picture as a small JPEG data URL (at most `side` px wide: the pieces only show slices of it)."""
+    import base64, io
+    from PIL import Image
+    im = Image.open(picture).convert("RGB"); im.thumbnail((side, side))
+    buf = io.BytesIO(); im.save(buf, "JPEG", quality=85)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+
 def render(spec, secs, w, h, out, log=print, picture=None):
     """-> (clip | None, why). One headless Remotion render of the PhysicsReact composition to its own .mp4."""
-    from . import short, media
+    from . import short, media, review
     out = Path(out); out.unlink(missing_ok=True); out.parent.mkdir(parents=True, exist_ok=True)
     rsecs = max(MIN_SECS, min(float(secs or 6.0), MAX_SECS))
     props = {"scene": spec["scene"], "look": spec["look"], "seed": spec.get("seed", 1), "secs": rsecs, "w": w, "h": h}
-    pub = out.parent / f"{out.stem}_public"
-    if picture and Path(picture).is_file():   # served from its own public folder: staticFile(name)
-        pub.mkdir(exist_ok=True)
-        name = "picture" + (Path(picture).suffix.lower() or ".jpg")
-        shutil.copy(picture, pub / name); props["picture"] = name
-    pf = out.with_suffix(".props.json"); pf.write_text(json.dumps(props), encoding="utf-8")
-    cmd = [short._npx(), "remotion", "render", "src/Root.tsx", "PhysicsReact", str(out), f"--props={pf}", "--gl=angle",
-           "--concurrency=4", "--crf=16", "--timeout=120000", "--log=error"]   # a loaded machine: 2 min for the setup (30 s default timed out once)
-    if props.get("picture"):
-        cmd.append(f"--public-dir={pub}")
     t0 = time.time()
+    if picture and Path(picture).is_file():
+        props["picture"] = _data_url(picture)   # inside the props: a pre-built bundle takes no per-render public folder
+    pf = out.with_suffix(".props.json"); pf.write_text(json.dumps(props), encoding="utf-8")
+    # owner 2026-12-04 "every second counts": render from the ONE shared pre-built bundle (rebuilt only when remotion/src
+    # changes) instead of bundling src/Root.tsx on every clip (~10 s of a 13 s render)
+    rdir, bundle = review._bundle(log)
+    cmd = [short._npx(), "remotion", "render", str(bundle), "PhysicsReact", str(out), f"--props={pf}", "--gl=angle",
+           "--concurrency=4", "--crf=16", "--timeout=120000", "--log=error"]   # a loaded machine: 2 min for the setup (30 s default timed out once)
     try:
-        p = subprocess.run(cmd, cwd=short._ensure_remotion(log), capture_output=True, text=True, encoding="utf-8", errors="replace",
+        p = subprocess.run(cmd, cwd=rdir, capture_output=True, text=True, encoding="utf-8", errors="replace",
                            timeout=TIME_CAP)
     except subprocess.TimeoutExpired:
         out.unlink(missing_ok=True)

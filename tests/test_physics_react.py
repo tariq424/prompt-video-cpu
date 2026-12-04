@@ -88,14 +88,19 @@ def test_render_is_its_own_clip(tmp_path, monkeypatch):
         Path(cmd[5]).write_bytes(b"x" * 20000)
         return P()
     monkeypatch.setattr(physics_react.subprocess, "run", fake_run)
-    monkeypatch.setattr(short, "_ensure_remotion", lambda log: tmp_path)
+    from studio import review
+    from PIL import Image
+    monkeypatch.setattr(review, "_bundle", lambda log: (tmp_path, tmp_path / "_preview_bundle"))
     monkeypatch.setattr(short, "_npx", lambda: "npx")
-    pic = tmp_path / "place.png"; pic.write_bytes(b"png")
+    pic = tmp_path / "place.png"; Image.new("RGB", (2000, 1000), (40, 90, 160)).save(pic)
     clip, why = physics_react.render({"scene": "shatter", "look": "neon", "seed": 5}, 5.0, 1920, 1080, tmp_path / "out" / "p.mp4", picture=pic)
-    assert clip and clip.name == "p.mp4" and "PhysicsReact" in seen["cmd"] and "src/Root.tsx" in seen["cmd"]
+    # rendered from the shared pre-built bundle (every second counts), never re-bundling src/Root.tsx per clip
+    assert clip and clip.name == "p.mp4" and "PhysicsReact" in seen["cmd"] and str(tmp_path / "_preview_bundle") in seen["cmd"]
+    assert "src/Root.tsx" not in seen["cmd"] and not any(a.startswith("--public-dir=") for a in seen["cmd"])
     props = json.loads((tmp_path / "out" / "p.props.json").read_text())
-    assert props == {"scene": "shatter", "look": "neon", "seed": 5, "secs": 5.0, "w": 1920, "h": 1080, "picture": "picture.png"}
-    assert any(a.startswith("--public-dir=") for a in seen["cmd"]) and "the beat picture" in why
+    pic_url = props.pop("picture")
+    assert props == {"scene": "shatter", "look": "neon", "seed": 5, "secs": 5.0, "w": 1920, "h": 1080}
+    assert pic_url.startswith("data:image/jpeg;base64,") and len(pic_url) < 400_000 and "the beat picture" in why
 
 
 def test_attempt_skips_a_non_physics_line(tmp_path, monkeypatch):
