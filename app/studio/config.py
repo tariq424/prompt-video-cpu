@@ -95,7 +95,7 @@ DEFAULTS = {
     "jobs_dir": r"F:\videos\video_studio\jobs",   # outputs stay on F:\videos
     "vet_provider": "local",          # stock-clip vetting: local (Ollama vision) | zai | claude | off
     "vet_model": "qwen2.5vl:7b",
-    "camera_moves": "static",   # owner 2026-12-03: static or real 3D; warped paper is banned (the CPU depth parallax is off everywhere); "atlas" = real 3D moves (dolly / orbit / crane) for stills
+    "camera_moves": "atlas",   # owner 2026-12-04: each still sub-shot a real 3D depth-mesh move; "static" = none; never the CPU warp
     # how a GENERATED picture shows a real, named person: "photo" (owner, 2026-11-17) or "sketch" (courtroom drawing, 2026-11-07)
     "people_style": "photo",         # stills: "framed" = big sharp pre-rendered moves (push/pan/dolly/spin, dissolves; studio/camera_moves.py),
     "skip_faceless_source": True,     # Shorts: a source clip with people but no face in it (hands / torsos) gives way to a picture (owner, 2026-11-17)

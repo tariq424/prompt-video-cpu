@@ -364,7 +364,7 @@ def render(cfg, prompt, narration, out_mp4, width=1920, height=1080, duration=6.
     return None
 
 
-PLATE_MOVES = ("dolly", "pan", "crane", "orbit")
+PLATE_MOVES = ("dolly", "pan", "crane", "orbit", "pull", "close")
 
 
 def _plate_file(image, key):
@@ -378,6 +378,10 @@ def _plate_file(image, key):
     return f"styles/_plates/{p.name}", im.width / im.height, p
 
 
+import threading as _th
+_DEPTH_LOCK = _th.Lock()   # camera_moves renders 3 sub-shots at once; the depth model runs one picture at a time
+
+
 def _depth_file(image, key, log=print):
     """A smoothed greyscale depth map of the picture (white = near) under the kit. -> (src, path) or None."""
     try:
@@ -385,7 +389,8 @@ def _depth_file(image, key, log=print):
         from PIL import Image, ImageFilter
         from . import depth
         im = Image.open(image).convert("RGB")
-        d = depth.depth_map(im, log)
+        with _DEPTH_LOCK:
+            d = depth.depth_map(im, log)
         d = (d - d.min()) / max(1e-6, float(d.max() - d.min()))
         dm = Image.fromarray((d * 255).astype("uint8")).resize((512, max(2, round(512 * im.height / im.width))), Image.BICUBIC)
         dm = dm.filter(ImageFilter.GaussianBlur(4))   # soft edges: the mesh stretches a little at a contour instead of tearing

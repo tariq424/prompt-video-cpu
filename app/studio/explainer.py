@@ -187,6 +187,22 @@ def build(job, plan, cfg, log, stop=lambda: False):
     secs = plan["sections"]
     title_card, end_card = _cards(job, plan, log)
     from .pipeline import progress
+    W_, H_ = (1920, 1080)
+    try:
+        from . import cold_open
+        co = cold_open.shots(job, plan, cfg, W_, H_, log)
+    except Exception as e:
+        co = []; log(f"Cold open skipped ({str(e)[:120]})")
+    if co:   # owner 2026-12-04: music-only moving shots before the title and the narrator's hook
+        C = round(sum(sec for _, sec in co), 3)
+        cbgs, a = [], 0.0
+        for k, (clip, sec) in enumerate(co):
+            bg = {"type": "video", "src": _link(clip, pub, "vid"), "rate": 1.0, "from": round(a, 3), "tag": "GENERATED"}
+            if k: bg["cut"] = True
+            cbgs.append(bg); a += sec
+        sil = cold_open.silence(job / "voice" / "_cold_open.wav", C)
+        beats.append({"id": "cold_open", "start": 0.0, "dur": C, "words": [], "bgs": cbgs, "graphics": [], "icons": []})
+        audio_parts.append((sil, C)); t += C
     for si, s in enumerate(secs):
         if stop(): raise RuntimeError("cancelled")
         progress(job, si + 1, len(secs))
@@ -244,6 +260,7 @@ def build(job, plan, cfg, log, stop=lambda: False):
     if cfg.get("shot_cuts", True):   # owner 2026-11-29: stills cut into sub-shots with different moves; clips at real speed
         from . import cutting
         cutting.split(data, float(cfg.get("shot_secs_long", 4.0)), lambda src: media.dur(pub / src) or 0, log)
+        if cfg.get("source_face_punch", True): cutting.face_punches(data, pub, log)
     from .render_media import sanitize_timeline
     sanitize_timeline(data, pub, log, stop)
     (pub / "teaser.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
@@ -566,7 +583,9 @@ def _srt_and_description(job, plan, meta, o, slug, log):
             g = ws[i:i + 12]; srt.append((bt["start"] + g[0][1], bt["start"] + g[-1][2], " ".join(w[0] for w in g)))
     (o / f"{slug}.srt").write_text("".join(f"{i + 1}\n{ts(a)} --> {ts(b)}\n{x}\n\n" for i, (a, b, x) in enumerate(srt)), encoding="utf-8")
     def mmss(x): return f"{int(x // 60)}:{int(x % 60):02}"
-    chap = [(bt["start"], s["title"]) for bt, s in zip(tl["beats"], plan["sections"])]
+    by_id = {bt["id"]: bt["start"] for bt in tl["beats"]}   # by section id: a cold open beat comes before the first section
+    chap = [(by_id[s["id"]], s["title"]) for s in plan["sections"] if s["id"] in by_id]
+    if chap: chap[0] = (0.0, chap[0][1])   # YouTube needs the first chapter at 0:00 (the cold open belongs to it)
     desc = (plan.get("youtube_description") or "") + "\n\n" + "\n".join(f"{mmss(a)} {n}" for a, n in chap)
     desc += f"\n\nSource: \"{meta.get('title', '')}\" — {meta.get('channel') or meta.get('uploader') or ''}\n{meta.get('webpage_url', '')}\n"
     creds = sorted({v["credit"] for s in plan["sections"] for v in s["visuals"] if v.get("credit")})

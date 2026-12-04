@@ -707,8 +707,9 @@ def _at(lst, item):
     return next(i for i, x in enumerate(lst) if x is item)
 
 
-ATLAS_MOVE = {"dolly": "dolly", "wide": "dolly", "close": "dolly", "push": "dolly", "pull": "dolly", "hold": "dolly", "zoom-in": "dolly",
-              "zoom-out": "dolly", "pan-lr": "pan", "pan-rl": "pan", "tilt-down": "crane", "crane-down": "crane", "pedestal-up": "crane",
+# owner 2026-12-04: "repeated visuals ... from a different angle, close up, overhead, dolly": six real 3D moves on the depth mesh
+ATLAS_MOVE = {"dolly": "dolly", "wide": "pull", "close": "close", "push": "dolly", "pull": "pull", "hold": "close", "zoom-in": "dolly",
+              "zoom-out": "pull", "pan-lr": "pan", "pan-rl": "pan", "tilt-down": "crane", "crane-down": "crane", "pedestal-up": "crane",
               "low-angle": "crane", "overhead": "crane", "orbit-l": "orbit", "orbit-r": "orbit", "spin": "orbit", "hero": "orbit"}
 
 
@@ -721,7 +722,8 @@ def _atlas_shot(cfg, j, W, H):
     still = out.with_suffix(".src.jpg")
     try:
         cv2.imwrite(str(still), j[0], [cv2.IMWRITE_JPEG_QUALITY, 93])
-        clip = stage_rung.render_plate(cfg, still, out, W, H, max(1.0, secs), ATLAS_MOVE.get(j[1][0][0]), lambda m: None, slot=out.stem)
+        clip = stage_rung.render_plate(cfg, still, out, W, H, max(1.0, secs), ATLAS_MOVE.get(j[1][0][0]), lambda m: None, slot=out.stem,
+                                       deep=cfg.get("depth_moves", True))
         return bool(clip) and out.exists() and out.stat().st_size > 1000
     except Exception:
         return False

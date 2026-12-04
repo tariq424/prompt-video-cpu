@@ -89,3 +89,36 @@ def split(data, sub_secs, clip_len, log=print):
         b["bgs"] = out
     if added: log(f"Shot cuts: {added} extra cut(s) - stills get a new camera move per sub-shot, clips play at real speed with punch-in angles")
     return added
+
+
+def face_punches(data, root, log=print):
+    """Owner 2026-12-04: repeated podcast clips (a Zoom grid) get "a different angle": every other shot from someone else's
+    footage (a SOURCE clip) is a close-up punch-in on one person, cycling through the faces the clip shows, that face's tile
+    centred in the frame. A clip with one face (already a close-up) or none is left whole. -> punch-ins added."""
+    from pathlib import Path
+    from . import reframe
+    cache, k, added = {}, 0, 0
+    for b in data.get("beats", []):
+        for bg in b.get("bgs") or []:
+            if bg.get("type") != "video" or not str(bg.get("tag") or "").startswith("SOURCE") or bg.get("punch") or bg.get("fit") == "frame":
+                continue
+            k += 1
+            if k % 2: continue   # every other source shot stays whole
+            src = bg.get("src")
+            if src not in cache:
+                try:
+                    fr = reframe._frames(Path(root) / src, k=1, width=960)
+                    cache[src] = reframe.faces(fr[0], min_frac=0.04) if fr else []
+                except Exception:
+                    cache[src] = []
+            fs = cache[src]
+            if len(fs) < 2: continue
+            x0, y0, x1, y1 = fs[(k // 2) % len(fs)]
+            cx, cy, fh = (x0 + x1) / 2, (y0 + y1) / 2 + 0.05, max(0.02, y1 - y0)   # a little headroom above the face
+            s = min(3.0, max(1.6, 0.32 / fh))
+            # Remotion scales about transform-origin; this origin puts (cx, cy) at the frame's centre after the zoom
+            ox, oy = (2 * cx * s - 1) / (2 * (s - 1)), (2 * cy * s - 1) / (2 * (s - 1))
+            bg["punch"] = {"s": round(float(s), 2), "x": round(float(min(1.0, max(0.0, ox))), 3), "y": round(float(min(1.0, max(0.0, oy))), 3)}
+            added += 1
+    if added: log(f"Source clips: {added} close-up punch-in(s) on one speaker of a group shot")
+    return added

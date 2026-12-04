@@ -10,7 +10,7 @@
   const C = window.STAGE_CONTENT || {};
   const D = Math.max(2, Math.min(20, Number(C.duration) || 6));
   const W = Number(C.width) || 1920, H = Number(C.height) || 1080, A = W / H;
-  const MOVE = ['dolly', 'pan', 'crane', 'orbit'].includes(C.move) ? C.move : 'dolly';
+  const MOVE = ['dolly', 'pan', 'crane', 'orbit', 'pull', 'close'].includes(C.move) ? C.move : 'dolly';
   const IA = Number(C.aspect) > 0 ? Number(C.aspect) : 16 / 9;
   const img = new Image();
   (window.STAGE_PRELOAD = window.STAGE_PRELOAD || []).push(new Promise((ok) => { img.onload = ok; img.onerror = ok; }));
@@ -53,6 +53,10 @@
         const G = DEEP ? 1.8 : 1;                                // real depth: the camera may travel further (parallax is real)
         if (MOVE === 'dolly') {                                  // push in, drifting a touch toward the upper third
           z = K.lerp(dFit, dFit * (DEEP ? 0.62 : 0.78), u); const s = slack(z); x = s[0] * 0.25 * u; y = s[1] * 0.3 * u; tx = x; ty = y;
+        } else if (MOVE === 'pull') {                            // pull back: from close to the whole picture
+          z = K.lerp(dFit * (DEEP ? 0.6 : 0.78), dFit, u); const s = slack(z); x = s[0] * 0.2 * (1 - u); y = s[1] * 0.25 * (1 - u); tx = x; ty = y;
+        } else if (MOVE === 'close') {                           // a close-up: tight on the upper third, creeping closer
+          z = K.lerp(dFit * 0.55, dFit * 0.47, u); const s = slack(z); x = s[0] * 0.15; y = s[1] * 0.45; tx = x; ty = y;
         } else if (MOVE === 'pan') {                             // a lateral track across the picture
           z = dFit * 0.82; const s = slack(z); x = K.lerp(-s[0], s[0], u) * 0.9; tx = x;
         } else if (MOVE === 'crane') {                           // rise up the picture, the aim leading the camera a little

@@ -1,0 +1,68 @@
+"""Cold open (owner 2026-12-03/04): every explainer opens with 15-20 s of the video's most striking MOVING shots, music only, no
+voice - then the title card and the narrator's hook, as the Flow factory's films do ("The Visitor": 24 s of Veo shots, loud
+music, a title card). Veo clips are a daily-capped luxury, so the shots come from what the job already made:
+  1. the job's real 3D STAGE scenes (motion/<beat>.mp4 from the blender rung);
+  2. its best pictures (Asset Bible, Flow, AI) turned into DEPTH-MESH 3D shots (stage_rung.render_plate deep=True): the camera
+     orbits / pushes / cranes through real geometry - never the banned warp;
+preferring the later, high-stakes sections (a tease of what is coming). Source clips (someone else's footage) are not used.
+Settings: cold_open (true), cold_open_secs (16), cold_open_shots (4)."""
+import random
+from pathlib import Path
+
+from . import media
+
+MOVES = ["orbit", "dolly", "crane", "pull"]
+
+
+def _candidates(job, plan):
+    """[(kind, path, beat id)] in tease order: later sections first, then the earlier ones; one per beat."""
+    from .explainer import picture_of
+    secs = plan.get("sections") or []
+    order = list(range(len(secs) // 3, len(secs))) + list(range(0, len(secs) // 3))
+    out = []
+    for si in order:
+        for v in secs[si].get("visuals", []):
+            if v.get("stock_src") == "source": continue
+            mo = job / "motion" / f"{v['id']}.mp4"
+            if v.get("director_rung") == "blender" and mo.is_file():
+                out.append(("clip", mo, v["id"])); continue
+            p = picture_of(job, v)
+            if not p and v.get("stock") and str(v["stock"]).lower().endswith((".jpg", ".jpeg", ".png")) and v.get("stock_src") != "source":
+                p = job / v["stock"]
+            if p and Path(p).is_file():
+                out.append(("picture", Path(p), v["id"]))
+    return out
+
+
+def shots(job, plan, cfg, W, H, log):
+    """-> [(Path to a moving clip, seconds)] for the cold open (may be empty: then there is none)."""
+    if not cfg.get("cold_open", True): return []
+    total = float(cfg.get("cold_open_secs", 16)); n = max(2, int(cfg.get("cold_open_shots", 4)))
+    each = total / n
+    cands = _candidates(Path(job), plan)
+    pics = [c for c in cands if c[0] == "picture"]; clips = [c for c in cands if c[0] == "clip"]
+    pick = (pics[:max(2, n - 1)] + clips)[:n] if pics else clips[:n]   # mostly real pictures in 3D, a STAGE scene for rhythm
+    if len(pick) < 2:
+        log("Cold open: not enough pictures or 3D scenes for one; the video starts with its title"); return []
+    from . import stage_rung
+    d = Path(job) / "build" / "cold_open"; d.mkdir(parents=True, exist_ok=True)
+    rnd = random.Random(Path(job).name)
+    out = []
+    for k, (kind, p, bid) in enumerate(pick):
+        if kind == "clip":
+            if media.dur(p) >= each * 0.6: out.append((p, each))
+            continue
+        mv = MOVES[(k + rnd.randrange(4)) % len(MOVES)]
+        clip = stage_rung.render_plate(cfg, p, d / f"{bid}_{mv}.mp4", W, H, each + 0.6, mv, log, f"cold_{bid}", deep=True)
+        if clip: out.append((Path(clip), each))
+    if len(out) < 2:
+        log("Cold open: its shots did not render; the video starts with its title"); return []
+    log(f"Cold open: {len(out)} shot(s), {sum(s for _, s in out):.0f}s, music only (" +
+        ", ".join(Path(c).stem for c, _ in out) + ")")
+    return out
+
+
+def silence(out, secs):
+    """A silent narration track for the cold open (the music comes up in silence)."""
+    media.ff("-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", f"{secs:.3f}", out)
+    return out
