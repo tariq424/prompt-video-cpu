@@ -99,6 +99,63 @@ def plan(cfg, job, plan_, bible, log=print):
     return rm
 
 
+def prefetch_backups(cfg, job, rm, plan_, log=print, workers=6):
+    """Owner 2026-12-05 ("have assets and backups in tow"): right after the plan, before any beat is walked, every beat gets
+    its backup on disk - a still of the source at the moment its line is made (local ffmpeg: no network, no GPU, ~20 s for a
+    whole explainer). The walk's "snapshot" rung uses it as is, and a beat over its time budget goes straight to it.
+    Recorded as beat["backup"] = {rung, file, t, credit}. -> count made."""
+    from concurrent.futures import ThreadPoolExecutor
+    from . import source_visuals
+    job = Path(job)
+    if not rm or not rm.get("beats"): return 0
+    vis = {v["id"]: v for s in plan_.get("sections", []) for v in s.get("visuals", [])}
+    ids = [v["id"] for s in plan_.get("sections", []) for v in s.get("visuals", [])]
+    frac = {b: (k + 0.5) / max(1, len(ids)) for k, b in enumerate(ids)}
+
+    def one(b):
+        v = vis.get(b["id"])
+        if not v: return b["id"], None
+        d = job / "build" / "director" / b["id"]; d.mkdir(parents=True, exist_ok=True)
+        pic = d / "backup_snapshot.jpg"
+        try:
+            got = source_visuals.still_of_source(cfg, job, {**v, "vo": b.get("vo") or (v.get("director") or {}).get("vo") or ""},
+                                                 pic, lambda *_: None, frac=frac.get(b["id"]))
+        except Exception:
+            got = None
+        if not got: return b["id"], None
+        _, t, credit = got
+        return b["id"], {"rung": "snapshot", "file": str(pic.relative_to(job)).replace("\\", "/"), "t": t, "credit": credit}
+
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        res = dict(ex.map(one, rm["beats"]))
+    n = 0
+    for b in rm["beats"]:
+        if res.get(b["id"]): b["backup"] = res[b["id"]]; n += 1
+    (job / "build" / "roadmap.json").write_text(json.dumps(rm, indent=1, ensure_ascii=False), encoding="utf-8")
+    log(f"Roadmap: backups in tow - {n} of {len(rm['beats'])} beat(s) have a still of the source ready before the walk")
+    return n
+
+
+def backup(rm, bid):
+    """-> the beat's ready backup {rung, file, t, credit}, or None."""
+    return next((b.get("backup") for b in (rm or {}).get("beats", []) if b["id"] == bid), None)
+
+
+def budgeted(rm, bid, fn, spent, budget_s, clock=None):
+    """A rung attempt that counts the time spent IN rungs for this beat (spent[bid]); past budget_s, every rung but the ready
+    backup ("snapshot") and the card is skipped so the beat takes its backup at once (owner 2026-12-05)."""
+    import time as _t
+    clock = clock or _t.time
+    def run(name):
+        bk = backup(rm, bid)
+        if bk and name not in ("snapshot", "card") and spent.get(bid, 0) > budget_s:
+            return "skipped", f"beat over its {budget_s / 60:.0f} min budget ({spent[bid] / 60:.1f} min in rungs); its ready backup next", None
+        t = clock()
+        try: return fn(name)
+        finally: spent[bid] = spent.get(bid, 0) + clock() - t
+    return run
+
+
 def load(job):
     try: return json.loads((Path(job) / "build" / "roadmap.json").read_text(encoding="utf-8"))
     except (OSError, ValueError): return None

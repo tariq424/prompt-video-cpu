@@ -1,7 +1,7 @@
 """Narration stays with the writer; asset selection belongs to this per-beat Director."""
 import copy
 import hashlib
-import json, re
+import json, re, time
 import shutil
 from pathlib import Path
 
@@ -390,6 +390,13 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
     # backups down to a still and the card, the source clips to cut, the bible angle (roadmap.py); the walk below follows it
     from . import roadmap
     rm = roadmap.plan(cfg, job, plan, bible, log) if cfg.get("roadmap_on", True) else None
+    if rm and cfg.get("backups_in_tow", True):   # owner 2026-12-05: every beat's backup on disk before the walk
+        try: roadmap.prefetch_backups(cfg, job, rm, plan, log)
+        except Exception as e: log(f"  backups in tow skipped ({str(e)[:120]})")
+    # owner 2026-12-05: a beat that has spent its budget failing rungs goes straight to its ready backup (the 8 h jobs ground
+    # down the ladder beat after beat). Only time spent IN rungs counts - never the wait for the one Flow message.
+    budget_s, spent = float(cfg.get("beat_budget_min", 8)) * 60, {}
+    budgeted = lambda bid, fn: roadmap.budgeted(rm, bid, fn, spent, budget_s)
     planned = set()   # beats walking their roadmap chain
     _ids = [v["id"] for sec in plan["sections"] for v in sec.get("visuals", [])]   # where each beat sits, for a source still
     _frac = {b: (k + 0.5) / max(1, len(_ids)) for k, b in enumerate(_ids)}
@@ -503,7 +510,11 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                     return "fired", f"source at {item.get('timestamp')}s", item
                 if name == "snapshot":
                     pic = work / "snapshot.jpg"
-                    got = source_visuals.still_of_source(cfg, job, {**visual, "vo": vo}, pic, log, frac=_frac.get(bid))
+                    bk = roadmap.backup(rm, bid) if rm else None
+                    if bk and (job / bk["file"]).is_file():   # the backup made right after the plan (backups in tow)
+                        shutil.copy2(job / bk["file"], pic); got = (pic, bk["t"], bk["credit"])
+                    else:
+                        got = source_visuals.still_of_source(cfg, job, {**visual, "vo": vo}, pic, log, frac=_frac.get(bid))
                     if not got:
                         return "failed", "no source video to take a still from", None
                     _, t, credit = got
@@ -549,7 +560,7 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                 # assets first: the source clip it plans, or the .js / Rapier scene it plans, is made now; whatever is left waits
                 # for the ONE Flow message and then walks the rest of its chain (Flow timed out -> plan B: Rapier / atlas)
                 k = min([chain.index(n) for n in ("asset_bible", "flow_batch") if n in chain] or [len(chain)])
-                rung = rung_walk.climb(bid, vo, vo, attempt, log, stop, names=chain[:k], guard=rung_guard.for_job(job)) if k else None
+                rung = rung_walk.climb(bid, vo, vo, budgeted(bid, attempt), log, stop, names=chain[:k], guard=rung_guard.for_job(job)) if k else None
                 if rung:
                     _finish_long(job, visual, bid, rung, log, save, plan); continue
                 planned.add(bid); pending.append((visual, vo, attempt, chain[k:], ctx)); continue
@@ -661,7 +672,7 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                     return rung_walk.picture_attempt(ctx, pic, "Flow batch picture")
                 return attempt(name)
             first = (["asset_bible"] if bible.get("entities") else []) + ["flow_batch"]
-            rung = rung_walk.climb(bid, vo, vo, second, log, stop, names=rest if bid in planned else first + rest, guard=rung_guard.for_job(job))
+            rung = rung_walk.climb(bid, vo, vo, budgeted(bid, second), log, stop, names=rest if bid in planned else first + rest, guard=rung_guard.for_job(job))
             _finish_long(job, visual, bid, rung, log, save, plan)
     if kept:
         log(f"Director: {kept} beat(s) kept from the last run (their ladder already fired); only the rest were walked")
