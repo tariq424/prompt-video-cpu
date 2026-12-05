@@ -18,11 +18,18 @@ def test_dynamic_only_when_called_for_rapier_and_js_first():
     assert quiet[0] == "flow_batch" and "threejs" not in quiet and "physics_react" not in quiet
 
 
-def test_flow_timeout_has_plan_b_atlas_or_rapier():
+def test_flow_timeout_has_plan_b_atlas_or_rapier_only_when_the_line_calls_for_it():
     c = roadmap.chain("He sat with his mother.")
-    assert c.index("blender") == c.index("flow_batch") + 1
+    assert "blender" not in c   # owner 2026-12-04: a plain line is never forced into a drawn scene
     c = roadmap.chain("The building collapsed.")
-    assert "physics_react" in c
+    assert "physics_react" in c and "blender" in c
+
+
+def test_the_source_moment_is_a_backup_on_every_beat():
+    c = roadmap.chain("He sat with his mother.", has_source=True)
+    assert c.index("flow_batch") < c.index("source") < c.index("stock") < c.index("cloud")
+    c = roadmap.chain("The building collapsed.", has_source=True)
+    assert c.index("source") < c.index("stock")
 
 
 def test_plan_lists_source_clips_and_rotates_bible_angles(tmp_path):

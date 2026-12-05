@@ -228,9 +228,16 @@ def _visual_bg(job, pub, v, slot, s, log):
             return bg
         d = media.dur(src) or 0.1
         if _luma_video(src, d / 2) < 6: log(f"  {v['id']}: clip is black -> branded card"); return _card(title or s["vo"][:80])
-        rate = max(0.6, min(1.0, d / max(slot, 0.1)))
-        bg = {"type": "video", "src": _link(src, pub, "vid"), "rate": round(rate, 3)}
-        if d / rate < slot - 0.1: bg["freezeAt"] = round(max(0.1, d / rate - 0.12), 2)   # shorter even slowed: hold its last frame
+        # owner 2026-12-05 ("visible judder when using source clips"): a clip shorter than its slot was slowed to fit (rate 0.6-0.98),
+        # which repeats frames - a visible stutter. Video always plays at real speed: a source excerpt is re-cut longer from the
+        # source; anything else plays once and holds its last frame (with the slow push-in, Background.tsx).
+        if d < slot - 0.1 and v.get("stock_src") == "source" and "source_excerpts" in str(src):
+            from . import source_visuals
+            longer = source_visuals.extend_excerpt(job, src, slot, log)
+            if longer: src = longer; d = media.dur(src) or d
+        rate = 1.0
+        bg = {"type": "video", "src": _link(src, pub, "vid"), "rate": rate}
+        if d < slot - 0.1: bg["freezeAt"] = round(max(0.1, d - 0.12), 2)   # shorter than its slot: hold its last frame
         if v.get("tag") and (v.get("stock_src") == "source" or str(v.get("tag")).startswith("GENERATED · ")): bg["tag"] = v["tag"]
         _credit_source(job, v, bg)
         log(f"  {v['id']}: video {src.name} ({d:.1f}s{', ' + v['tag'] if bg.get('tag') else ''}) in a {slot:.1f}s slot")
@@ -363,6 +370,9 @@ def build(job, plan, cfg, log, stop=lambda: False):
         if cfg.get("source_face_punch", True): cutting.face_punches(data, pub, log)
     from .render_media import sanitize_timeline
     sanitize_timeline(data, pub, log, stop)
+    try:   # owner 2026-12-05: every beat checked against the catalog of bugs already fixed (beat_smoke.CATALOG)
+        from . import beat_smoke; beat_smoke.guard(data, pub, log)
+    except Exception as e: log(f"  smoke guard skipped ({str(e)[:120]})")
     (pub / "teaser.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     try:   # the roadmap's last check: what the viewer will see (a picture under 2.5 s, the same shot twice in a row)
         from . import roadmap; roadmap.check_timeline(job, data, log)
@@ -674,6 +684,30 @@ def cleanup_remotion_temp(since, log=print):
                 sz = sum(f.stat().st_size for f in d.rglob("*") if f.is_file()); shutil.rmtree(d); freed += sz
         except Exception: pass
     if freed: log(f"  freed {freed / 2**30:.1f} GB of Remotion temporary files")
+    sweep_render_leftovers(log=log)
+
+
+LEFTOVERS = ("remotion-*", "puppeteer_dev_chrome_profile-*", "react-motion-render*")
+
+
+def sweep_render_leftovers(max_age_h=6, log=print):
+    """owner 2026-12-05 (C: filled up): every render's headless Chrome leaves a profile in %TEMP% when it is killed or times
+    out (puppeteer_dev_chrome_profile-*, up to 1.9 GB each: 1,202 of them, ~37 GB, found 2026-12-05), and the motion/edit
+    renders leave react-motion-render* (9.8 GB). Remove every such folder older than max_age_h hours (no render runs that long,
+    so nothing live is touched; anything still open simply fails to delete). Runs at every job start and after each render."""
+    import shutil, tempfile
+    cut = time.time() - max_age_h * 3600; freed = n = 0
+    roots = {Path(tempfile.gettempdir())}
+    for k in ("LOCALAPPDATA",):                       # the system temp too: temp moved off C: (2026-12-05), old leftovers stay there
+        if os.environ.get(k): roots.add(Path(os.environ[k]) / "Temp")
+    for pat in LEFTOVERS:
+        for d in (x for r in roots if r.is_dir() for x in r.glob(pat)):
+            try:
+                if not d.is_dir() or d.stat().st_mtime >= cut: continue
+                sz = sum(f.stat().st_size for f in d.rglob("*") if f.is_file()); shutil.rmtree(d); freed += sz; n += 1
+            except Exception: pass
+    if n: log(f"  removed {n} stale render temp folder(s), {freed / 2**30:.1f} GB")
+    return freed
 
 
 def _srt_and_description(job, plan, meta, o, slug, log):

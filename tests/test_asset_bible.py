@@ -40,15 +40,19 @@ def test_build_makes_tagged_reference_pictures(tmp_path, monkeypatch):
             out[b["id"]] = p
         return out
     monkeypatch.setattr(flow_batch, "run", fake_run)
+    from studio import photos, faces
+    monkeypatch.setattr(photos, "find", lambda *a, **k: [])          # no network in tests
+    monkeypatch.setattr(faces, "who", lambda job, ref, log=print: None)   # not in the (absent) source video
     b = ab.build({}, tmp_path, PLAN, lambda m: None)
     # owner 2026-12-04: every entity from three angles, all in the same ONE Flow message
     assert asked[0][0] == "asset_bible" and asked[0][1] == ["character_steve_eisman", "character_steve_eisman__profile", "character_steve_eisman__wide",
                                                             "location_the_data_center", "location_the_data_center__overhead", "location_the_data_center__detail"]
-    assert sorted(b["entities"][0]["angles"]) == ["front", "profile", "wide"]
+    # fix39 (owner 2026-12-04): a named real person found nowhere gets NO picture, never the AI lookalike
+    assert [e["id"] for e in b["entities"]] == ["location_the_data_center"]
+    assert sorted(b["entities"][0]["angles"]) == ["detail", "overhead", "wide"]
     assert all("Eisman" not in p for p in asked[0][2])   # the name never goes into the picture prompt
-    assert (tmp_path / "assets" / "character_steve_eisman.jpg").is_file()
     assert (tmp_path / "assets" / "location_the_data_center.jpg").is_file()
-    assert [e["beats"] for e in b["entities"]] == [["s0_0", "s0_1"], ["s1_0", "s1_1"]]
+    assert [e["beats"] for e in b["entities"]] == [["s1_0", "s1_1"]]
     # made once: a second build (a resume) does not ask Flow again
     ab.build({}, tmp_path, PLAN, lambda m: None)
     assert len(asked) == 1

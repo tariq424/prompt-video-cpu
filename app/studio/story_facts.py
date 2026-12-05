@@ -200,6 +200,10 @@ Rules:
 - Show the concrete, literal thing the line is about, in the story's real setting (e.g. the flydubai Boeing 737 on the
   tarmac at Tabuk, the two pilots in flydubai uniforms on the 737 flight deck). For an opinion or a joke, show the real thing
   it is about, never a metaphor, a stand-in prop or a symbolic scene.
+- The setting is WHERE THE THING HAPPENS, never the studio, podcast or interview where it is being discussed: a line about
+  a missile base in Europe shows that base, not two men at microphones (owner 2026-12-04). Show the speakers only when the
+  line is about the conversation itself.
+- Never a named real person (an AI face is a stranger): show the place, the object or the event the line names instead.
 - People of the story look exactly as the facts say (origin, sex, uniform, and for a named person every detail under
   "looks like": skin tone, hair, age, build, dress - write those details into the prompt in full); vehicles are the exact
   model and livery named.

@@ -1371,6 +1371,11 @@ def build(job, plan, cfg, log):
                 # CB-011: own-footage landscape clips carry fit/pos from the rendition framer
                 if c.get("fit"): bg["fit"] = c["fit"]
                 if c.get("pos") is not None: bg["pos"] = c["pos"]
+                # owner 2026-12-05 ("look at how badly the shorts are clipped"): a landscape source clip cropped down the middle
+                # into the tall frame cut its own on-screen text and zoomed it ~1.8x. Someone else's clip is shown WHOLE over a
+                # blurred copy of itself; only a crop chosen by the framer (pos) or a portrait clip is allowed to fill the frame.
+                if (c.get("rung") == "source" or str(c.get("tag") or "").startswith("SOURCE")) and not bg.get("fit")                         and bg.get("pos") is None and _is_landscape(sd / c["src"]):
+                    bg["fit"] = "frame"
             elif c["type"] == "layers":
                 srcs = []
                 for lp in c["layers"]:
@@ -1413,6 +1418,9 @@ def build(job, plan, cfg, log):
         cutting.split(data, float(cfg.get("shot_secs_short", 2.5)), lambda src: media.dur(pub / src) or 0, log)
     from .render_media import sanitize_timeline
     sanitize_timeline(data, pub, log)
+    try:   # owner 2026-12-05: every beat checked against the catalog of bugs already fixed (beat_smoke.CATALOG)
+        from . import beat_smoke; beat_smoke.guard(data, pub, log)
+    except Exception as e: log(f"  smoke guard skipped ({str(e)[:120]})")
     (pub / "teaser.json").write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
     log(f"Short timeline: {t:.1f}s, {len(beats)} beats, {sum(len(b['bgs']) for b in beats)} clips")
     return t
@@ -1786,3 +1794,14 @@ def do_render(job, plan, cfg, meta, log, stop):
     (out_dir / "youtube_short_description.txt").write_text("\n".join(desc), encoding="utf-8")
     log(f"Short finished: {out} ({media.dur(out):.0f}s)")
     return out
+
+
+def _is_landscape(path):
+    """True when a video is wider than tall (one ffprobe call; unknown -> True, the safe side: shown whole, never cropped)."""
+    try:
+        r = subprocess.run([media._bin("ffprobe"), "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+                            "-of", "csv=p=0", str(path)], capture_output=True, text=True, timeout=20)
+        w, h = (float(x) for x in r.stdout.strip().split(",")[:2])
+        return w / h > 1.05
+    except Exception:
+        return True

@@ -660,6 +660,9 @@ class Studio:
         self.current = jid
         stop = lambda: jid in self.cancel
         wg = WanGP(cfg); log = j.log
+        try:
+            from . import explainer as _ex; _ex.sweep_render_leftovers(log=log)   # owner 2026-12-05: render leftovers filled C:
+        except Exception: pass
         j.save(status="running", error="", run_started=time.time())   # owner 2026-12-04: the page shows how long it has run
         dbg = debug.Debugger(j, log)
         try:
@@ -912,6 +915,19 @@ class Studio:
                 release_gpu()
                 j.save(status="stopped"); log("Stopped"); self.cancel.discard(jid); return
             d = j.state.get("done", []); d.append(st); j.save(done=d)
+        try:   # owner 2026-12-05: every beat of every finished video scanned for the bugs already fixed once (beat_smoke.CATALOG)
+            from . import beat_smoke
+            smoke = {}
+            for mp4 in sorted((j.dir / "output").glob("*.mp4")):
+                tj = j.dir / ("short" if "short" in mp4.stem.lower() else "build") / "public" / "teaser.json"
+                if not tj.exists() or stop(): continue
+                log(f"Smoke test: {mp4.name}")
+                bad = beat_smoke.scan(mp4, json.loads(tj.read_text(encoding="utf-8")), log)
+                if bad: smoke[mp4.name] = sorted(bad)
+            j.save(smoke_open=smoke)
+        except Exception as e:
+            if str(e) == "cancelled" or type(e).__name__ == "Paused": raise
+            log(f"Smoke test skipped ({type(e).__name__}: {str(e)[:200]})")
         if cfg.get("qc_on", False) and not gpu_held:   # frame QC uses the GPU (vision model): keep/take the lock (Claude)
             gpu_lock.acquire(desc=f"job:{jid}:qc"); gpu_held = True
         if cfg.get("qc_on", False):   # (off until calibrated: the first run flagged most news frames) owner, 2026-10-24: frame QC on every video (fingers, smudges, sideways, blur, giant faces)

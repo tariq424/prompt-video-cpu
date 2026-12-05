@@ -103,7 +103,10 @@ def candidates(job, plan, per=6):
 def plan_quotes(cfg, job, plan, log, stop=lambda: False):
     """-> [{"before": section_id, "start", "end", "text", "words": [(t, text)]}] (cached in build/quotes.json)."""
     if not cfg.get("source_quotes", True) or not cfg.get("source_visuals", True): return []
-    job = Path(job); n = max(0, int(cfg.get("source_quotes_max", 4) or 0))
+    job = Path(job); raw = cfg.get("source_quotes_max", "auto")
+    # owner 2026-12-04: "not a single original shot with audio ... then the comment, then the punchline": up to one quote at
+    # every section boundary ("auto"), not 4 per video
+    n = max(0, len(plan.get("sections") or []) - 1) if str(raw).strip().lower() == "auto" else max(0, int(raw or 0))
     if not n: return []
     from . import render
     if not render._source_video(job): return []
@@ -162,7 +165,7 @@ def extract(job, q, log):
     clip, wav = d / f"{key}.mp4", d / f"{key}.wav"
     try:
         if not media.ok(clip):
-            media.ff("-ss", a, "-i", src, "-t", dur, "-vf", "fps=30,scale=1280:-2", "-c:v", "libx264", "-crf", 19,
+            media.ff("-ss", a, "-i", src, "-t", dur, "-vf", "fps=30,scale='min(1920,iw)':-2", "-c:v", "libx264", "-crf", 19,
                      "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", clip, timeout=180)
         if not wav.is_file():
             media.ff("-i", clip, "-vn", "-ac", 1, "-ar", 48000, wav, timeout=120)

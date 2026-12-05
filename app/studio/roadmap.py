@@ -32,22 +32,28 @@ def _uniq(xs):
     return out
 
 
-def chain(vo, src=None, ent=None, person=False):
+def chain(vo, src=None, ent=None, person=False, has_source=False):
     """-> the rung names to try for one beat, first choice first. src: the planned source clip; ent: its Asset Bible entity;
-    person: the line is about a person the source shows (the source rung finds a face-checked clip of them)."""
+    person: the line is about a person the source shows (the source rung finds a face-checked clip of them); has_source: the
+    job has a source video (its own moment for this line is a backup on every beat)."""
     from . import atlas_beats, physics_react
     phys = physics_react.triggered(vo)
     atl = bool(atlas_beats.kind(vo) or atlas_beats.action(vo))
     # owner 2026-12-04 eve: Rapier and .js (atlas, three.js, motion) first for a beat that calls for movement - fastest
     dyn = (["physics_react"] if phys else []) + (["blender", "threejs", "motion"] if (atl or phys) else [])
-    plan_b = (["physics_react"] if phys else []) + ["blender"]   # "if flow times out then use atlas or rapier"
+    # "if flow times out then use atlas or rapier" - for a line that calls for movement; a plain line is never forced into a
+    # drawn scene (owner 2026-12-04, Iran: flat blueprint sketches stood in for "60 ships attacked", "90% claim")
+    plan_b = (["physics_react"] if phys else []) + (["blender"] if (atl or phys) else [])
     bible = ["asset_bible"] if ent else []
+    # owner 2026-12-04: "source clip would have sufficed" - the source's own moment for this line comes before stock,
+    # drawn scenes and AI stills on EVERY beat (the director cuts it at the cue where the line's point is discussed)
+    src_b = ["source"] if has_source else []
     if src:
         names = ["source"] + bible + dyn + ["flow_batch"] + plan_b + ["stock"]
     elif dyn:
-        names = dyn + (["source"] if person else []) + bible + ["flow_batch", "stock"]
+        names = dyn + (["source"] if person else []) + bible + ["flow_batch"] + src_b + ["stock"]
     else:
-        names = (["source"] if person else []) + bible + ["flow_batch"] + plan_b + ["stock"]
+        names = (["source"] if person else []) + bible + ["flow_batch"] + src_b + plan_b + ["stock"]
     return _uniq(names + list(FLOOR))
 
 
@@ -56,6 +62,11 @@ def plan(cfg, job, plan_, bible, log=print):
     from . import asset_bible
     job = Path(job)
     order = [v for s in plan_.get("sections", []) for v in s.get("visuals", [])]
+    try:
+        from . import render
+        has_source = bool(cfg.get("source_visuals", True) and render._source_video(job))
+    except Exception:
+        has_source = False
     last_angle, beats, extract = {}, [], []
     for v in order:
         if v.get("edit_bgs") or v.get("edit_clip"): continue
@@ -70,7 +81,7 @@ def plan(cfg, job, plan_, bible, log=print):
             prev = last_angle.get(ent["id"])
             angle = angles[(angles.index(prev) + 1) % len(angles)] if prev in angles else angles[0]
             last_angle[ent["id"]] = angle
-        names = chain(vo, src, ent, person)
+        names = chain(vo, src, ent, person, has_source)
         b = {"id": v["id"], "vo": vo[:160], "role": d.get("role"), "chain": names, "first": names[0]}
         if ent: b["bible"] = {"entity": ent["id"], "angle": angle}
         if src:

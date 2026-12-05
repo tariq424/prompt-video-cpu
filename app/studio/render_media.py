@@ -57,16 +57,18 @@ def sanitize_timeline(data, public_dir, log, stop=lambda: False):
     root = Path(public_dir).resolve()
     checked = {}
     try:
-        use_browser = json.loads((root / "video_decoder.json").read_text(encoding="utf-8")).get("decoder") == "browser"
+        dec = json.loads((root / "video_decoder.json").read_text(encoding="utf-8"))
+        use_browser = dec.get("decoder") == "browser"            # an older run's "every clip" switch
+        browser_srcs = set(dec.get("browser") or [])             # owner 2026-12-04: only the clips that failed
     except (OSError, ValueError, AttributeError):
-        use_browser = False
+        use_browser, browser_srcs = False, set()
     for beat in data['beats']:
         for index, bg in enumerate(beat.get('bgs', [])):
             if stop():
                 raise RuntimeError('cancelled')
             if bg.get('type') != 'video':
                 continue
-            if use_browser: bg['decoder'] = 'browser'
+            if use_browser or bg.get('src') in browser_srcs: bg['decoder'] = 'browser'
             try:
                 path = (root / bg['src']).resolve()
                 if not path.is_relative_to(root):
@@ -158,11 +160,15 @@ def fallback_failed_video(timeline, public_dir, error, log):
                if bg.get("type") == "video" and bg.get("src") == src]
     if not targets: return False
     if any(bg.get("decoder") != "browser" for bg in targets):
-        videos = [bg for beat in data.get("beats", []) for bg in beat.get("bgs", []) if bg.get("type") == "video"]
-        for bg in videos: bg["decoder"] = "browser"
-        (root / "video_decoder.json").write_text(json.dumps({"decoder":"browser"}), encoding="utf-8")
+        # owner 2026-12-04: only THIS clip goes to Chrome decoding (it stutters); switching all 104 clips made the whole
+        # Iran explainer jitter because one clip failed on a full disk
+        for bg in targets: bg["decoder"] = "browser"
+        try: dec = json.loads((root / "video_decoder.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError): dec = {}
+        dec["browser"] = sorted(set(dec.get("browser") or []) | {src})   # remembered across rebuilds, this clip only
+        (root / "video_decoder.json").write_text(json.dumps(dec), encoding="utf-8")
         path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-        log(f"Runtime media recovery: native compositor rejected {src}; switching {len(videos)} video slot(s) to Chrome decoding; original visuals retained")
+        log(f"Runtime media recovery: native compositor rejected {src}; that clip ({len(targets)} slot(s)) switches to Chrome decoding; the other clips keep the native decoder")
         return True
     replaced = 0
     for beat in data.get("beats", []):

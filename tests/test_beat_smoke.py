@@ -1,0 +1,107 @@
+"""owner 2026-12-05 review of the AI-reckoning job: Short clipped and zoomed, charts dropped, judder in source clips and
+between beats, raw dicts in the review panel. Each fix is pinned here, and the beat smoke catalog must keep catching them."""
+import json, subprocess, sys
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "app"))
+from studio import beat_smoke, charts, source_visuals  # noqa: E402
+
+
+def _tl(bg, tall=True, dur=6.0):
+    d = {"audio": "voice.wav", "total": dur, "tag": "", "beats": [{"id": "b1", "start": 0.0, "dur": dur, "words": [], "bgs": [bg],
+                                                                    "graphics": [], "icons": []}]}
+    if not tall: d.update(w=1920, h=1080)
+    return d
+
+
+def test_guard_shows_a_wide_source_clip_whole_in_a_short(tmp_path):
+    d = _tl({"type": "video", "src": "vid/a.mp4", "from": 0.0, "tag": "SOURCE · Some Channel"})
+    with patch.object(beat_smoke, "_probe", return_value=(1280.0, 720.0, 6.0)):
+        done = beat_smoke.guard(d, tmp_path, log=lambda m: None)
+    assert d["beats"][0]["bgs"][0]["fit"] == "frame"
+    assert ("b1", "short-crop") in [(b, c) for b, c, _ in done]
+
+
+def test_guard_leaves_the_explainer_and_framer_crops_alone(tmp_path):
+    wide = _tl({"type": "video", "src": "vid/a.mp4", "from": 0.0, "tag": "SOURCE · X"}, tall=False)
+    framed = _tl({"type": "video", "src": "vid/a.mp4", "from": 0.0, "tag": "SOURCE · X", "pos": 0.4})
+    with patch.object(beat_smoke, "_probe", return_value=(1280.0, 720.0, 6.0)):
+        beat_smoke.guard(wide, tmp_path, log=lambda m: None); beat_smoke.guard(framed, tmp_path, log=lambda m: None)
+    assert "fit" not in wide["beats"][0]["bgs"][0] and "fit" not in framed["beats"][0]["bgs"][0]
+
+
+def test_guard_never_plays_a_clip_slowed_and_drops_zoom_on_whole_clips(tmp_path):
+    d = _tl({"type": "video", "src": "vid/s.mp4", "from": 0.0, "rate": 0.6, "fit": "portal", "punch": {"s": 1.3}}, tall=False, dur=10.0)
+    with patch.object(beat_smoke, "_probe", return_value=(1920.0, 1080.0, 6.0)):
+        done = beat_smoke.guard(d, tmp_path, log=lambda m: None)
+    bg = d["beats"][0]["bgs"][0]
+    assert bg["rate"] == 1.0 and abs(bg["freezeAt"] - 5.88) < 0.01 and "punch" not in bg
+    assert {c for _, c, _ in done} == {"slow-motion", "punch-on-whole"}
+
+
+def test_stutter_metric_tells_repeated_frames_from_smooth_motion():
+    smooth = [1.0] * 120
+    dup = [0.0 if i % 5 == 4 else 1.25 for i in range(120)]        # 24 fps on a 30 fps timeline: every 5th frame repeats
+    slow = [0.0 if i % 5 in (1, 3) else 1.6 for i in range(120)]    # rate 0.6
+    assert beat_smoke.stutter(smooth) < 0.05
+    assert beat_smoke.stutter(dup) >= 0.15 and beat_smoke.stutter(slow) >= 0.3
+
+
+def test_scan_flags_a_flash_and_a_black_hole_but_not_a_dark_scene():
+    bg = {"type": "image", "src": "x.jpg", "from": 0.0}
+    diffs = [0.5] * 60 + [60.0] + [0.5] * 8 + [60.0] + [0.5] * 60     # a 0.3 s picture between two hard cuts
+    lumas = [100.0] * 130
+    assert [c for c, _ in beat_smoke.measure(diffs, lumas, 0, 130, bg)] == ["flash"]
+    lumas = [100.0] * 40 + [2.0] * 20 + [100.0] * 70
+    assert "black-hole" in [c for c, _ in beat_smoke.measure([0.5] * 130, lumas, 0, 130, bg)]
+
+
+def test_every_catalog_entry_says_where_it_came_from():
+    for cid, (why, what) in beat_smoke.CATALOG.items():
+        assert "2026-" in why and what, cid
+
+
+def test_chart_keeps_the_numbers_the_narration_says():
+    vo = ("At one point, the S&P 500 corrected twelve percent, semiconductors dropped forty percent, and some of the new "
+          "cloud companies fell seventy percent.")
+    spec = {"kind": "bar", "title": "The Sell-Off", "labels": ["S&P 500", "Semis", "Neoclouds", "Banks"], "values": [-12, -40, -70, -9],
+            "unit": "%", "note": "Illustrative of cited drawdowns"}
+    assert charts.weak(spec).startswith("its numbers are made up")
+    kept = charts.salvage(spec, vo)
+    assert kept["labels"] == ["S&P 500", "Semis", "Neoclouds"] and kept["values"] == [-12, -40, -70] and "note" not in kept
+    assert charts.weak(kept) == ""
+    invented = {"kind": "line", "title": "FCF", "x": [2023, 2025], "y": [40, -10], "note": "Illustrative"}
+    assert charts.salvage(invented, vo) is None
+
+
+def test_24fps_source_is_blended_up_to_30_not_repeated(tmp_path):
+    clip = tmp_path / "c24.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=24", "-t", "1", "-pix_fmt", "yuv420p", str(clip)], check=True)
+    assert source_visuals.to30(clip) == "framerate=fps=30"
+    c30 = tmp_path / "c30.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=30", "-t", "1", "-pix_fmt", "yuv420p", str(c30)], check=True)
+    assert source_visuals.to30(c30) == "fps=30"
+
+
+def test_beats_dissolve_into_each_other():
+    t = (ROOT / "remotion" / "src" / "Teaser.tsx").read_text(encoding="utf-8")
+    assert "SeamIn" in t and "SEAM_DISSOLVE_S = 0.35" in t
+    e = (ROOT / "app" / "studio" / "edit.py").read_text(encoding="utf-8")
+    assert 'if not bg.get("user") and not bg.get("cut") and st > 0:' in e   # a splice re-renders the seam after it
+
+
+def test_explainer_clips_play_at_real_speed():
+    s = (ROOT / "app" / "studio" / "explainer.py").read_text(encoding="utf-8")
+    assert "rate = max(0.6, min(1.0" not in s and "extend_excerpt(job, src, slot, log)" in s
+
+
+def test_studio_temp_never_on_the_system_drive():
+    s = (ROOT / "app" / "server.py").read_text(encoding="utf-8")
+    assert 'Path(r"G:\\studio_tmp")' in s and "startswith(sysdrive)" in s
+
+
+def test_review_panel_reads_a_result_record():
+    s = (ROOT / "app" / "static" / "ladder.js").read_text(encoding="utf-8")
+    assert "typeof sl.used === 'object'" in s and "'reason':" in s

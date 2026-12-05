@@ -835,13 +835,14 @@ def _tl_props(job, k, sd, bid, lay, dest, tz=None, swap_only=False):
     return (props, (a, e)) if dest is None else (props, (a, e), tz)
 
 def dissolve_starts(props, framed=()):
-    """Frames at which a shot crossfades over the one before it (Background.tsx: every shot but a beat's first, a user file or
-    a hard cut fades in over 0.35 s), plus framed shots. A splice ending there must also re-render that shot, or its first frames
+    """Frames at which a shot crossfades over the one before it (Background.tsx / Teaser.tsx SeamIn: every shot but the very
+    first, a user file or a hard cut fades in over 0.35 s - a beat's first shot too, since 2026-12-05), plus framed shots. A splice ending there must also re-render that shot, or its first frames
     still dissolve from the OLD picture - which then flashes on screen for a moment."""
     from .camera_moves import _shots
     out = set(framed)
     for b, bg, st, _ in _shots(props):
-        if bg.get("from", 0) > 0 and not bg.get("user") and not bg.get("cut") and st > 0:
+        # owner 2026-12-05: a beat's first shot now dissolves in too (Teaser.tsx SeamIn), so it counts as well
+        if not bg.get("user") and not bg.get("cut") and st > 0:
             out.add(max(1, math.floor(st * FPS_S + 0.5)))
     return out
 
@@ -862,6 +863,12 @@ def _frames_of(tz):
 def _render(job, comp, props, out, cfg, log, frames=None, scale=1.0, audio=True):
     from . import review, short
     rdir, bundle = review._bundle(log); out = Path(out); out.parent.mkdir(parents=True, exist_ok=True)
+    if comp == "Teaser" and isinstance(props, dict) and props.get("beats"):
+        try:   # owner 2026-12-05: a spliced beat passes the same bug catalog as a full render (beat_smoke.CATALOG)
+            from . import beat_smoke
+            tall = not (props.get("w") and props.get("h")) or float(props["h"]) > float(props["w"])
+            beat_smoke.guard(props, Path(job) / ("short" if tall else "build") / "public", log)
+        except Exception as e: log(f"  smoke guard skipped ({str(e)[:120]})")
     pf = out.with_name(out.stem + "_props.json"); pf.write_text(json.dumps(props), encoding="utf-8")
     cmd = [short._npx(), "remotion", "render", str(bundle), comp, str(out), f"--props={pf}", f"--gl={short._gl(cfg)}", f"--scale={scale}",
            "--log=error", *short.render_flags(cfg), "--crf=12" if scale >= 1 else "--crf=24", *short.render_browser_args(cfg, log)]
@@ -1253,7 +1260,8 @@ def apply_many(job, edits, cfg, log, label="batch"):
     """owner 2026-12-04: "if doing several beats in one pass would be much faster, then please make that change". Several
     explainer slots / Short beats re-made at once: edits = [(bid, sd, lay)] (lay as layout() gives it). Each beat's frames are
     rendered on their own (a Remotion start is ~5 s), but the keyframe check, the camera-move pass, the before/after file
-    check and the splice into the video happen ONCE for all of them. One undo step brings them all back. -> {bid: (a, e)}"""
+    check and the splice into the video happen ONCE for all of them. One undo step brings them all back. -> {bid: (a, e)}
+    lay None: the slot / beat is re-spliced as it is (an old bug put right by the smoke guard, beat_smoke.py)."""
     from .pipeline import Job
     from . import camera_moves, config as _cfg
     job = Path(job); k = kind(job)
@@ -1267,8 +1275,14 @@ def apply_many(job, edits, cfg, log, label="batch"):
     tz = _tl_json(job, k); got, ranges, plan_prev = {}, [], []
     try:
         for bid, sd, lay in edits:   # every swap into ONE timeline (no camera-move pass per beat: _tl_props' own is skipped below)
+            if lay is None:   # owner 2026-12-05: re-spliced as it is - the smoke guard below puts right what an old bug left
+                frames = short_frames(tz)[0] if k == "short" else _frames_of(tz)[0]
+                got[bid] = next((x[1], x[2]) for x in frames if x[0] == bid); continue
             _, (a, e), tz = _tl_props(job, k, sd, bid, lay, dest=pub, tz=tz, swap_only=True)
             got[bid] = (a, e)
+        try:   # the saved timeline gets the same corrections as the render (beat_smoke.CATALOG)
+            from . import beat_smoke; beat_smoke.guard(tz, pub, log)
+        except Exception as e_: log(f"  smoke guard skipped ({str(e_)[:120]})")
         ccfg = _cfg.load()
         props = _urlify_props(camera_moves.framed_copy(tz, pub, ccfg, log=lambda *_: None), pub, k)
         starts = dissolve_starts(props, camera_moves.first_framed_at(props) if camera_moves.mode(ccfg) == "framed" else set())
@@ -1298,7 +1312,8 @@ def apply_many(job, edits, cfg, log, label="batch"):
     (pub / "teaser.json").write_text(json.dumps(tz, indent=1, ensure_ascii=False), encoding="utf-8")
     if k != "short":   # remembered in the plan, so a full re-render keeps the edits (explainer.build reads edit_bgs)
         j = Job(job); plan = j.plan(); lays = {x["id"]: x for x in explainer_layout(job)}
-        for bid, _, _ in edits:
+        for bid, _, lay in edits:
+            if lay is None: continue   # unchanged slot: the plan already makes it (a full render is guarded too)
             lb = lays[bid]; tb = next(x for x in tz["beats"] if x["id"] == lb["beat"])
             idx = next(ix for sl, ix in _slots(tb) if sl == lb["vi"])
             vi = lb["vi"] - (1 if lb["si"] == 0 else 0)
@@ -1323,6 +1338,11 @@ def apply_many(job, edits, cfg, log, label="batch"):
     j.save(edits=es, edit_last={"beat": meta["beat"], "ok": True, "msg": f"Applied {len(edits)} beats in one pass.", "t": time.time()})
     log(f"Batch edit: {len(edits)} beat(s) spliced in {time.time() - t0:.0f}s; frames {'same' if ver['frames_same'] else 'CHANGED'}, "
         f"audio {'unchanged' if ver['audio_same'] else 'CHANGED'}, decoding {'clean' if ver['decode_ok'] else 'ERRORS'} (undo step {int(hd.name)})")
+    try:   # owner 2026-12-05: the spliced beats are smoke-scanned like a fresh render
+        from . import beat_smoke
+        only = {re.sub(r"_\d+$", "", b) if re.match(r"^s\d+_\d+$", b) else b for b, _, _ in edits}
+        beat_smoke.scan(outp, _tl_json(job, k), log, only=only)
+    except Exception as e: log(f"  smoke scan skipped ({str(e)[:120]})")
     return got
 
 

@@ -76,10 +76,12 @@ def test_short_shows_full_rendition_on_a_filled_background():
     assert "crop_video_to_box" not in visuals
     assert '"fit": "frame"' in visuals
     bg = (root / "remotion" / "src" / "Background.tsx").read_text(encoding="utf-8")
-    start = bg.index('bg.type === "video" && bg.fit === "frame"')
+    start = bg.index('if (bg.type === "video" && bg.fit === "frame")')
     chunk = bg[start:start + 900]
     assert 'filter: "blur(38px)' in chunk
     assert 'objectFit: "contain"' in chunk
+    short_src = (root / "app" / "studio" / "short.py").read_text(encoding="utf-8")
+    assert 'bg["fit"] = "frame"' in short_src and "_is_landscape(" in short_src   # someone else's wide clip: whole, never cropped
 
 
 def test_missing_short_mp4_fails_the_job(tmp_path):

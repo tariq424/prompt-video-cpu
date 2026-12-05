@@ -37,6 +37,14 @@ const Icon: React.FC<{ e: string; dur: number }> = ({ e, dur }) => {
     transform: `scale(${k})`, transformOrigin: "right center", fontFamily: "'Segoe UI Emoji','Apple Color Emoji','Noto Color Emoji',sans-serif", filter: "drop-shadow(0 6px 14px rgba(0,0,0,0.6))" }}>{e}</div>;
 };
 
+// beat seam dissolve (see the shots layer below)
+export const SEAM_DISSOLVE_S = 0.35;
+const SeamIn: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const f = useCurrentFrame(); const { fps } = useVideoConfig();
+  const o = interpolate(f / fps, [0, SEAM_DISSOLVE_S], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  return <AbsoluteFill style={{ opacity: o }}>{children}</AbsoluteFill>;
+};
+
 export const Teaser: React.FC<TeaserProps> = ({ audio, total, tag, beats, progress }) => {
   const { fps } = useVideoConfig();
   const fr = (s: number) => Math.max(1, Math.round(s * fps));
@@ -46,11 +54,17 @@ export const Teaser: React.FC<TeaserProps> = ({ audio, total, tag, beats, progre
     <AbsoluteFill style={{ background: C.bg }}>
       {/* footage: one continuous layer; each shot keeps playing 0.4 s under the next one, so a shot that isn't painted on its
           first frame never shows the dark page background (that was a 1-frame flash at every beat change) */}
-      {shots.map((x, k) => (
-        <Sequence key={"bg" + k} from={fr(x.start)} durationInFrames={fr(x.dur + ((x.bg as any).framed ? 0.5 : 0.4))} premountFor={fps}>
-          <Shot bg={x.bg} dur={x.dur} seed={x.seed} />
-        </Sequence>
-      ))}
+      {/* owner 2026-12-05 ("judder and glitches between beats ... even dissolve is ok"): a beat's first shot dissolves in over
+          0.35 s on top of the previous beat's last shot, which is still playing underneath (the 0.4 s overlap above), so there
+          is no dip to black and no hard jump. Your own files and deliberate hard cuts still cut. */}
+      {shots.map((x, k) => {
+        const seam = x.start > 0 && ((x.bg as any).from ?? 0) === 0 && !(x.bg as any).user && !(x.bg as any).cut;
+        return (
+          <Sequence key={"bg" + k} from={fr(x.start)} durationInFrames={fr(x.dur + ((x.bg as any).framed ? 0.5 : 0.4))} premountFor={fps}>
+            {seam ? <SeamIn><Shot bg={x.bg} dur={x.dur} seed={x.seed} /></SeamIn> : <Shot bg={x.bg} dur={x.dur} seed={x.seed} />}
+          </Sequence>
+        );
+      })}
       {beats.map((b, bi) => (
         <Sequence key={b.id} from={fr(b.start)} durationInFrames={fr(b.dur)} name={b.id}>
           {b.graphics.map((g, i) => {

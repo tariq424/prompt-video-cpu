@@ -96,6 +96,57 @@ def render(spec, out):
 # nothing; neither does a curve marked "illustrative" (made-up numbers). Such a chart is not drawn: the slot becomes a
 # picture and goes down the picture ladder (source footage, a screenshot of the subject, stock, recreation, parallax,
 # Blender, HyperFrames...).
+_UNITS = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+                                         "fifteen sixteen seventeen eighteen nineteen".split())}
+_TENS = {w: 10 * (i + 2) for i, w in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split())}
+
+
+def said_numbers(text):
+    """Every number the narration says, as floats: digits ("$40 billion", "12.5%", "2,000") and words ("forty", "seventy-two",
+    "twelve percent", "a hundred")."""
+    import re as _re
+    t = str(text or "").lower().replace(",", "")
+    out = {float(x) for x in _re.findall(r"\d+(?:\.\d+)?", t)}
+    words = _re.findall(r"[a-z]+", t.replace("-", " "))
+    i = 0
+    while i < len(words):
+        w = words[i]; v = None
+        if w in _TENS:
+            v = _TENS[w]
+            if i + 1 < len(words) and words[i + 1] in _UNITS and 0 < _UNITS[words[i + 1]] < 10: v += _UNITS[words[i + 1]]; i += 1
+        elif w in _UNITS: v = _UNITS[w]
+        elif w == "hundred": v = 100
+        if v is not None:
+            if i + 1 < len(words) and words[i + 1] == "hundred": v *= 100; i += 1
+            out.add(float(v))
+        i += 1
+    return out
+
+
+def salvage(spec, said):
+    """owner 2026-12-05 ("why did chart fail?"): the writer marks a chart "illustrative" when it pads it with numbers nobody
+    said, and the whole chart was thrown away - even "semis -40%, neoclouds -70%", which the narration says word for word.
+    Keep only the points whose value the narration states; with 2+ such points the chart is drawn from them alone (the
+    "illustrative" note goes), else None (the slot goes to the picture ladder as before)."""
+    if not isinstance(spec, dict) or spec.get("kind") not in ("bar", "line"): return None
+    nums = said_numbers(said)
+    if not nums: return None
+    def ok(v):
+        try: return abs(float(v)) in nums
+        except (TypeError, ValueError): return False
+    if spec["kind"] == "bar":
+        pts = [(l, v) for l, v in zip(spec.get("labels") or [], spec.get("values") or []) if ok(v)]
+    else:
+        pts = [(x, y) for x, y in zip(spec.get("x") or [], spec.get("y") or []) if ok(y)]
+        if len(pts) == len(spec.get("y") or []) >= 2:
+            out = {k: v for k, v in spec.items() if k != "note"}; out["subtitle"] = spec.get("subtitle") or ""; return out
+    if len(pts) < 2 or len({str(v) for _, v in pts}) < 2: return None
+    out = {k: v for k, v in spec.items() if k not in ("note", "x", "y", "xlabel")}
+    out.update(kind="bar", labels=[str(l) for l, _ in pts], values=[v for _, v in pts])
+    if spec["kind"] == "line": out.setdefault("unit", "")
+    return out
+
+
 def weak(spec):
     """-> why this chart carries no information ("" when it is fine)."""
     if not isinstance(spec, dict): return "no chart spec"

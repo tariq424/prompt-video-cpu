@@ -7,8 +7,11 @@ from studio import edit, source_visuals as sv
 
 def test_dissolve_starts_cover_every_crossfaded_shot():
     props = {"beats": [{"start": 10.0, "dur": 9.0, "bgs": [{"from": 0}, {"from": 3.0}, {"from": 5.0, "cut": True}, {"from": 7.0, "user": True}]}]}
-    assert edit.dissolve_starts(props) == {390}          # 13.0 s: the only shot that fades in over the one before
-    assert edit.dissolve_starts(props, {12}) == {12, 390}
+    # 10.0 s: the beat's first shot dissolves over the previous beat (Teaser.tsx SeamIn, owner 2026-12-05); 13.0 s: within the beat
+    assert edit.dissolve_starts(props) == {300, 390}
+    assert edit.dissolve_starts(props, {12}) == {12, 300, 390}
+    first = {"beats": [{"start": 0.0, "dur": 4.0, "bgs": [{"from": 0}]}]}
+    assert edit.dissolve_starts(first) == set()            # the video's very first frame has nothing to dissolve from
 
 
 def _bars(path, colors):

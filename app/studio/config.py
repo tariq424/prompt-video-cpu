@@ -6,6 +6,7 @@ ROOT = APP.parent
 CFG = ROOT / "settings.json"
 DEFAULTS = {
     "source_visuals": True,           # opt-in per beat via a timestamp + original commentary purpose
+    "source_visual_ceiling": 120,   # most source clips per video when max_uses is auto (was 40: ran out mid-video)
     "source_visual_max_uses": "auto",      # real source clips per output (owner, 2026-11-07: was 2); editorial, not a legal safe harbor
     "source_clip_secs": 8,            # seconds of real source footage per clip (was a fixed 2.5 s)
     "speaker_inset": True,            # a beat naming a person shows the real source frame as an inset over its other shots (people.py)
@@ -169,7 +170,7 @@ DEFAULTS = {
     "kokoro_voice": "am_michael",     # Kokoro preset voice (only used when tts_engine is kokoro)
     "own_clips": False,
     "source_video_on": True,          # download the source video (<=720p) so the Meta snapshot / own-frame rungs can run
-    "source_video_max_h": 720,
+    "source_video_max_h": 1080,     # owner 2026-12-04: 720p webcam footage looked fuzzy in the explainer
     "source_video_max_secs": 7200,    # longer sources are not downloaded
     "post_edit_v2": True,             # ON (owner, 2026-11-18: with it off a Remotion explainer could never be opened). Timeline editor: Remotion explainers editable slot by slot, Short/Explainer switch, open a job by ID,
                                       # chat "supply" / "card" actions (studio/edit.py); off = the editor as before               # job form "Provide clips": your footage matched to beats (studio/clips.py)
@@ -199,7 +200,7 @@ DEFAULTS = {
     "source_people_first": True,     # owner 2026-12-04: a beat about a person shows a real clip of them from the source first
     "source_portal": True,           # owner 2026-12-04: someone else's clip plays in a framed window over its blurred self, credit chip
     "source_quotes": True,           # owner 2026-12-04: the source says it (its own sound), then our narration delivers the take
-    "source_quotes_max": 4,          # quotes per explainer (each 3-9 s: short excerpts with commentary)
+    "source_quotes_max": "auto",     # quotes per explainer (each 3-9 s, own sound); auto = up to one per section boundary
     "commons_on": True,    # owner 2026-12-04: Wikimedia Commons video in the stock search (PD / CC0 / CC BY / BY-SA; credited)
     "dvids_on": False,     # owner 2026-12-04: DVIDS wired, OFF until DVIDS_API_KEY is in the .env and this is switched on
     "physics_react_on": True,   # owner 2026-12-04: real Rapier physics clips, just below STAGE; only for lines with literal physics

@@ -9,10 +9,11 @@ The scene is a validated description, not code: the 2026-11-28 version let the A
 those crashed. `clean()` repairs the description so the template can always draw it, and drops what it cannot draw."""
 import re
 
+# owner 2026-12-04 (Iran explainer): "crude sketches with no depth, lighting or shade" - the blueprint look (flat white
+# line-work on navy) is gone; every look left is lit, shaded 3D. Shards only when a real thing breaks or is assembled.
 LOOKS = {
     "glass": "back-lit glass on a dark table, cool and tense: technology, signals, aviation, security, science, money moving",
     "paper": "warm cut paper on a wooden desk: history, places, people's stories, everyday things, how something is made",
-    "blueprint": "white line-work on a navy drafting grid: engineering, routes, how a machine or system works, investigations",
     "clay": "soft matte clay in daylight: light or funny commentary, simple comparisons, family and consumer topics",
     "neon": "glowing tubes in the dark: the internet, rumours, social media, nightlife, crypto, conspiracy talk",
     "model": "a clean white architect's model: cities, buildings, institutions, courts, policy, calm explanation",
@@ -127,6 +128,8 @@ def clean(content, duration, narration="", portrait=False):
             continue   # a jet in a line that has no aircraft in it
         if o["kind"] == "fragments" and not (BREAK.search(str(narration)) or (o.get("into") == "airliner" and AIR.search(str(narration)))):
             continue   # shards where nothing breaks or comes together
+        if o["kind"] == "fragments" and o.get("into") in ("sphere", "sheet", "ring", None) and o.get("assemble") is not False:
+            continue   # owner 2026-12-04: "floating triangles represent what?" - shards assembling into an abstract shape say nothing
         at = o.get("at") if isinstance(o.get("at"), list) and len(o.get("at")) >= 2 else [(-0.8 + i * 0.8), 0]
         row = {"kind": o["kind"], "label": _txt(o.get("label"), 14), "color": o.get("color") if o.get("color") in COLORS else "",
                "at": [round(_num(at[0], -xmax, xmax, 0), 2), round(_num(at[1], -1, 1, 0), 2)],

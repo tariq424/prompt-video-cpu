@@ -54,6 +54,11 @@
       const pic = b.pic || sl.slot || '';
       let fired;
       if (sl.used) {
+        // owner 2026-12-05 screenshot: "Source: {'rung': 'source', 'status': 'fired', 'reason': ...}" - a result record came
+        // through as text; show its rung and reason instead
+        if (typeof sl.used === 'object') sl = { ...sl, rung: sl.rung || sl.used.rung, used: sl.used.reason || sl.used.rung || '' };
+        else { const m = String(sl.used).match(/^\{\s*'rung':\s*'([^']*)'.*?'reason':\s*'([^']*)'/s);
+               if (m) sl = { ...sl, rung: sl.rung || m[1], used: m[2] }; }
         const how = sl.rung ? nice(sl.rung) : String(sl.used).replace(/^[\w_]+:\s*/, '');
         const tip = short(String(sl.used).replace(/^[\w_]+:\s*/, ''), 200);
         const det = `<b>${esc(sl.rung ? nice(sl.rung) : 'Picture')}</b> — fired\n${esc(sl.used_full || sl.used)}`;
