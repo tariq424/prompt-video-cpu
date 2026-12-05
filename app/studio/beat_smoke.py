@@ -34,6 +34,16 @@ CATALOG = {
                   "guarded where scenes are made (scene_beats.LOOKS has no blueprint; tests/test_fix39_source_first.py)"),
     "chart-illustrative": ("2026-12-05 'why did chart fail?': a chart marked illustrative was thrown away whole, even the numbers "
                            "the narration says", "guarded in render.do_charts (charts.salvage keeps the stated numbers)"),
+    "card-over-source": ("2026-12-05 AI reckoning Short 0:45 / 2:51: our compare / icon cards sat on the source clip's own "
+                         "caption panel once wide clips were shown whole", "guarded here: cards and emoji over a "
+                         "framed source clip or still are lifted above it (top=true, Teaser.tsx)"),
+    "asset-missing": ("2026-12-05 pipeline step 4 'make sure all assets are good before assembly': a picture missing from the "
+                      "render folder killed a render", "asset_gate: copied back from the job, else the beat's previous picture, "
+                      "else a headline card"),
+    "moov-at-end": ("2026-12-04 AI reckoning Short: two clips with their index at the end failed through the render proxy",
+                    "asset_gate: index moved to the front before the bundle"),
+    "backup-after-bundle": ("2026-12-04 AI reckoning: the runtime recovery's still was made after the bundle (404) and the "
+                            "piece failed again (25 min lost twice)", "asset_gate: a backup still of every clip made before the bundle"),
     "chart-negative": ("2026-12-05 AI reckoning s2_1 'The Sell-Off': drawdowns (-12/-40/-70 %) drawn on a 0..1 axis, an empty "
                        "chart that passed", "guarded in charts.render (the bar axis spans min..max through zero)"),
 }
@@ -59,6 +69,37 @@ def _probe(path):
 
 def _source_like(bg):
     return bg.get("rung") == "source" or str(bg.get("tag") or "").startswith("SOURCE")
+
+
+def framed_windows(bgs, dur):
+    """-> [(t0, t1)] while a whole-frame (fit=frame) source clip is on screen in a tall video. Such a clip sits across the card
+    band (y 1000-1430 of 1920) and other people's clips burn their captions / text panels into exactly that part."""
+    out = []
+    for i, bg in enumerate(bgs):
+        whole = (bg.get("type") == "video" and bg.get("fit") == "frame") or (bg.get("type") == "image" and bg.get("pos") is None
+                                                                               and bg.get("fit") != "cover")   # source stills: framed too
+        if whole and not bg.get("user") and _source_like(bg):
+            out.append((bg.get("from") or 0, (bgs[i + 1].get("from") if i + 1 < len(bgs) else dur) or 0))
+    return out
+
+
+def _clear_framed(b):
+    """Owner 2026-12-05 ("move them above it"): a graphic card / emoji that would play over a whole-frame source clip is lifted
+    into the blurred band ABOVE the clip ("top": true; Teaser.tsx draws it there) -> [(what, count)]."""
+    wins = framed_windows(b.get("bgs") or [], b.get("dur") or 0)
+    if not wins: return []
+    hit = lambda a, e: any(w0 < e and a < w1 for w0, w1 in wins)
+    gfx = b.get("graphics") or []; out = []; n = 0
+    for i, g in enumerate(gfx):
+        nxt = gfx[i + 1]["at"] if i + 1 < len(gfx) else (b.get("dur") or 0)
+        if (g.get("g") or {}).get("kind") != "cta" and not g.get("top") and hit(g["at"], g["at"] + min(nxt - g["at"], 4.6)):
+            g["top"] = True; n += 1
+    if n: out.append(("graphic card(s)", n))
+    m = 0
+    for ic in b.get("icons") or []:
+        if not ic.get("top") and hit(ic["at"], ic["at"] + ic.get("dur", 0)): ic["top"] = True; m += 1
+    if m: out.append(("emoji", m))
+    return out
 
 
 def guard(data, pub, log=print):
@@ -93,6 +134,9 @@ def guard(data, pub, log=print):
                 if d and d / rt < slot + TAIL:
                     bg["freezeAt"] = round(max(0.1, d / rt - 0.12), 2)
                     done.append((b.get("id"), "overrun", f"clip ends {slot + TAIL - d / rt:.2f}s too early: last frame held"))
+        if tall:
+            for what, n in _clear_framed(b): done.append((b.get("id"), "card-over-source", f"{what} lifted above the clip ({n}): "
+                                                                                       "it sat on a whole-frame source clip's own text"))
     for bid, cid, what in done:
         log(f"  smoke guard {bid}: [{cid}] {what}")
     if done: log(f"  smoke guard: {len(done)} old bug(s) caught and corrected before the render")

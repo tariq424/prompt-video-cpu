@@ -144,3 +144,17 @@ def test_negative_bars_are_drawn_not_an_empty_axis(tmp_path):
     colored = sum(1 for r, g, b in px if max(r, g, b) - min(r, g, b) > 80)   # bar fill (palette colours), not grey grid/text
     assert colored > 0.05 * len(px)
     assert "chart-negative" in beat_smoke.CATALOG
+
+
+def test_cards_over_a_whole_frame_source_clip_move_above_it(tmp_path):
+    """2026-12-05 Short 0:45 / 2:51: compare and icon cards sat on the source clip's own caption panel."""
+    data = {"width": 1080, "height": 1920, "beats": [{"id": "b3", "dur": 10.0, "words": [],
+            "bgs": [{"type": "video", "src": "x.mp4", "tag": "SOURCE", "fit": "frame", "from": 0.0, "freezeAt": 9.0},
+                    {"type": "image", "src": "y.png", "from": 6.0}],
+            "graphics": [{"at": 0.3, "g": {"kind": "compare"}}, {"at": 6.5, "g": {"kind": "stat"}}],
+            "icons": [{"at": 1.0, "dur": 1.5, "e": "x"}, {"at": 7.0, "dur": 1.0, "e": "y"}]}]}
+    done = beat_smoke.guard(data, tmp_path, log=lambda m: None)
+    b = data["beats"][0]
+    assert [bool(g.get("top")) for g in b["graphics"]] == [True, False]   # owner: "move them above it"
+    assert [bool(i.get("top")) for i in b["icons"]] == [True, False]
+    assert any(c == "card-over-source" for _, c, _ in done)

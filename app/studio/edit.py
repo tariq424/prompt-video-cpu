@@ -20,6 +20,7 @@ The new visual is fitted to the beat's slot automatically (or with the fit you p
   loop    - shorter footage: plays again from the start
   still   - shorter footage: plays, then the beat's AI still / card fills the rest
 Auto: trim when longer; when shorter, 'still' for beats that carry information, 'slow' for atmospheric beats."""
+import hashlib
 import json, math, re, shutil, subprocess, threading, time
 from pathlib import Path
 from . import media
@@ -1192,6 +1193,32 @@ def _splice(job, k, outp, a, e, seg, log, keep_old=None):
     except Exception:
         pass
 
+def rebuild_once(vsrc, ranges, total, out, kf_times):
+    """The whole video track in ONE encode: the untouched stretches of vsrc and every new segment, in order (concat filter).
+    Each untouched stretch is its own input (seeked), so no frames pile up in memory waiting for their turn."""
+    ranges = sorted(ranges, key=lambda r: r[0]); pieces, t = [], 0
+    for a, e, seg, _ in ranges:
+        if a > t: pieces.append(("old", t, a))
+        pieces.append(("new", seg, e - a)); t = e
+    if t < total: pieces.append(("old", t, total))
+    args, chain = [], []
+    for i, pc in enumerate(pieces):
+        if pc[0] == "old":
+            _, a, e = pc; pre = max(0, a - 60)   # seek a little early, then trim exactly by frame
+            args += ["-ss", f"{pre / FPS_S:.6f}", "-i", vsrc]
+            chain.append(f"[{i}:v]trim=start_frame={a - pre}:end_frame={e - pre},setpts=PTS-STARTPTS,fps={FPS_S}[p{i}]")
+        else:
+            args += ["-i", pc[1]]; chain.append(f"[{i}:v]setpts=PTS-STARTPTS,fps={FPS_S}[p{i}]")
+    flt = ";".join(chain) + ";" + "".join(f"[p{i}]" for i in range(len(pieces))) + f"concat=n={len(pieces)}:v=1:a=0[v]"
+    fs = Path(out).with_suffix(".filter.txt"); fs.write_text(flt, encoding="utf-8")
+    try:
+        media.ff(*args, "-/filter_complex", fs, "-map", "[v]", *ENC_S, "-force_key_frames", kf_times, "-forced-idr", 1,
+                 "-frames:v", total, out, timeout=10800)
+    finally: fs.unlink(missing_ok=True)
+    n = _nframes(out)
+    if n != total: raise RuntimeError(f"rebuilt video has {n} frames, expected {total}; the original is unchanged")
+
+
 def _splice_many(job, k, outp, ranges, log):
     """Several beats' frames swapped in ONE pass over the file (apply_many): ranges = [(a, e, seg, keep_old)], frame ranges that
     don't overlap. One copy of the video track, one cut at every boundary, one join, one remux - instead of all of that per beat.
@@ -1225,11 +1252,18 @@ def _splice_many(job, k, outp, ranges, log):
         media.ff("-f", "concat", "-safe", 0, "-i", lst, "-c", "copy", newv)
         ok = _nframes(newv) == total_before
     if not ok:
-        log("  keyframes didn't line up for a one-pass splice; splicing the beats one at a time")
-        for q in (vcopy, newv): Path(q).unlink(missing_ok=True)
+        # 2026-12-05: the old fallback spliced the ranges one at a time and every one re-encoded the whole video (44 min for a
+        # 19-min explainer, x106 slots = days). Now: ONE re-encode with every new segment in place, keyframes forced at every
+        # slot start so the next splice is a plain copy again.
+        log(f"  keyframes didn't line up for a one-pass splice; rebuilding the video track once with all {len(ranges)} segment(s)")
+        for a, e, seg, keep in ranges:
+            if keep is not None and not Path(keep).exists():
+                pre = max(0, a - 60)   # the undo copy of this range (seek near it, then trim exactly by frame)
+                media.ff("-ss", f"{pre / FPS_S:.6f}", "-i", vcopy, "-vf", f"trim=start_frame={a - pre}:end_frame={e - pre},setpts=PTS-STARTPTS",
+                         "-an", *ENC_S, keep, timeout=1800)
+        Path(newv).unlink(missing_ok=True)
+        rebuild_once(vcopy, ranges, total_before, newv, _kf_times(x for _, x, _ in tl_frames(job, k)[0]))
         shutil.rmtree(parts, ignore_errors=True)
-        for a, e, seg, keep in ranges: _splice(job, k, outp, a, e, seg, log, keep_old=keep)
-        return
     tmp = outp.with_name("_edit_" + outp.name)
     media.ff("-i", newv, "-i", outp, "-map", "0:v", "-map", "1:a?", "-c", "copy", "-movflags", "+faststart", tmp)
     if abs(_nframes(tmp) - total_before) > 0: tmp.unlink(missing_ok=True); raise RuntimeError("the edited video has a different length; the original is unchanged")
@@ -1302,19 +1336,28 @@ def apply_many(job, edits, cfg, log, label="batch"):
                     nxt = next((x[2] for x in frames if x[1] == e), None)
                     if nxt is not None and nxt > e: e = nxt
                 got[bid] = (a, e)
+        # 2026-12-05 resume: a batch stopped after its renders (106 slots, ~3 h) reuses every segment whose timeline is
+        # unchanged - keyed on the props, the beat and its frames, recorded in edit/segs.json as each one is made
+        man_p = ed / "segs.json"
+        try: man = json.loads(man_p.read_text(encoding="utf-8"))
+        except Exception: man = {}
+        ph = hashlib.sha1(json.dumps(props, sort_keys=True, default=str).encode()).hexdigest()
         for n, (bid, (a, e)) in enumerate(sorted(got.items(), key=lambda x: x[1][0])):
             raw, seg = ed / f"segraw_{n}.mp4", ed / f"segnew_{n}.mp4"
-            tr = time.time()
+            tr = time.time(); key = f"{ph}:{bid}:{a}:{e}"
+            if man.get(seg.name) == key and seg.exists() and _nframes(seg) == e - a:
+                ranges.append((a, e, seg, hd / f"old_{n}.mp4")); log(f"  {bid}: reused the {e - a} frames already rendered"); continue
             _render(job, "Teaser", props, raw, cfg, log, frames=(a, e - 1), scale=1.0, audio=False)
             media.ff("-i", raw, "-an", *ENC_S, "-frames:v", e - a, "-force_key_frames", "0", "-forced-idr", 1, seg)
             raw.unlink(missing_ok=True)
             if _nframes(seg) != e - a: raise RuntimeError(f"rendered {_nframes(seg)} frames for {bid}, expected {e - a}")
             ranges.append((a, e, seg, hd / f"old_{n}.mp4"))
+            man[seg.name] = key; man_p.write_text(json.dumps(man), encoding="utf-8")
             log(f"  {bid}: rendered {e - a} frames in {time.time() - tr:.0f}s")
         _splice_many(job, k, outp, ranges, log)
     except Exception:
         shutil.rmtree(hd, ignore_errors=True)
-        for q in list(ed.glob("segraw_*.mp4")) + list(ed.glob("segnew_*.mp4")): q.unlink(missing_ok=True)
+        for q in ed.glob("segraw_*.mp4"): q.unlink(missing_ok=True)   # segnew_* stay: a re-run resumes from them (segs.json)
         raise
     (pub / "teaser.json").write_text(json.dumps(tz, indent=1, ensure_ascii=False), encoding="utf-8")
     if k != "short":   # remembered in the plan, so a full re-render keeps the edits (explainer.build reads edit_bgs)
@@ -1332,6 +1375,7 @@ def apply_many(job, edits, cfg, log, label="batch"):
         j.save_plan(plan)
     _stamp_keyframes(job, k)
     for _, _, seg, _ in ranges: Path(seg).unlink(missing_ok=True)
+    (ed / "segs.json").unlink(missing_ok=True)
     post = _vstats(outp)
     ver = {"frames_same": pre["frames"] == post["frames"], "decode_ok": post["decode_errors"] == 0,
            "audio_same": pre["audio_md5"] == post["audio_md5"], "frames": post["frames"]}

@@ -112,6 +112,9 @@ def sanitize_timeline(data, public_dir, log, stop=lambda: False):
                     'type': 'graphic', 'g': {'kind': 'headline', 'text': title[:90],
                     'kicker': 'VIDEO STUDIO', 'sub': ''}}
                 log(f"Media preflight: {bg.get('src', '?')} invalid ({error}) -> headline card")
+    try:   # owner 2026-12-05: every asset good before assembly, a backup still of every clip made before the bundle
+        from . import asset_gate; asset_gate.gate(data, public_dir, log)
+    except Exception as e: log(f"  asset gate skipped ({str(e)[:120]})")
     return data
 
 
