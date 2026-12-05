@@ -131,3 +131,16 @@ def test_a_remade_file_replaces_its_stale_public_copy(tmp_path):
     f.write_bytes(b"the scene drawn again, longer")
     bg = edit.to_bg(sd, {"type": "video", "src": "motion/s2_7_shaded.mp4"}, {}, 0.0, dest=pub)
     assert (pub / bg["src"]).read_bytes() == b"the scene drawn again, longer"
+
+
+def test_negative_bars_are_drawn_not_an_empty_axis(tmp_path):
+    """2026-12-05 s2_1 'The Sell-Off': all-negative drawdowns gave a 0..1 axis with no bars."""
+    from PIL import Image
+    out = tmp_path / "c.png"
+    charts.render({"kind": "bar", "title": "The Sell-Off", "labels": ["S&P 500", "Semis", "Neoclouds", "Hyperscalers"],
+                   "values": [-12, -40, -70, -40], "unit": "%"}, out)
+    im = Image.open(out).convert("RGB"); w, h = im.size
+    px = im.crop((int(w * 0.08), int(h * 0.28), int(w * 0.94), int(h * 0.86))).getdata()
+    colored = sum(1 for r, g, b in px if max(r, g, b) - min(r, g, b) > 80)   # bar fill (palette colours), not grey grid/text
+    assert colored > 0.05 * len(px)
+    assert "chart-negative" in beat_smoke.CATALOG

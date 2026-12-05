@@ -34,6 +34,8 @@ CATALOG = {
                   "guarded where scenes are made (scene_beats.LOOKS has no blueprint; tests/test_fix39_source_first.py)"),
     "chart-illustrative": ("2026-12-05 'why did chart fail?': a chart marked illustrative was thrown away whole, even the numbers "
                            "the narration says", "guarded in render.do_charts (charts.salvage keeps the stated numbers)"),
+    "chart-negative": ("2026-12-05 AI reckoning s2_1 'The Sell-Off': drawdowns (-12/-40/-70 %) drawn on a 0..1 axis, an empty "
+                       "chart that passed", "guarded in charts.render (the bar axis spans min..max through zero)"),
 }
 
 

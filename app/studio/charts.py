@@ -55,8 +55,14 @@ def render(spec, out):
             n = min(len(labels), len(vals)); labels, vals = labels[:n], vals[:n]
             a.bar(range(n), vals, color=[PAL[i % len(PAL)] for i in range(n)], width=0.55)
             a.set_xticks(range(n)); a.set_xticklabels(labels, fontsize=22)
-            top = max(vals) if vals else 1; a.set_ylim(0, top * 1.22 if top > 0 else 1)
-            for i, v in enumerate(vals): a.text(i, v + top * 0.03, _fmt(v, spec.get("unit", "")), ha="center", fontsize=30, weight="bold")
+            # owner 2026-12-05 (s2_1 "The Sell-Off" was an empty 0..1 axis): drawdowns are negative, so the range spans
+            # min..max through zero; a 0..max axis hid every negative bar
+            hi, lo = max(vals + [0.0]), min(vals + [0.0]); span = (hi - lo) or 1.0
+            a.set_ylim(lo - span * 0.18 if lo < 0 else 0, hi + span * 0.18 if hi > 0 else 0)
+            if lo < 0: a.axhline(0, color=MUT, lw=1.5)
+            for i, v in enumerate(vals):
+                a.text(i, v + (span * 0.03 if v >= 0 else -span * 0.03), _fmt(v, spec.get("unit", "")), ha="center",
+                       va="bottom" if v >= 0 else "top", fontsize=30, weight="bold")
             _note(f, spec.get("note"))
         elif k == "line":
             _title(f, spec.get("title"), spec.get("subtitle")); a = _ax(f)
