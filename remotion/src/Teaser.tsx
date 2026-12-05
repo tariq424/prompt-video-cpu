@@ -37,11 +37,16 @@ const Icon: React.FC<{ e: string; dur: number }> = ({ e, dur }) => {
     transform: `scale(${k})`, transformOrigin: "right center", fontFamily: "'Segoe UI Emoji','Apple Color Emoji','Noto Color Emoji',sans-serif", filter: "drop-shadow(0 6px 14px rgba(0,0,0,0.6))" }}>{e}</div>;
 };
 
-// beat seam dissolve (see the shots layer below)
-export const SEAM_DISSOLVE_S = 0.35;
+// shot change = double exposure (see the shots layer below). owner 2026-12-05: "beat to beat is not smooth ... the content is
+// unrelated so it does not flow ... better to have double exposed smooth transition" (Short AND explainer, shot to shot too):
+// the 0.35 s fade read as a glitch. The new shot fades in over 0.9 s, eased, while the old one keeps PLAYING underneath for
+// OVERLAP_S, so both pictures are on screen together through the change.
+export const SEAM_DISSOLVE_S = 0.9;
+export const OVERLAP_S = 1.0;
 const SeamIn: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const f = useCurrentFrame(); const { fps } = useVideoConfig();
-  const o = interpolate(f / fps, [0, SEAM_DISSOLVE_S], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  const p = interpolate(f / fps, [0, SEAM_DISSOLVE_S], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  const o = p * p * (3 - 2 * p);   // smoothstep: no visible start or end of the fade
   return <AbsoluteFill style={{ opacity: o }}>{children}</AbsoluteFill>;
 };
 
@@ -58,9 +63,10 @@ export const Teaser: React.FC<TeaserProps> = ({ audio, total, tag, beats, progre
           0.35 s on top of the previous beat's last shot, which is still playing underneath (the 0.4 s overlap above), so there
           is no dip to black and no hard jump. Your own files and deliberate hard cuts still cut. */}
       {shots.map((x, k) => {
-        const seam = x.start > 0 && ((x.bg as any).from ?? 0) === 0 && !(x.bg as any).user && !(x.bg as any).cut;
+        // every shot change dissolves (beat to beat and within a beat); only the video's first shot and your own files cut
+        const seam = x.start > 0 && !(x.bg as any).user;
         return (
-          <Sequence key={"bg" + k} from={fr(x.start)} durationInFrames={fr(x.dur + ((x.bg as any).framed ? 0.5 : 0.4))} premountFor={fps}>
+          <Sequence key={"bg" + k} from={fr(x.start)} durationInFrames={fr(x.dur + OVERLAP_S + ((x.bg as any).framed ? 0.1 : 0))} premountFor={fps}>
             {seam ? <SeamIn><Shot bg={x.bg} dur={x.dur} seed={x.seed} /></SeamIn> : <Shot bg={x.bg} dur={x.dur} seed={x.seed} />}
           </Sequence>
         );

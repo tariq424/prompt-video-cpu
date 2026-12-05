@@ -136,7 +136,8 @@ const ShotInner: React.FC<{ bg: Bg; dur: number; seed: number }> = ({ bg, dur, s
   const ease = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
   // first shot of a beat cuts in hard (a fade there dips to black between beats); later shots crossfade over the previous one
   // your files and the shot cuts within a beat (app/studio/cutting.py, owner 2026-11-29): hard cuts
-  const fadeIn = bg.from === 0 || (bg as any).user || (bg as any).cut ? 1 : interpolate(t, [0, 0.35], [0, 1], { extrapolateRight: "clamp" });
+  // the shot change itself is the double exposure in Teaser.tsx (SeamIn, 0.9 s, owner 2026-12-05); no second fade here
+  const fadeIn = 1;
   // your own file (fit-and-render): shown as it is - no push-in, pan or zoom unless you asked for motion (still === false)
   const hold = !!(bg as any).user && (bg as any).still !== false;
   const zz = (a: number, b: number) => (hold ? 1 : interpolate(p, [0, 1], [a, b]));
@@ -174,7 +175,7 @@ const ShotInner: React.FC<{ bg: Bg; dur: number; seed: number }> = ({ bg, dur, s
   if ((bg as any).framed) {
     // framed camera move (app/studio/camera_moves.py): the still was pre-rendered to an MP4 with a big, sharp, rigid move; play it
     // untouched (rate 1, no CSS zoom). It dissolves in over 0.47 s when the shot before it is framed too, else cuts.
-    const xf = (bg as any).xf ? interpolate(t, [0, 14 / 30], [0, 1], { extrapolateRight: "clamp" }) : 1;
+    const xf = 1;   // dissolves are Teaser.tsx's double exposure (2026-12-05)
     return (
       <AbsoluteFill style={{ opacity: xf, overflow: "hidden", background: "#000" }}>
         <Vid bg={{ ...bg, rate: 1 }} style={{ width: "100%", height: "100%", objectFit: "cover" }} />

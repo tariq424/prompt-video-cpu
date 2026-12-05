@@ -208,7 +208,11 @@ def to_bg(sd, item, props, start, story_subjects=False, dest=None, used=None):
     def media_path(rel, sub):
         if dest is None: return rel
         dst = Path(dest) / "media" / sub / Path(rel).name; dst.parent.mkdir(parents=True, exist_ok=True)
-        if not dst.exists(): shutil.copy2(sd / rel, dst)
+        src_ = sd / rel
+        # owner 2026-12-05: a re-made file with the same name (a redrawn scene) was never copied again - the splice showed the
+        # OLD picture. The public copy is refreshed whenever the source differs (size or newer).
+        if not dst.exists() or (src_.exists() and (src_.stat().st_size != dst.stat().st_size or src_.stat().st_mtime > dst.stat().st_mtime + 1)):
+            shutil.copy2(src_, dst)
         if used is not None: used.append(rel)
         return f"media/{sub}/{Path(rel).name}"
     if t == "stock":
@@ -816,10 +820,11 @@ def _tl_props(job, k, sd, bid, lay, dest, tz=None, swap_only=False):
     props = camera_moves.framed_copy(tz, pub, ccfg, log=lambda *_: None, roots=None if dest is not None else {bid: sd})
     starts = dissolve_starts(props, camera_moves.first_framed_at(props) if camera_moves.mode(ccfg) == "framed" else set())
     if starts:   # a shot right after the edit dissolves over it (owner 2026-12-04: the OLD picture flashed at 13:10/13:39): render it too
-        while e in starts:
+        # ONE slot further: the edited shot plays only 0.4 s under the next slot, never under the one after it. Since beats
+        # dissolve too (2026-12-05) a chain ran on to the end of the section (5,375 frames rendered for one slot).
+        if e in starts:
             nxt = next((x[2] for x in frames if x[1] == e), None)
-            if nxt is None or nxt <= e: break
-            e = nxt
+            if nxt is not None and nxt > e: e = nxt
     base = review.files_url(pub) + "/"; sdbase = review.files_url(sd) + "/"
     if k == "explainer": props["progress"] = False
     props["audio"] = base + props["audio"]
@@ -842,7 +847,7 @@ def dissolve_starts(props, framed=()):
     out = set(framed)
     for b, bg, st, _ in _shots(props):
         # owner 2026-12-05: a beat's first shot now dissolves in too (Teaser.tsx SeamIn), so it counts as well
-        if not bg.get("user") and not bg.get("cut") and st > 0:
+        if not bg.get("user") and st > 0:   # every shot change is a double exposure now (cuts too, 2026-12-05)
             out.add(max(1, math.floor(st * FPS_S + 0.5)))
     return out
 
@@ -1245,10 +1250,13 @@ def _urlify_props(props, pub, k):
     base = review.files_url(pub) + "/"
     if k == "explainer": props["progress"] = False
     props["audio"] = base + props["audio"]
+    def ver(rel):   # owner 2026-12-05: a re-made file under its old name was served stale ("MEDIA_ELEMENT_ERROR: Format error")
+        try: return f"{base}{rel}?v={int((Path(pub) / rel).stat().st_mtime)}"
+        except OSError: return base + rel
     for b in props["beats"]:
         for g in b["bgs"]:
-            if g.get("src") and not g["src"].startswith("http"): g["src"] = base + g["src"]
-            if g.get("layers"): g["layers"] = [x if x.startswith("http") else base + x for x in g["layers"]]
+            if g.get("src") and not g["src"].startswith("http"): g["src"] = ver(g["src"])
+            if g.get("layers"): g["layers"] = [x if x.startswith("http") else ver(x) for x in g["layers"]]
             if (g.get("inset") or {}).get("src") and not g["inset"]["src"].startswith("http"): g["inset"]["src"] = base + g["inset"]["src"]
         for gr in b.get("graphics", []):
             th = gr.get("g", {}).get("thumb")
@@ -1290,10 +1298,9 @@ def apply_many(job, edits, cfg, log, label="batch"):
             frames = short_frames(tz)[0] if k == "short" else _frames_of(tz)[0]
             edited = {a for a, _ in got.values()}
             for bid, (a, e) in list(got.items()):
-                while e in starts and e not in edited:   # an edited neighbour is rendered anyway, dissolving from the new shot
+                if e in starts and e not in edited:   # one slot further only (an edited neighbour is rendered anyway)
                     nxt = next((x[2] for x in frames if x[1] == e), None)
-                    if nxt is None or nxt <= e: break
-                    e = nxt
+                    if nxt is not None and nxt > e: e = nxt
                 got[bid] = (a, e)
         for n, (bid, (a, e)) in enumerate(sorted(got.items(), key=lambda x: x[1][0])):
             raw, seg = ed / f"segraw_{n}.mp4", ed / f"segnew_{n}.mp4"

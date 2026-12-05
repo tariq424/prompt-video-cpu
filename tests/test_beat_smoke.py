@@ -87,9 +87,9 @@ def test_24fps_source_is_blended_up_to_30_not_repeated(tmp_path):
 
 def test_beats_dissolve_into_each_other():
     t = (ROOT / "remotion" / "src" / "Teaser.tsx").read_text(encoding="utf-8")
-    assert "SeamIn" in t and "SEAM_DISSOLVE_S = 0.35" in t
+    assert "SeamIn" in t and "SEAM_DISSOLVE_S = 0.9" in t and "OVERLAP_S = 1.0" in t and "const seam = x.start > 0 && !(x.bg as any).user" in t
     e = (ROOT / "app" / "studio" / "edit.py").read_text(encoding="utf-8")
-    assert 'if not bg.get("user") and not bg.get("cut") and st > 0:' in e   # a splice re-renders the seam after it
+    assert 'if not bg.get("user") and st > 0:' in e   # a splice re-renders the seam after it
 
 
 def test_explainer_clips_play_at_real_speed():
@@ -105,3 +105,29 @@ def test_studio_temp_never_on_the_system_drive():
 def test_review_panel_reads_a_result_record():
     s = (ROOT / "app" / "static" / "ladder.js").read_text(encoding="utf-8")
     assert "typeof sl.used === 'object'" in s and "'reason':" in s
+
+
+def test_a_clip_ending_inside_the_overlap_holds_its_last_frame(tmp_path):
+    # 2026-12-05: a 6.33 s clip in a 6.16 s slot played past its end under the next shot and the render stalled
+    d = _tl({"type": "video", "src": "vid/c.mp4", "from": 0.0, "rate": 0.969}, tall=False, dur=6.16)
+    with patch.object(beat_smoke, "_probe", return_value=(1920.0, 1080.0, 6.33)):
+        beat_smoke.guard(d, tmp_path, log=lambda m: None)
+    bg = d["beats"][0]["bgs"][0]
+    assert bg["rate"] == 1.0 and abs(bg["freezeAt"] - 6.21) < 0.01   # 6.33 s clip, 6.16 s slot + 1.0 s overlap
+
+
+def test_any_clip_that_would_run_out_under_the_next_shot_holds(tmp_path):
+    d = _tl({"type": "video", "src": "vid/g.mp4", "from": 0.0, "rate": 1.0}, tall=False, dur=6.0)
+    with patch.object(beat_smoke, "_probe", return_value=(1920.0, 1080.0, 6.9)):
+        done = beat_smoke.guard(d, tmp_path, log=lambda m: None)
+    assert abs(d["beats"][0]["bgs"][0]["freezeAt"] - 6.78) < 0.01 and [c for _, c, _ in done] == ["overrun"]
+
+
+def test_a_remade_file_replaces_its_stale_public_copy(tmp_path):
+    from studio import edit
+    sd, pub = tmp_path / "job", tmp_path / "pub"; (sd / "motion").mkdir(parents=True)
+    f = sd / "motion" / "s2_7_shaded.mp4"; f.write_bytes(b"old scene")
+    edit.to_bg(sd, {"type": "video", "src": "motion/s2_7_shaded.mp4"}, {}, 0.0, dest=pub)
+    f.write_bytes(b"the scene drawn again, longer")
+    bg = edit.to_bg(sd, {"type": "video", "src": "motion/s2_7_shaded.mp4"}, {}, 0.0, dest=pub)
+    assert (pub / bg["src"]).read_bytes() == b"the scene drawn again, longer"

@@ -13,6 +13,7 @@ import json, math
 from pathlib import Path
 
 FPS = 30
+TAIL = 1.15   # Teaser.tsx: every shot plays OVERLAP_S = 1.0 s (framed 1.1 s) under the next one (the double exposure); + margin
 
 # id -> (owner report, what the guard / scan does)
 CATALOG = {
@@ -22,6 +23,8 @@ CATALOG = {
                        "meant to be shown whole", "guard: punch removed from fit=frame/portal shots"),
     "slow-motion": ("2026-12-05 'visible judder when using source clips': a clip slowed (rate 0.6-0.98) to fill its slot repeats "
                     "frames", "guard: real speed, last frame held"),
+    "overrun": ("2026-12-05 AI-reckoning splice: a clip shorter than its slot plus the 0.4 s it plays under the next shot made "
+                "the player seek past its end and the render stalled", "guard: its last frame is held (freezeAt)"),
     "flash": ("2026-12-04 Katt 13:10/13:39 and 4:14/11:16: a shot on screen for a blink at a beat's start or end",
               "scan: a shot under 0.5 s inside a beat"),
     "stutter": ("2026-12-05: 24 fps footage put on the 30 fps timeline by repeating every 4th frame; slowed clips",
@@ -78,9 +81,16 @@ def guard(data, pub, log=print):
             r = bg.get("rate")
             if r is not None and float(r) < 0.98 and not bg.get("user"):
                 probe(); bg["rate"] = 1.0
-                if d and d < slot - 0.1: bg["freezeAt"] = round(max(0.1, d - 0.12), 2)
+                # a shot keeps playing TAIL s under the next one (Teaser.tsx overlap / dissolve): a clip that ends before then
+                # must hold its last frame, or the player seeks past its end and the render stalls (2026-12-05, s2 c0deff...)
+                if d and d < slot + TAIL: bg["freezeAt"] = round(max(0.1, d - 0.12), 2)
                 else: bg.pop("freezeAt", None)
                 done.append((b.get("id"), "slow-motion", f"rate {float(r):.2f} -> real speed"))
+            elif bg.get("freezeAt") is None and not bg.get("loop") and not bg.get("user"):
+                probe(); rt = float(bg.get("rate") or 1.0)
+                if d and d / rt < slot + TAIL:
+                    bg["freezeAt"] = round(max(0.1, d / rt - 0.12), 2)
+                    done.append((b.get("id"), "overrun", f"clip ends {slot + TAIL - d / rt:.2f}s too early: last frame held"))
     for bid, cid, what in done:
         log(f"  smoke guard {bid}: [{cid}] {what}")
     if done: log(f"  smoke guard: {len(done)} old bug(s) caught and corrected before the render")
@@ -129,7 +139,7 @@ def measure(diffs, lumas, a, e, bg):
     if bg.get("type") == "video":
         hold = bg.get("freezeAt")
         end = len(d) if hold is None else min(len(d), int(float(hold) * FPS) - 1)
-        m = d[int(0.4 * FPS):end]
+        m = d[int(1.0 * FPS):end]   # past the 0.9 s double exposure
         reps = stutter(m)
         if len(m) >= FPS and reps >= 0.10:
             probs.append(("stutter", f"{reps:.0%} of frames repeat while the picture moves"))

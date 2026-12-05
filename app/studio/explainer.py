@@ -237,7 +237,9 @@ def _visual_bg(job, pub, v, slot, s, log):
             if longer: src = longer; d = media.dur(src) or d
         rate = 1.0
         bg = {"type": "video", "src": _link(src, pub, "vid"), "rate": rate}
-        if d < slot - 0.1: bg["freezeAt"] = round(max(0.1, d - 0.12), 2)   # shorter than its slot: hold its last frame
+        # shorter than its slot plus the 0.4-0.5 s it plays under the next shot (Teaser.tsx): hold its last frame - a clip that
+        # simply ends there makes the player seek past its end and the render stalls (2026-12-05)
+        if d < slot + 1.15: bg["freezeAt"] = round(max(0.1, d - 0.12), 2)   # 1.0 s double-exposure overlap (2026-12-05)
         if v.get("tag") and (v.get("stock_src") == "source" or str(v.get("tag")).startswith("GENERATED · ")): bg["tag"] = v["tag"]
         _credit_source(job, v, bg)
         log(f"  {v['id']}: video {src.name} ({d:.1f}s{', ' + v['tag'] if bg.get('tag') else ''}) in a {slot:.1f}s slot")
