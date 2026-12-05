@@ -64,7 +64,7 @@ DEFAULTS = {
     "flow_via_routes": True,          # rung 5b: Flow through the proven route (flow.google.com) instead of flow.py (old labs.google URL)
     "unreal_on": True,                # rung immediately ahead of Blender: UE 5.8 Movie Render Queue (shared RUNGS registry)
     "ue_install_roots": "",           # extra editor search roots (';'-separated). Env UE_INSTALL_ROOTS is read too. D:\Epic Games is built in.
-    "blender_on": True,               # rung 3b: Blender scene (MCP) for a subject-locked beat the image services missed; complete scenes only
+    "blender_on": True,               # owner 2026-12-04 eve: on, but only when the beat calls for it (rung_walk.walk_names), never as a fall-through; rung 3b: Blender scene (MCP) for a subject-locked beat the image services missed; complete scenes only
     "blender_quality": "preview",
     "imagegen_rotate": False,
     "imagegen_first": "hf",   # one service per video, rotating; the others are the fallback
@@ -95,7 +95,10 @@ DEFAULTS = {
     "jobs_dir": r"F:\videos\video_studio\jobs",   # outputs stay on F:\videos
     "vet_provider": "local",          # stock-clip vetting: local (Ollama vision) | zai | claude | off
     "vet_model": "qwen2.5vl:7b",
-    "camera_moves": "atlas",   # owner 2026-12-04: each still sub-shot a real 3D depth-mesh move; "static" = none; never the CPU warp
+    "camera_moves": "static",  # owner 2026-12-04 eve: stills shown flat and whole, as the video factory does - no depth mesh, no cut-outs ("too much circus"); "atlas" = 3D depth-mesh moves
+    "roadmap_on": True,               # owner 2026-12-04: every explainer is planned first (roadmap.py): per beat a first choice + backups
+                                      # down to a still and the card, the source clips to cut, the bible angle; then followed
+    "asset_bible_angles": 3,          # owner 2026-12-04: each bible person/place/object from this many angles, in the same Flow message
     # how a GENERATED picture shows a real, named person: "photo" (owner, 2026-11-17) or "sketch" (courtroom drawing, 2026-11-07)
     "people_style": "photo",         # stills: "framed" = big sharp pre-rendered moves (push/pan/dolly/spin, dissolves; studio/camera_moves.py),
     "skip_faceless_source": True,     # Shorts: a source clip with people but no face in it (hands / torsos) gives way to a picture (owner, 2026-11-17)

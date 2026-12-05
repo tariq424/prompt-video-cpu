@@ -8,10 +8,11 @@ TERMINAL_FLOOR = ("illustration", "silhouette", "card")
 
 
 def physics_after_stage(names):
-    """owner 2026-12-04: physics_react sits just below Atlas/STAGE (the blender rung), wherever a walk moves STAGE to."""
+    """physics_react (Rapier) comes before Blender/STAGE wherever a walk puts it (owner 2026-12-04 eve: .js and Rapier first,
+    they make the fastest videos; was "just below STAGE")."""
     names = list(names)
-    if "physics_react" in names and "blender" in names:
-        names.remove("physics_react"); names.insert(names.index("blender") + 1, "physics_react")
+    if "physics_react" in names and "blender" in names and names.index("physics_react") > names.index("blender"):
+        names.remove("physics_react"); names.insert(names.index("blender"), "physics_react")
     return names
 
 

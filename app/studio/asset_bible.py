@@ -118,12 +118,36 @@ def refs_for(bible, vo, labels):
     return out[:2]
 
 
-def prompt_of(e):
-    frame = {"character": "Medium shot, eye level, the person centred and in sharp focus, neutral expression",
-             "location": "Wide establishing shot, no people in the foreground",
-             "object": "Clean product-style shot, the object centred and whole"}[e["kind"]]
+# owner 2026-12-04: "an asset bible for characters and objects ... stitching on demand and from various angles/shots" - each
+# entity is made from several angles in the SAME single Flow message (the first angle is its main reference picture)
+ANGLES = {
+    "character": (("front", "Medium shot, eye level, the person centred and in sharp focus, neutral expression"),
+                  ("profile", "Three-quarter profile, head and shoulders, soft side light, the same person"),
+                  ("wide", "Full-body wide shot of the same person in a natural setting, small in the frame")),
+    "location": (("wide", "Wide establishing shot, no people in the foreground"),
+                 ("overhead", "High aerial view looking straight down on the same place"),
+                 ("detail", "Close view of one typical feature of the same place")),
+    "object": (("hero", "Clean product-style shot, the object centred and whole"),
+               ("detail", "Extreme close-up of one detail of the same object"),
+               ("context", "The same object in use in its usual setting, medium shot")),
+}
+
+
+def angles_of(cfg, kind):
+    n = max(1, int((cfg or {}).get("asset_bible_angles", 3) or 1))
+    return ANGLES[kind][:n]
+
+
+def prompt_of(e, angle=None):
+    frame = dict(ANGLES[e["kind"]]).get(angle) or ANGLES[e["kind"]][0][1]
     return (f"Reference picture. {e['look']} {frame}. Photorealistic, 16:9, natural light, cinematic, "
             f"no text, no captions, no logos, no watermark.")
+
+
+def angle_file(job, e, angle=None):
+    """-> the picture of entity e from that angle (its main picture when that angle wasn't made)."""
+    f = (e.get("angles") or {}).get(angle) if angle else None
+    return Path(job) / (f if f and (Path(job) / f).is_file() else e["file"])
 
 
 def load(job):
@@ -167,14 +191,21 @@ def build(cfg, job, plan, log=print, stop=lambda: False):
         (adir / "bible.json").write_text(json.dumps({"done": True, "entities": []}, indent=1), encoding="utf-8")
         return {"done": True, "entities": []}
     log("Asset Bible: " + "; ".join(f"{e['id']} ({len(e['beats'])} beats)" for e in ents))
-    pics = flow_batch.run(dict(cfg, flow_batch_min=1), job, [{"id": e["id"], "prompt": prompt_of(e), "narration": e["look"]}
-                                                             for e in ents], log, stop, sub="asset_bible")
+    sheet = []   # every angle of every entity, ONE Flow message; the main angle keeps the entity's own id
     for e in ents:
-        p = pics.get(e["id"])
-        if p and Path(p).is_file():
-            dst = adir / f"{e['id']}{Path(p).suffix or '.jpg'}"
+        for k, (a, _) in enumerate(angles_of(cfg, e["kind"])):
+            sheet.append({"id": e["id"] if k == 0 else f"{e['id']}__{a}", "prompt": prompt_of(e, a), "narration": e["look"]})
+    pics = flow_batch.run(dict(cfg, flow_batch_min=1), job, sheet, log, stop, sub="asset_bible")
+    for e in ents:
+        for k, (a, _) in enumerate(angles_of(cfg, e["kind"])):
+            p = pics.get(e["id"] if k == 0 else f"{e['id']}__{a}")
+            if not (p and Path(p).is_file()): continue
+            dst = adir / f"{e['id'] if k == 0 else e['id'] + '__' + a}{Path(p).suffix or '.jpg'}"
             shutil.copyfile(p, dst)
-            e["file"] = str(dst.relative_to(job)).replace("\\", "/")
+            rel = str(dst.relative_to(job)).replace("\\", "/")
+            e.setdefault("angles", {})[a] = rel
+            if k == 0: e["file"] = rel
+        if not e.get("file") and e.get("angles"): e["file"] = next(iter(e["angles"].values()))   # main angle missing: another one
     made = [e for e in ents if e.get("file")]
     log(f"Asset Bible: {len(made)} of {len(ents)} reference picture(s) made in assets/"
         + ("" if made else " (Flow made none; beats make their own pictures)"))

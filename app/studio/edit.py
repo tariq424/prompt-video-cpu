@@ -406,6 +406,7 @@ def rung_label(it):
     if rung == "imagegen" and it.get("site"): return f"{SITES.get(it['site'], it['site'])} image" + (" + parallax" if it.get("type") == "layers" else "")
     if rung == "source" or tag.startswith("SOURCE") or "source_excerpts/" in src: return "Source clip"
     if rung == "unreal" or "UNREAL" in tag: return "Unreal MRQ"
+    if "ATLAS" in tag: return "Atlas scene (.js)"
     if rung == "blender" or "BLENDER" in tag: return "Blender scene"
     if rung == "studio3d" or tag in ("3D RENDER", "GENERATED · 3D") or "studio3d" in src: return "3D studio render"
     if rung == "flow" or "FLOW" in tag: return "Google Flow video"
@@ -813,8 +814,8 @@ def _tl_props(job, k, sd, bid, lay, dest, tz=None, swap_only=False):
     from . import camera_moves, config as _cfg
     ccfg = _cfg.load()   # framed camera moves: stills pre-rendered for Remotion; the saved timeline only remembers each still's move
     props = camera_moves.framed_copy(tz, pub, ccfg, log=lambda *_: None, roots=None if dest is not None else {bid: sd})
-    if camera_moves.mode(ccfg) == "framed":   # a framed shot right after the edit dissolves over it: render (and splice) it too
-        starts = camera_moves.first_framed_at(props)
+    starts = dissolve_starts(props, camera_moves.first_framed_at(props) if camera_moves.mode(ccfg) == "framed" else set())
+    if starts:   # a shot right after the edit dissolves over it (owner 2026-12-04: the OLD picture flashed at 13:10/13:39): render it too
         while e in starts:
             nxt = next((x[2] for x in frames if x[1] == e), None)
             if nxt is None or nxt <= e: break
@@ -832,6 +833,18 @@ def _tl_props(job, k, sd, bid, lay, dest, tz=None, swap_only=False):
             th = gr.get("g", {}).get("thumb")
             if th and not str(th).startswith("http"): gr["g"]["thumb"] = base + th
     return (props, (a, e)) if dest is None else (props, (a, e), tz)
+
+def dissolve_starts(props, framed=()):
+    """Frames at which a shot crossfades over the one before it (Background.tsx: every shot but a beat's first, a user file or
+    a hard cut fades in over 0.35 s), plus framed shots. A splice ending there must also re-render that shot, or its first frames
+    still dissolve from the OLD picture - which then flashes on screen for a moment."""
+    from .camera_moves import _shots
+    out = set(framed)
+    for b, bg, st, _ in _shots(props):
+        if bg.get("from", 0) > 0 and not bg.get("user") and not bg.get("cut") and st > 0:
+            out.add(max(1, math.floor(st * FPS_S + 0.5)))
+    return out
+
 
 def _frames_of(tz):
     """tl_frames for an explainer timeline already in memory."""
@@ -1258,11 +1271,12 @@ def apply_many(job, edits, cfg, log, label="batch"):
             got[bid] = (a, e)
         ccfg = _cfg.load()
         props = _urlify_props(camera_moves.framed_copy(tz, pub, ccfg, log=lambda *_: None), pub, k)
-        if camera_moves.mode(ccfg) == "framed":   # a framed shot right after an edit dissolves over it: render it too
+        starts = dissolve_starts(props, camera_moves.first_framed_at(props) if camera_moves.mode(ccfg) == "framed" else set())
+        if starts:   # a shot right after an edit dissolves over it (else the old picture flashes at the seam): render it too
             frames = short_frames(tz)[0] if k == "short" else _frames_of(tz)[0]
-            starts = camera_moves.first_framed_at(props)
+            edited = {a for a, _ in got.values()}
             for bid, (a, e) in list(got.items()):
-                while e in starts:
+                while e in starts and e not in edited:   # an edited neighbour is rendered anyway, dissolving from the new shot
                     nxt = next((x[2] for x in frames if x[1] == e), None)
                     if nxt is None or nxt <= e: break
                     e = nxt

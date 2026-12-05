@@ -41,7 +41,10 @@ def test_build_makes_tagged_reference_pictures(tmp_path, monkeypatch):
         return out
     monkeypatch.setattr(flow_batch, "run", fake_run)
     b = ab.build({}, tmp_path, PLAN, lambda m: None)
-    assert asked[0][0] == "asset_bible" and asked[0][1] == ["character_steve_eisman", "location_the_data_center"]
+    # owner 2026-12-04: every entity from three angles, all in the same ONE Flow message
+    assert asked[0][0] == "asset_bible" and asked[0][1] == ["character_steve_eisman", "character_steve_eisman__profile", "character_steve_eisman__wide",
+                                                            "location_the_data_center", "location_the_data_center__overhead", "location_the_data_center__detail"]
+    assert sorted(b["entities"][0]["angles"]) == ["front", "profile", "wide"]
     assert all("Eisman" not in p for p in asked[0][2])   # the name never goes into the picture prompt
     assert (tmp_path / "assets" / "character_steve_eisman.jpg").is_file()
     assert (tmp_path / "assets" / "location_the_data_center.jpg").is_file()

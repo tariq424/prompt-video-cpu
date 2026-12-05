@@ -27,7 +27,7 @@ LOOKS = ("glass", "paper", "blueprint", "clay", "neon", "model")
 TRIGGER = re.compile(
     r"\b(smash(es|ed|ing)?|shatter(s|ed|ing)?|crash(es|ed|ing)?|collaps(e|es|ed|ing)|collid(e|es|ed|ing)|collision|"
     r"topple(s|d)?|toppling|domino(es)?|chain reaction|demolish(es|ed|ing)?|demolition|crumbl(e|es|ed|ing)|cave(s|d)? in|"
-    r"debris|rubble|wreck(s|ed|age)?|explod(e|es|ed|ing)|explosion|blast(s|ed)?|bounc(e|es|ed|ing)|tumbl(e|es|ed|ing)|"
+    r"slam(s|med|ming)? (into|onto|against)|(broke|break(s|ing)?|snapp(ed|ing)) off|debris|rubble|wreck(s|ed|age)?|explod(e|es|ed|ing)|explosion|blast(s|ed)?|bounc(e|es|ed|ing)|tumbl(e|es|ed|ing)|"
     r"knock(s|ed|ing)? (down|over)|broke (through|apart)|break(s|ing)? (through|apart)|fell apart|falls? apart|"
     r"impact(s|ed)?|struck|hurl(s|ed|ing)?|avalanche|landslide|rockfall|hail)\b", re.I)
 NOT_HERE = "not a physics line"   # a line without real physics: the rung is SKIPPED (never a failure: no guard streak)

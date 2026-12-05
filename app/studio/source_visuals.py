@@ -378,6 +378,7 @@ def _extract(job, req, dest, meta, log):
             if req.get("person"): pass   # face-checked person clip (person_request + faces.share): identity, not framing, decides
             elif own(job): start = _best_own_frame(source, start, duration, dest, total, req, log)
             else: start = _best_framed(source, start, duration, dest, total, req, log)
+            if not req.get("person"): start = no_flash(source, start, duration, dest, total, log)
         except ValueError:
             if source != local: source.unlink(missing_ok=True)
             raise
@@ -388,6 +389,50 @@ def _extract(job, req, dest, meta, log):
     if source != local:
         source.unlink(missing_ok=True)
     log(f"  source evidence: {req['kind']} at {req['start']:.2f}s; {req['purpose'][:90]}")
+
+
+FLASH = 1.2      # owner 2026-12-04 ("don't yank it so fast"): a shot shorter than this at an excerpt's edge is a flash
+HOLD = 2.5       # ...so a picture at the head is moved to stay on screen at least this long, or cut off entirely
+
+
+def shot_cuts(path, thr=0.3):
+    """Times (s) of hard shot changes inside a clip (ffmpeg scene score)."""
+    import re
+    try:
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-i", str(path), "-vf", f"select='gt(scene,{thr})',showinfo", "-an", "-f", "null", "-"],
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+        return [float(x) for x in re.findall(r"pts_time:([0-9.]+)", r.stderr)]
+    except Exception:
+        return []
+
+
+def _cut_to(local, s, d, dest):
+    media.ff("-ss", s, "-i", local, "-t", d, "-an", "-vf", "fps=30,scale=1280:-2", "-c:v", "libx264", "-crf", 20, "-pix_fmt", "yuv420p", dest, timeout=120)
+
+
+def no_flash(local, start, duration, dest, total, log):
+    """An excerpt never opens or ends on a shot that is gone in a blink (a family photo for 0.8 s, then the host). Head: move
+    back so that shot holds HOLD s, else forward past the cut. Tail: end at the cut. -> the start used."""
+    cuts = shot_cuts(dest); d = _quick_dur(dest) or duration
+    if cuts and 0.05 < cuts[0] < FLASH:
+        t = cuts[0]; tmp = dest.with_name(dest.stem + "_nf" + dest.suffix)
+        try:
+            for s2 in (start - (HOLD - t), start + t + 0.05):
+                if s2 < 0 or s2 + 2.0 > total: continue
+                _cut_to(local, s2, min(duration, total - s2), tmp)
+                c2 = shot_cuts(tmp)
+                if not c2 or c2[0] >= FLASH:
+                    tmp.replace(dest)
+                    log(f"  source excerpt moved {s2 - start:+.1f}s: its first shot was on screen only {t:.1f}s")
+                    start, cuts, d = s2, c2, _quick_dur(dest) or duration
+                    break
+        finally:
+            tmp.unlink(missing_ok=True)
+    if cuts and d - cuts[-1] < FLASH and cuts[-1] >= 2.0:
+        tmp = dest.with_name(dest.stem + "_nf" + dest.suffix)
+        _cut_to(local, start, cuts[-1] - 0.04, tmp); tmp.replace(dest)
+        log(f"  source excerpt ends at a shot change ({cuts[-1]:.1f}s) instead of flashing the next shot for {d - cuts[-1]:.1f}s")
+    return start
 
 
 SHIFTS = (3.0, -3.0, 6.0, -6.0, 10.0, -10.0)
@@ -503,6 +548,10 @@ def make(cfg, job, workspace, sec, log):
         key = hashlib.sha256(json.dumps([req, meta.get("webpage_url"), stamp], sort_keys=True).encode()).hexdigest()[:16]
         dest = directory / (key + (".png" if req["kind"] == "screenshot" else ".mp4"))
         other = next((b for b, e in ledger.items() if b != bid and e.get("asset") == dest.name), None)
+        if not other and req["kind"] == "clip":   # the same moment asked for in other words (owner 2026-12-04: s7_3 = s7_4, twice in a row)
+            r0, r1 = float(req["start"]), float(req["start"]) + float(req.get("duration") or 6.0)
+            other = next((b for b, e in ledger.items() if b != bid and e.get("kind") == "clip" and
+                          min(r1, float(e.get("start") or 0) + float(e.get("duration") or 6.0)) - max(r0, float(e.get("start") or 0)) > 1.5), None)
         if other:
             log(f"  {bid}: its matching source excerpt is already used by {other}; continuing visual ladder")
             return None

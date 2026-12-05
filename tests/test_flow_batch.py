@@ -71,7 +71,7 @@ def test_the_cheap_pass_runs_first_and_only_the_rest_go_to_flow(tmp_path, monkey
     monkeypatch.setattr(render, "_source_video", lambda job: None)
     plan = {"sections": [{"visuals": [{"id": i, "prompt": f"p {i}", "director": {"vo": f"vo {i}", "role": "context", "source_allowed": False}}
                                       for i in "abc"]}]}
-    director.long_assets(tmp_path, plan, {}, None, lambda m: None, lambda: False)
+    director.long_assets(tmp_path, plan, {"roadmap_on": False}, None, lambda m: None, lambda: False)   # the old walk
     first = [n for b, n in calls if b == "a"]
     # owner 2026-11-30: stock is no longer in the cheap pass; it follows the AI picture rungs
     assert first == [("source",)] and batched == ["b", "c"]
@@ -79,6 +79,35 @@ def test_the_cheap_pass_runs_first_and_only_the_rest_go_to_flow(tmp_path, monkey
     assert set(second) == {"b", "c"} and second["b"].index("ai_image") < second["b"].index("stock")
     rungs = {v["id"]: v["director_rung"] for v in plan["sections"][0]["visuals"]}
     assert rungs == {"a": "source", "b": "flow_batch", "c": "card"}
+
+
+def test_the_roadmap_is_followed_assets_first_then_one_flow_batch(tmp_path, monkeypatch):
+    """owner 2026-12-04: planned first; a dynamic beat is made before Flow; a Flow beat that gets no picture goes to plan B."""
+    calls, batched = [], []
+    def climb(bid, prompt, vo, attempt, log, stop=None, names=None, guard=None):
+        calls.append((bid, tuple(names)))
+        if names[0] == "physics_react": return "physics_react"            # beat a: Rapier made it, before any Flow
+        if names[0] == "flow_batch":
+            st, why, _ = attempt("flow_batch")
+            return "flow_batch" if st == "fired" else names[1]            # no Flow picture -> its plan B
+        return None
+    monkeypatch.setattr(rung_walk, "climb", climb)
+    monkeypatch.setattr(rung_walk, "picture_attempt", lambda ctx, pic, label: ("fired", label, {}))
+    for f in ("route_plan", "provenance"): monkeypatch.setattr(director, f, lambda *a, **k: None)
+    monkeypatch.setattr(director, "kept_from_last_run", lambda job, v: False)
+    monkeypatch.setattr(director, "_long_assets_of", lambda job, v: [])
+    monkeypatch.setattr(flow_batch, "enabled", lambda cfg: (True, ""))
+    monkeypatch.setattr(flow_batch, "run", lambda cfg, job, beats, log, stop=None, **k: batched.extend(b["id"] for b in beats) or {"b": tmp_path / "b.jpg"})
+    from studio import render
+    monkeypatch.setattr(render, "_source_video", lambda job: None)
+    vo = {"a": "The tower collapsed onto the street.", "b": "He sat with his mother.", "c": "They talked for an hour."}
+    plan = {"sections": [{"visuals": [{"id": i, "prompt": f"p {i}", "director": {"vo": vo[i], "role": "context", "source_allowed": False}}
+                                      for i in "abc"]}]}
+    director.long_assets(tmp_path, plan, {}, None, lambda m: None, lambda: False)
+    assert calls[0][0] == "a" and calls[0][1][0] == "physics_react" and batched == ["b", "c"]
+    rungs = {v["id"]: v["director_rung"] for v in plan["sections"][0]["visuals"]}
+    assert rungs == {"a": "physics_react", "b": "flow_batch", "c": "blender"}   # c: Flow made nothing -> atlas
+    assert (tmp_path / "build" / "roadmap.md").is_file()
 
 
 def test_flow_pictures_are_rematched_when_flow_drops_the_scene_titles():

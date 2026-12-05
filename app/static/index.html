@@ -182,13 +182,23 @@ async function status(){try{const s=await j('/api/status');stages=s.stages;$('pw
 function fmt(x){return Math.floor(x/60)+':'+String(x%60).padStart(2,'0')}
 function srcUI(){const own=$('srck').value=='ownvideo',k=own?'file':$('srck').value,m=$('mode').value;if($('upf'))$('upf').accept=own?'.mp4,.mov,.m4v,.mkv,.webm,video/*':'.mp4,.mov,.m4v,.mkv,.mp3,.m4a,.wav,.aac,.ogg,.flac,.opus,.webm,.txt,.md,.pdf,.docx';if(own&&$('ownsrc'))$('ownsrc').checked=true;const _u=0,iv=k=='interview';$('s_iv').style.display=iv?'':'none';$('l_mode').style.display=$('mode').style.display=iv?'none':'';$('s_yt').style.display=k=='yt'?'':'none';$('s_file').style.display=k=='file'?'':'none';$('s_text').style.display=k=='text'?'':'none';$('s_meta').style.display=k=='yt'||iv?'none':'';$('m_short').style.display=iv||m=='long'||m=='smoke'?'none':'';$('m_long').style.display=iv||m=='short'||m=='smoke'?'none':'';$('m_vr').style.display=iv||m=='long'?'none':''}
 let RUNJOB=null,STARTING=false;
+// owner 2026-12-04: how long the running job has been at it (since it last started or resumed)
+const RUN_STAGE={transcript:'reading the source',script:'writing the script',review:'script review',short_script:'writing the Short',voice:'recording the narration',captions:'making captions',charts:'drawing charts',broll:'finding pictures and clips',presenter:'presenter shots',motion:'making motion shots',stills:'making pictures',assemble:'assembling the video',short_voice:'recording the Short',short_render:'rendering the Short',short_stock:'finding Short footage',short_fallback:'making Short pictures'};
+function runWhat(r){if(r.status!='running')return '';const st=RUN_STAGE[r.stage]||r.stage||'';const left=((r.last_log||'').match(/about (\d+ ?(?:h|min)[^,;)]*?) left/)||[])[1];
+ return (st?' · '+st:'')+(left?' (about '+left+' left)':'')+' · job '+r.id}
+// owner 2026-12-04: a job finished earlier and run again (a re-cut) says so; its days sitting finished are not running time
+function runClock(x){const now=Date.now()/1000,run=x.run_started?now-x.run_started:null,again=x.run_started&&x.finished_at&&x.run_started>x.finished_at;
+ if(again)return 're-run for '+dur(run)+' (first run took '+dur(x.finished_at-x.created)+')';
+ const tot=now-x.created;return run!=null&&tot-run>600?'this run '+dur(run)+' · '+dur(tot)+' since it started':'running for '+dur(tot)}
+function runFor(t0){const m=Math.max(0,Math.floor((Date.now()/1000-t0)/60));return m<60?m+' min':Math.floor(m/60)+' h '+(m%60)+' min'}
 const BUSY=['running','queued','paused','awaiting_visuals','awaiting_review'];
 function runUI(js){js=js||[];const r=js.find(x=>x.status=='running')||js.find(x=>BUSY.includes(x.status));RUNJOB=r?r.id:null;
  // owner 2026-12-02: a new job sent while another renders is queued and starts by itself when that one ends
  const nq=js.filter(x=>x.status=='queued'&&x.queue_pos).length;
  $('makebtn').disabled=STARTING;$('makebtn').textContent=r?'Add to queue':'Make video';
  $('makebtn').title=r?'A job is running: this one waits in the queue and starts by itself when it ends':'';$('stopbtn').style.display=r?'':'none';
- $('jobrun').textContent=r?('● '+({running:'Job running',queued:'Job queued',paused:'Job paused',awaiting_visuals:'Job waiting for your visual choices',awaiting_review:'Job waiting for script review'}[r.status]||'Job active')+': '+(r.title||r.id).slice(0,60)+(r.cancel_req?' · stopping at the next safe point…':'')+(nq?` · ${nq} waiting`:'')):'';$('jobrun').style.color=r?'var(--acc)':''}
+ // owner 2026-12-04: this line read like a job held back until you press the button - it says what is busy and what the button does
+ $('jobrun').textContent=r?(r.status=='running'?('Busy: “'+(r.title||r.id).slice(0,50)+'” is rendering ('+(RUN_STAGE[r.stage]||r.stage||'working')+', '+runClock(r)+'). A new video waits in line and starts by itself after it.'):('● '+({queued:'Job queued',paused:'Job paused',awaiting_visuals:'Job waiting for your visual choices',awaiting_review:'Job waiting for script review'}[r.status]||'Job active')+': '+(r.title||r.id).slice(0,60)))+(r.cancel_req?' · stopping at the next safe point…':'')+(nq?` · ${nq} waiting`:''):'';$('jobrun').style.color=r?'var(--mut, #777)':''}
 async function stopVideo(){if(!RUNJOB)return;$('stopbtn').disabled=true;try{const d=await j(`/api/jobs/${RUNJOB}/stop`,{method:'POST'});$('cmsg').textContent=d.state=='stopping'?'Stopping at the next safe point (never mid-render)…':'Stopped.'}catch(e){$('cmsg').textContent=e.message}$('stopbtn').disabled=false;loadJobs()}
 // owner 2026-12-02: "no job should be thrown away". A job is never dropped because another video is rendering (the server
 // queues it), and a send that meets a restarting server is held and sent again until the server answers (up to 15 min).
@@ -224,8 +234,9 @@ const RECENT=10;
 let JARCH={all:[],q:'',idx:0};
 // owner, 2026-11-25: every job shows its time - a running total while it works, the total once it is done
 const LIVE_ST=['running','queued','paused','awaiting_visuals','awaiting_review'];
-function dur(sec){sec=Math.max(0,Math.round(sec));const h=Math.floor(sec/3600),m=Math.floor(sec%3600/60),s=sec%60;return h?`${h} h ${m} min`:m?`${m} min ${s} s`:`${s} s`}
+function dur(sec){sec=Math.max(0,Math.round(sec));const d=Math.floor(sec/86400),h=Math.floor(sec%86400/3600),m=Math.floor(sec%3600/60),s=sec%60;return d?`${d} d ${h} h`:h?`${h} h ${m} min`:m?`${m} min ${s} s`:`${s} s`}
 function elapsed(x){if(!x.created)return '';const live=LIVE_ST.includes(x.status);
+ if(x.status=='running'){const l=((x.last_log||'').match(/about (\d+ ?(?:h|min)[^,;)]*?) left/)||[])[1];return '⏱ '+runClock(x)+(l?' · about '+l+' left':'')}   // owner 2026-12-04: since it last started, with its stage
  const end=live?Date.now()/1000:(x.finished_at||x.updated||x.created);return (live?'⏱ ':'took ')+dur(end-x.created)}
 function waitText(x){if(x.status=='queued'&&!x.queue_pos)x=(JOBS_LAST||[]).find(y=>y.id==x.id)||x;if(x.status!='queued'||!x.queue_pos)return '';const n=x.queue_pos,o=n==1?'next':`${n}${n==2?'nd':n==3?'rd':'th'} in line`;
  return `waiting · ${o}`+(x.waiting_for?` · starts after ${esc(String(x.waiting_for.title).slice(0,40))}`:'')}
@@ -255,7 +266,7 @@ async function loadJobs(){const js=await j('/api/jobs');JOBS_LAST=js;runUI(js);
  if(!js.length){$('jobs').innerHTML='No jobs yet.';JARCH.all=[];jArchPaint();JWAIT.all=[];jWaitPaint();if(sel)loadDetail();return}
  const live=x=>!['finished','error','stopped','cancelled'].includes(x.status),top=(x,i)=>i<RECENT||live(x);
  const waiting=x=>x.status=='queued'&&x.queue_pos;JWAIT.all=js.filter(waiting).sort((a,b)=>a.queue_pos-b.queue_pos);jWaitPaint();
- const shown=js.filter((x,i)=>top(x,i)&&!waiting(x)),hit=x=>[x.title,x.url,x.id,x.status,x.stage].join(' ').toLowerCase().includes(JQ);
+ const shown=js.filter((x,i)=>top(x,i)&&!waiting(x)).sort((a,b)=>(b.status=='running')-(a.status=='running')),hit=x=>[x.title,x.url,x.id,x.status,x.stage].join(' ').toLowerCase().includes(JQ);
  $('jobs').innerHTML=JQ?(shown.filter(hit).map(jobRow).join('')||`<div class="mut">No job in this list matches “${esc(JQ)}” (older jobs: Archived).</div>`):shown.map(jobRow).join('');
  JARCH.all=js.filter((x,i)=>!top(x,i)&&!waiting(x));jArchPaint();
  if(sel)loadDetail()}
