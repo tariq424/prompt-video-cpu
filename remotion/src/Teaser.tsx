@@ -30,11 +30,19 @@ const Tag: React.FC<{ tag: string; hideFrom: number }> = ({ tag, hideFrom }) => 
 };
 
 // emoji above the caption (a small pop-in), for the caption it belongs to
-const Icon: React.FC<{ e: string; dur: number }> = ({ e, dur }) => {
+const Icon: React.FC<{ e: string; dur: number; top?: boolean }> = ({ e, dur, top }) => {
   const f = useCurrentFrame(); const { fps, width, height } = useVideoConfig(); const t = f / fps; const tall = height > width;
   const k = interpolate(t, [0, 0.18], [0.6, 1], { extrapolateRight: "clamp" }); const o = interpolate(t, [0, 0.12, dur - 0.15, dur], [0, 1, 1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
-  return <div style={{ position: "absolute", right: tall ? 36 : 60, top: tall ? 1290 : height - 300, textAlign: "right", fontSize: tall ? 84 : 80, opacity: o,
+  return <div style={{ position: "absolute", right: tall ? 36 : 60, top: tall ? (top ? LIFT_ICON_Y : 1290) : height - 300, textAlign: "right", fontSize: tall ? 84 : 80, opacity: o,
     transform: `scale(${k})`, transformOrigin: "right center", fontFamily: "'Segoe UI Emoji','Apple Color Emoji','Noto Color Emoji',sans-serif", filter: "drop-shadow(0 6px 14px rgba(0,0,0,0.6))" }}>{e}</div>;
+};
+
+// owner 2026-12-05 ("Move them above it"): over a source clip shown whole (fit=frame, ~y 656-1264 for 16:9) the card band
+// (y 1000-1430) sat on the clip's own burned-in captions. Cards / emoji marked top=true move into the blurred band above it.
+const LIFT_Y = 830; const LIFT_ICON_Y = 470;
+const Lift: React.FC<{ on?: boolean; children: React.ReactNode }> = ({ on, children }) => {
+  const { width, height } = useVideoConfig();
+  return on && height > width ? <AbsoluteFill style={{ transform: `translateY(-${LIFT_Y}px)` }}>{children}</AbsoluteFill> : <>{children}</>;
 };
 
 // shot change = double exposure (see the shots layer below). owner 2026-12-05: "beat to beat is not smooth ... the content is
@@ -78,12 +86,12 @@ export const Teaser: React.FC<TeaserProps> = ({ audio, total, tag, beats, progre
             const d = g.g.kind === "cta" ? nextAt - g.at : Math.min(nextAt - g.at, 4.6);   // graphics leave so the scenery shows
             return (
               <Sequence key={"g" + i} from={fr(g.at)} durationInFrames={fr(d)}>
-                <Exit dur={d}><GraphicView g={g.g} /></Exit>
+                <Exit dur={d}><Lift on={g.top}><GraphicView g={g.g} /></Lift></Exit>
               </Sequence>
             );
           })}
           {(b.icons || []).map((ic, i) => (
-            <Sequence key={"i" + i} from={fr(ic.at)} durationInFrames={fr(ic.dur)}><Icon e={ic.e} dur={ic.dur} /></Sequence>
+            <Sequence key={"i" + i} from={fr(ic.at)} durationInFrames={fr(ic.dur)}><Icon e={ic.e} dur={ic.dur} top={ic.top} /></Sequence>
           ))}
           {b.words.length > 0 && b.graphics[0]?.g.kind !== "cta" && <Captions words={b.words} />}
         </Sequence>

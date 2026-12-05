@@ -22,8 +22,8 @@ export type Beat = {
   dur: number;
   words: Word[];
   bgs: Bg[];
-  graphics: { at: number; g: Graphic }[]; // at = seconds into beat
-  icons?: { at: number; dur: number; e: string }[]; // emoji shown above the caption, seconds into beat
+  graphics: { at: number; g: Graphic; top?: boolean }[]; // at = seconds into beat; top = above a framed source clip
+  icons?: { at: number; dur: number; e: string; top?: boolean }[]; // emoji shown above the caption, seconds into beat
 };
 
 export type TeaserProps = {
