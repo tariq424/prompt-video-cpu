@@ -99,41 +99,44 @@ def plan(cfg, job, plan_, bible, log=print):
     return rm
 
 
-def prefetch_backups(cfg, job, rm, plan_, log=print, workers=6):
-    """Owner 2026-12-05 ("have assets and backups in tow"): right after the plan, before any beat is walked, every beat gets
-    its backup on disk - a still of the source at the moment its line is made (local ffmpeg: no network, no GPU, ~20 s for a
-    whole explainer). The walk's "snapshot" rung uses it as is, and a beat over its time budget goes straight to it.
-    Recorded as beat["backup"] = {rung, file, t, credit}. -> count made."""
+def source_stills(cfg, job, items, workers=6):
+    """items = [(bid, visual dict, vo, frac, dest jpg)] -> {bid: {rung, file (relative to job), t, credit}} for each still made.
+    A still of the source at the moment the line is made (else the beat's point in the video); local ffmpeg, in parallel."""
     from concurrent.futures import ThreadPoolExecutor
     from . import source_visuals
+    job = Path(job)
+
+    def one(it):
+        bid, v, vo, frac, pic = it
+        Path(pic).parent.mkdir(parents=True, exist_ok=True)
+        try: got = source_visuals.still_of_source(cfg, job, {**v, "vo": vo}, pic, lambda *_: None, frac=frac)
+        except Exception: got = None
+        if not got: return bid, None
+        _, t, credit = got
+        return bid, {"rung": "snapshot", "file": str(Path(pic).relative_to(job)).replace("\\", "/"), "t": t, "credit": credit}
+
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        return {b: r for b, r in ex.map(one, items) if r}
+
+
+def prefetch_backups(cfg, job, rm, plan_, log=print, workers=6):
+    """Owner 2026-12-05 ("have assets and backups in tow"): right after the plan, before any beat is walked, every beat gets
+    its backup on disk - a still of the source at the moment its line is made (local ffmpeg: no network, no GPU, ~15 s for a
+    whole explainer). The walk's "snapshot" rung uses it as is, and a beat over its time budget goes straight to it.
+    Recorded as beat["backup"] = {rung, file, t, credit}. -> count made."""
     job = Path(job)
     if not rm or not rm.get("beats"): return 0
     vis = {v["id"]: v for s in plan_.get("sections", []) for v in s.get("visuals", [])}
     ids = [v["id"] for s in plan_.get("sections", []) for v in s.get("visuals", [])]
     frac = {b: (k + 0.5) / max(1, len(ids)) for k, b in enumerate(ids)}
-
-    def one(b):
-        v = vis.get(b["id"])
-        if not v: return b["id"], None
-        d = job / "build" / "director" / b["id"]; d.mkdir(parents=True, exist_ok=True)
-        pic = d / "backup_snapshot.jpg"
-        try:
-            got = source_visuals.still_of_source(cfg, job, {**v, "vo": b.get("vo") or (v.get("director") or {}).get("vo") or ""},
-                                                 pic, lambda *_: None, frac=frac.get(b["id"]))
-        except Exception:
-            got = None
-        if not got: return b["id"], None
-        _, t, credit = got
-        return b["id"], {"rung": "snapshot", "file": str(pic.relative_to(job)).replace("\\", "/"), "t": t, "credit": credit}
-
-    with ThreadPoolExecutor(max_workers=workers) as ex:
-        res = dict(ex.map(one, rm["beats"]))
-    n = 0
+    items = [(b["id"], vis[b["id"]], b.get("vo") or (vis[b["id"]].get("director") or {}).get("vo") or "", frac.get(b["id"]),
+              job / "build" / "director" / b["id"] / "backup_snapshot.jpg") for b in rm["beats"] if b["id"] in vis]
+    res = source_stills(cfg, job, items, workers)
     for b in rm["beats"]:
-        if res.get(b["id"]): b["backup"] = res[b["id"]]; n += 1
+        if res.get(b["id"]): b["backup"] = res[b["id"]]
     (job / "build" / "roadmap.json").write_text(json.dumps(rm, indent=1, ensure_ascii=False), encoding="utf-8")
-    log(f"Roadmap: backups in tow - {n} of {len(rm['beats'])} beat(s) have a still of the source ready before the walk")
-    return n
+    log(f"Roadmap: backups in tow - {len(res)} of {len(rm['beats'])} beat(s) have a still of the source ready before the walk")
+    return len(res)
 
 
 def backup(rm, bid):

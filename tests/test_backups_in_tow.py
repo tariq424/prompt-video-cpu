@@ -58,3 +58,16 @@ def test_a_beat_over_its_budget_goes_straight_to_its_backup():
     run2 = roadmap.budgeted(rm, "nb", slow, spent, 8 * 60, clock=lambda: now[0]); tried.clear()
     for n in ("flow_batch", "stock", "cloud"): run2(n)
     assert tried == ["flow_batch", "stock", "cloud"]
+
+
+def test_shorts_get_backups_before_the_walk_and_try_them_before_the_card(tmp_path):
+    job, plan, rm = _job(tmp_path)
+    sd = job / "short"
+    got = roadmap.source_stills({}, job, [("b0", {"id": "b0"}, "first line", 0.25, sd / "director" / "b0" / "backup_snapshot.jpg"),
+                                          ("b1", {"id": "b1"}, "second line", 0.75, sd / "director" / "b1" / "backup_snapshot.jpg")])
+    assert set(got) == {"b0", "b1"} and all((job / v["file"]).is_file() for v in got.values())
+    assert got["b0"]["t"] != got["b1"]["t"]   # each beat its own moment
+    src = (Path(__file__).resolve().parents[1] / "app" / "studio" / "director.py").read_text(encoding="utf-8")
+    body = src[src.index("def short_fallback("):src.index("def _long_assets_of(")]
+    assert "roadmap.source_stills(" in body and 'names.insert(names.index("card")' in body
+    assert "roadmap.budgeted(rmb, bid, recorded, spent, budget_s)" in body and 'if name == "snapshot":' in body

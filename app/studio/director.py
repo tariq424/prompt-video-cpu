@@ -256,6 +256,20 @@ def short_fallback(job, plan, cfg, wg, log, stop, dbg=None):
     timings = json.loads((sd / "timings.json").read_text(encoding="utf-8"))
     picks = json.loads((sd / "stock" / "pick.json").read_text(encoding="utf-8"))
     output, chains = {}, {}
+    # owner 2026-12-05 ("have assets and backups in tow", "wire Shorts"): every beat's backup - a still of the source at the
+    # moment its line is made - is on disk before the walk; the walk tries it just before the card, and a beat that has spent
+    # its budget failing rungs takes it at once
+    from . import roadmap
+    spoken = [s_ for s_ in plan["sections"] if not s_.get("cta")]
+    rmb = {"beats": []}
+    if cfg.get("backups_in_tow", True) and _src_video(job):
+        try:
+            got_bk = roadmap.source_stills(cfg, job, [(s_["id"], {"id": s_["id"]}, s_["vo"], (k + 0.5) / max(1, len(spoken)),
+                                                      sd / "director" / s_["id"] / "backup_snapshot.jpg") for k, s_ in enumerate(spoken)])
+            rmb = {"beats": [{"id": b, "backup": v} for b, v in got_bk.items()]}
+            log(f"Short: backups in tow - {len(got_bk)} of {len(spoken)} beat(s) have a still of the source ready before the walk")
+        except Exception as e: log(f"  Short backups skipped ({str(e)[:120]})")
+    budget_s, spent = float(cfg.get("beat_budget_min", 8)) * 60, {}
     for section in plan["sections"]:
         if section.get("cta"):
             continue
@@ -273,6 +287,13 @@ def short_fallback(job, plan, cfg, wg, log, stop, dbg=None):
         ctx["render_unreal"] = lambda c: template_clip(c, "unreal")
         selected, attempts = {}, []
         def attempt(name):
+            if name == "snapshot":   # the beat's backup, made before the walk
+                bk = roadmap.backup(rmb, bid)
+                if not bk or not (job / bk["file"]).is_file():
+                    return "skipped", "no still of the source for this beat", None
+                selected["item"] = {"type": "image", "src": str((job / bk["file"]).relative_to(sd)).replace("\\", "/"),
+                                    "rung": "snapshot", "tag": f"SOURCE · {bk['credit'][:40]}", "timestamp": bk["t"]}
+                return "fired", f"a still of the source at {bk['t']:.1f}s (the beat's backup)", selected["item"]
             if name == "source":
                 if not section["director"]["source_allowed"]:
                     return "skipped", "beat needs original illustration, not source evidence", None
@@ -297,7 +318,10 @@ def short_fallback(job, plan, cfg, wg, log, stop, dbg=None):
             result = attempt(name)
             attempts.append({"rung": name, "status": result[0], "reason": result[1]})
             return result
-        rung = rung_walk.climb(bid, vo, vo, recorded, log, stop, names=["source"] + rung_walk.walk_names(vo), guard=rung_guard.for_job(job))
+        names = ["source"] + rung_walk.walk_names(vo)
+        if roadmap.backup(rmb, bid): names.insert(names.index("card") if "card" in names else len(names), "snapshot")
+        rung = rung_walk.climb(bid, vo, vo, roadmap.budgeted(rmb, bid, recorded, spent, budget_s), log, stop, names=names,
+                               guard=rung_guard.for_job(job))
         assets = []
         if "item" in selected:
             output[bid] = [selected["item"]]
