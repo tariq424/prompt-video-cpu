@@ -104,7 +104,7 @@ def test_every_changed_render_is_a_new_drop_and_the_newest_two_stay(tmp_path, pu
     assert ym.process({}, d, log=None)
     pair = [c for c in calls if c[0] == "/publish/pair"]
     assert len(pair) == 1 and pair[0][1]["long"]["drop"] == pair[0][1]["short"]["drop"] == 1
-    assert [c[1] for c in calls if c[0] == "/drops/prune"] == [{"channel": "tariqhasnain", "job": d.name, "keep": 2}]
+    assert [c[1] for c in calls if c[0] == "/drops/prune"] == [{"channel": "tariqhasnain", "job": d.name, "keep": 2, "jobs": []}]
     calls.clear()
     assert ym.process({}, d, log=None) and not any(c[0].startswith("/publish") for c in calls)   # same render: nothing
     out = d / "output" / "output.mp4"; out.write_bytes(b"edited"); os.utime(out, (2e9, 2e9))      # an editor apply
@@ -157,20 +157,45 @@ def test_sweep_uses_the_real_finish_time_not_the_state_file_mtime(tmp_path, monk
     queued.clear(); assert ym.sweep(tmp_path) == 1 and queued == [new.name]
 
 
-def test_unpublished_explainer_stops_the_link_retries(tmp_path, monkeypatch):
-    """Owner 2026-12-04: a Short can only link to a published explainer; an Unlisted drop waits for publishing."""
+def test_link_retry_tells_the_publisher_the_unlisted_explainer(tmp_path, monkeypatch):
+    """Owner 2026-12-04: the publisher refused every retry ("explainer not published yet") because it was never given the
+    Unlisted explainer's URL. The retry passes it, and an Unlisted pair keeps retrying."""
+    from studio import youtube_main as ym
+    sent = []
+    def http(cfg, path, data=None, **k):
+        if path == "/publish": sent.append(data); return {"task_id": "t"}
+        return {"status": "complete", "result": {"related_video_id": "L"}}
+    monkeypatch.setattr(ym, "_http", http); monkeypatch.setattr(ym.time, "sleep", lambda *_: None)
+    ok = ym._link_only({}, {"long": {"video_id": "L", "url": "https://www.youtube.com/watch?v=L"}, "short": {"metadata": {"x": 1}}}, lambda *_: None)
+    assert ok is True and sent[0]["long_url"] == "https://www.youtube.com/watch?v=L" and sent[0]["link_target"] == "L"
+
+
+
+
+def test_same_source_jobs_are_one_video(tmp_path):
+    """Owner 2026-12-04: three jobs of one episode are ONE video for the keep-newest-2 rule."""
     import json
     from studio import youtube_main as ym
-    job = tmp_path / "job"; (job / "output").mkdir(parents=True)
-    led = {"drops": [{"n": 1, "long": {"video_id": "L"}, "short": {"video_id": "S", "metadata": {"x": 1}}}]}
-    (job / "output" / "youtube_main.json").write_text(json.dumps(led), encoding="utf-8")
-    def refuse(cfg, path, data=None, **k):
-        raise RuntimeError("This Short links to its explainer, which is not published yet. Publish the explainer first")
-    monkeypatch.setattr(ym, "_http", refuse)
-    queued = []; monkeypatch.setattr(ym, "queue", lambda *a, **k: queued.append(a))
-    logs = []
-    assert ym._relink({}, job, "job", "ch", led["drops"][0], logs.append) is True
-    saved = json.loads((job / "output" / "youtube_main.json").read_text(encoding="utf-8"))
-    assert saved["drops"][0]["link_waits_publish"] is True and not queued
-    calls = []; monkeypatch.setattr(ym, "_http", lambda *a, **k: calls.append(a))
-    assert ym._relink({}, job, "job", "ch", saved["drops"][0], logs.append) is True and not calls   # never retried again
+    def job(name, url, dropped=True):
+        d = tmp_path / name; (d / "output").mkdir(parents=True)
+        (d / "state.json").write_text(json.dumps({"url": url}), encoding="utf-8")
+        if dropped: (d / "output" / "youtube_main.json").write_text("{}", encoding="utf-8")
+        return d
+    me = job("c", "https://youtu.be/AAAAAAAAAAA")
+    job("a", "https://www.youtube.com/watch?v=AAAAAAAAAAA"); job("b", "https://www.youtube.com/watch?v=BBBBBBBBBBB")
+    job("d", "https://youtu.be/AAAAAAAAAAA", dropped=False)
+    assert ym.same_source(me) == ["a"]
+
+
+def test_a_short_over_three_minutes_is_not_relinked(tmp_path, monkeypatch):
+    """YouTube files a video over 3:00 as a regular video: no Related video field, so no reopen/retry loop."""
+    monkeypatch.setattr(ym, "outputs", lambda job_dir: [("short", tmp_path / "s.mp4")])
+    from studio import media
+    monkeypatch.setattr(media, "dur", lambda p: 216.0)
+    called = []
+    monkeypatch.setattr(ym, "_link_only", lambda *a, **k: called.append(1) or True)
+    last = {"n": 2, "long": {"video_id": "L"}, "short": {"video_id": "S", "metadata": {}}}
+    assert ym._relink({}, tmp_path, "j", "c", last, print) is True and not called
+    monkeypatch.setattr(media, "dur", lambda p: 170.0)
+    assert ym._over_shorts_limit(tmp_path) == 0
+

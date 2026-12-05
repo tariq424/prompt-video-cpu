@@ -1,0 +1,165 @@
+"""Roadmap (owner 2026-12-04): "everything should be preplanned before execution".
+
+Made ONCE per explainer, after the director's source decisions and the Asset Bible and before a single beat is walked:
+
+  for every beat: the first choice, then its backups in order, then a still picture, then the card
+  the source clips to cut from the original video and stitch in place (time + why)
+  which Asset Bible picture, from which angle (angles rotate so the same person is not the same shot twice in a row)
+
+The director then walks exactly that chain per beat (director.long_assets), after ALL the assets are made: the source clips
+first, then one Flow message for every beat whose plan uses Flow. When Flow times out its beats simply have no picture, so
+they go on to their plan B - Rapier (when the line names a physical event) or an atlas .js scene.
+
+Dynamic rungs are planned only when the line calls for them (physics_react.triggered, atlas_beats.kind / action); a beat that
+calls for nothing gets a static picture, as the video factory does. Written to build/roadmap.json and build/roadmap.md;
+check() adds what actually happened, check_timeline() what the viewer will see (a picture on screen under 2.5 s, the same
+shot twice in a row).
+"""
+import json
+from pathlib import Path
+
+RUNG = {"source": "source clip", "asset_bible": "Asset Bible picture", "flow_batch": "Flow picture", "physics_react": "Rapier physics",
+        "blender": "atlas .js scene", "threejs": "three.js scene", "motion": "motion graphics (.js)", "stock": "stock footage",
+        "cloud": "cloud still", "static_image": "still picture", "snapshot": "still of the source", "card": "headline card"}
+FLOOR = ("cloud", "static_image", "snapshot", "card")   # "punting to a still image and down to the card"
+MIN_HOLD = 2.5
+
+
+def _uniq(xs):
+    out = []
+    for x in xs:
+        if x not in out: out.append(x)
+    return out
+
+
+def chain(vo, src=None, ent=None, person=False):
+    """-> the rung names to try for one beat, first choice first. src: the planned source clip; ent: its Asset Bible entity;
+    person: the line is about a person the source shows (the source rung finds a face-checked clip of them)."""
+    from . import atlas_beats, physics_react
+    phys = physics_react.triggered(vo)
+    atl = bool(atlas_beats.kind(vo) or atlas_beats.action(vo))
+    # owner 2026-12-04 eve: Rapier and .js (atlas, three.js, motion) first for a beat that calls for movement - fastest
+    dyn = (["physics_react"] if phys else []) + (["blender", "threejs", "motion"] if (atl or phys) else [])
+    plan_b = (["physics_react"] if phys else []) + ["blender"]   # "if flow times out then use atlas or rapier"
+    bible = ["asset_bible"] if ent else []
+    if src:
+        names = ["source"] + bible + dyn + ["flow_batch"] + plan_b + ["stock"]
+    elif dyn:
+        names = dyn + (["source"] if person else []) + bible + ["flow_batch", "stock"]
+    else:
+        names = (["source"] if person else []) + bible + ["flow_batch"] + plan_b + ["stock"]
+    return _uniq(names + list(FLOOR))
+
+
+def plan(cfg, job, plan_, bible, log=print):
+    """-> the roadmap {beats: [...], extract: [...]}; also written to build/roadmap.json and .md."""
+    from . import asset_bible
+    job = Path(job)
+    order = [v for s in plan_.get("sections", []) for v in s.get("visuals", [])]
+    last_angle, beats, extract = {}, [], []
+    for v in order:
+        if v.get("edit_bgs") or v.get("edit_clip"): continue
+        d = v.get("director") or {}
+        vo = d.get("vo") or v.get("vo") or ""
+        src = v.get("source_visual") if d.get("source_allowed") and v.get("source_visual") else None
+        ent = asset_bible.match(bible, vo)
+        person = bool(ent and ent["kind"] == "character" and cfg.get("source_people_first", True))
+        angle = None
+        if ent:
+            angles = [a for a, _ in asset_bible.angles_of(cfg, ent["kind"]) if a in (ent.get("angles") or {})] or [None]
+            prev = last_angle.get(ent["id"])
+            angle = angles[(angles.index(prev) + 1) % len(angles)] if prev in angles else angles[0]
+            last_angle[ent["id"]] = angle
+        names = chain(vo, src, ent, person)
+        b = {"id": v["id"], "vo": vo[:160], "role": d.get("role"), "chain": names, "first": names[0]}
+        if ent: b["bible"] = {"entity": ent["id"], "angle": angle}
+        if src:
+            b["source"] = {"start": src.get("start"), "secs": src.get("duration"), "why": str(src.get("purpose") or "")[:120]}
+            extract.append({"beat": v["id"], **b["source"]})
+        beats.append(b)
+    rm = {"version": 1, "beats": beats, "extract": extract}
+    d = job / "build"; d.mkdir(parents=True, exist_ok=True)
+    (d / "roadmap.json").write_text(json.dumps(rm, indent=1, ensure_ascii=False), encoding="utf-8")
+    write_md(job, rm)
+    dyn = sum(1 for b in beats if b["first"] in ("physics_react", "blender", "threejs", "motion"))
+    log(f"Roadmap: {len(beats)} beats planned - {len(extract)} source clip(s) to cut, "
+        f"{sum(1 for b in beats if b.get('bible'))} Asset Bible shot(s), {dyn} dynamic (.js / Rapier), the rest pictures; "
+        "every beat has backups down to a still and the card (build/roadmap.md)")
+    return rm
+
+
+def load(job):
+    try: return json.loads((Path(job) / "build" / "roadmap.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError): return None
+
+
+def names(rm, bid):
+    return next((b["chain"] for b in (rm or {}).get("beats", []) if b["id"] == bid), None)
+
+
+def angle(rm, bid):
+    return next(((b.get("bible") or {}).get("angle") for b in (rm or {}).get("beats", []) if b["id"] == bid), None)
+
+
+def wants_flow(rm, bid):
+    return "flow_batch" in (names(rm, bid) or ())
+
+
+def write_md(job, rm, actual=None, notes=()):
+    L = ["# Roadmap", "", "Planned before any media is made. Each beat: first choice -> backups -> still -> card.", ""]
+    if rm.get("extract"):
+        L += ["## Source clips to cut and stitch in", ""]
+        L += [f"- {e['beat']}: {float(e.get('start') or 0):.1f}s for {e.get('secs') or '?'}s - {e.get('why', '')}" for e in rm["extract"]]
+        L.append("")
+    L += ["## Beats", "", "| beat | plan | backups | actual |", "|---|---|---|---|"]
+    for b in rm.get("beats", []):
+        first = RUNG.get(b["first"], b["first"])
+        if b.get("bible"): first += f" ({b['bible']['entity']}, {b['bible']['angle'] or 'main'} angle)" if b["first"] == "asset_bible" else ""
+        back = " → ".join(RUNG.get(n, n) for n in b["chain"][1:])
+        act = (actual or {}).get(b["id"], "")
+        L.append(f"| {b['id']} | {first} | {back} | {act} |")
+    if notes:
+        L += ["", "## Timeline check", ""] + [f"- {n}" for n in notes]
+    (Path(job) / "build" / "roadmap.md").write_text("\n".join(L) + "\n", encoding="utf-8")
+
+
+def check(job, plan_, log=print):
+    """After the walk: what each beat actually got against its plan. -> {"as_planned", "backup", "still", "card"} counts."""
+    rm = load(job)
+    if not rm: return {}
+    got = {v["id"]: v.get("director_rung") for s in plan_.get("sections", []) for v in s.get("visuals", [])}
+    actual, n = {}, {"as_planned": 0, "backup": 0, "still": 0, "card": 0}
+    for b in rm["beats"]:
+        r = got.get(b["id"])
+        if not r: continue
+        if r == b["first"]: k, txt = "as_planned", "as planned"
+        elif r == "card": k, txt = "card", "card"
+        elif r in FLOOR: k, txt = "still", RUNG.get(r, r)
+        else: k, txt = "backup", f"backup: {RUNG.get(r, r)}"
+        n[k] += 1; actual[b["id"]] = txt
+    write_md(job, rm, actual)
+    rm["actual"] = actual; (Path(job) / "build" / "roadmap.json").write_text(json.dumps(rm, indent=1, ensure_ascii=False), encoding="utf-8")
+    log(f"Roadmap check: {n['as_planned']} as planned, {n['backup']} on a backup, {n['still']} a still, {n['card']} a card")
+    return n
+
+
+def check_timeline(job, tz, log=print):
+    """What the viewer sees (teaser.json): a picture on screen under MIN_HOLD s, the same shot twice in a row. -> notes"""
+    notes, prev = [], None
+    for b in tz.get("beats", []):
+        bgs = b.get("bgs") or []
+        for i, g in enumerate(bgs):
+            end = bgs[i + 1]["from"] if i + 1 < len(bgs) else b.get("dur", 0)
+            secs = end - g.get("from", 0); at = b.get("start", 0) + g.get("from", 0)
+            if g.get("type") == "image" and secs < MIN_HOLD:
+                notes.append(f"{at // 60:.0f}:{at % 60:04.1f} {b['id']}: a picture is on screen only {secs:.1f}s")
+            if g.get("src") and g.get("src") == prev:
+                notes.append(f"{at // 60:.0f}:{at % 60:04.1f} {b['id']}: the same shot as just before ({g['src']})")
+            prev = g.get("src")
+    if notes:
+        log(f"Roadmap timeline check: {len(notes)} note(s): " + "; ".join(notes[:5]))
+        rm = load(job)
+        if rm: write_md(job, rm, rm.get("actual"), notes)
+    else:
+        log("Roadmap timeline check: every picture holds at least 2.5 s and no shot repeats back to back")
+    return notes

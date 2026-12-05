@@ -290,7 +290,7 @@ def short_fallback(job, plan, cfg, wg, log, stop, dbg=None):
             if name == "blender" and cfg.get("blender_on", True):
                 clip, why = template_clip(ctx, name)
                 if clip and media.ok(clip):
-                    rung_walk._apply_motion(ctx, clip, "GENERATED · BLENDER")
+                    rung_walk._apply_motion(ctx, clip, "GENERATED · ATLAS" if why.startswith("STAGE") else "GENERATED · BLENDER")
                     return "fired", why, {"clip": str(clip), "_ctx": ctx}
             return rung_walk.production_attempt(name, ctx)
         def recorded(name):
@@ -386,6 +386,11 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
     from . import asset_bible
     bible = asset_bible.build(cfg, job, plan, log, stop) if batch_on else {}
     bible_uses, bible_cap = {}, int(cfg.get("asset_bible_max_uses", 3))
+    # owner 2026-12-04: "everything should be preplanned before execution" - the roadmap: every beat's first choice and its
+    # backups down to a still and the card, the source clips to cut, the bible angle (roadmap.py); the walk below follows it
+    from . import roadmap
+    rm = roadmap.plan(cfg, job, plan, bible, log) if cfg.get("roadmap_on", True) else None
+    planned = set()   # beats walking their roadmap chain
     _ids = [v["id"] for sec in plan["sections"] for v in sec.get("visuals", [])]   # where each beat sits, for a source still
     _frac = {b: (k + 0.5) / max(1, len(_ids)) for k, b in enumerate(_ids)}
     _faces = {}
@@ -520,13 +525,23 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                 if name == "blender" and cfg.get("blender_on", True):
                     clip, why = template_clip(ctx, name)
                     if clip and media.ok(clip):
-                        rung_walk._apply_motion(ctx, clip, "GENERATED · BLENDER")
+                        rung_walk._apply_motion(ctx, clip, "GENERATED · ATLAS" if why.startswith("STAGE") else "GENERATED · BLENDER")
                         return "fired", why, {"clip": str(clip), "_ctx": ctx}
                 return rung_walk.production_attempt(name, ctx)
+            chain = roadmap.names(rm, bid) if rm else None
+            if chain:
+                # assets first: the source clip it plans, or the .js / Rapier scene it plans, is made now; whatever is left waits
+                # for the ONE Flow message and then walks the rest of its chain (Flow timed out -> plan B: Rapier / atlas)
+                k = min([chain.index(n) for n in ("asset_bible", "flow_batch") if n in chain] or [len(chain)])
+                rung = rung_walk.climb(bid, vo, vo, attempt, log, stop, names=chain[:k], guard=rung_guard.for_job(job)) if k else None
+                if rung:
+                    _finish_long(job, visual, bid, rung, log, save, plan); continue
+                planned.add(bid); pending.append((visual, vo, attempt, chain[k:], ctx)); continue
             names = ["source"] + rung_walk.walk_names(vo)
             # owner 2026-12-03: "if none of the rungs fire then don't force it": a still of the source, else an abstract STAGE
             # pattern, before any drawn animation (the drawn floor runs only if both fail; the card stays last)
-            drawn = [n for n in names if n in ("studio3d", "physics", "motion", "hyperframes", "threejs", "illustration")]
+            tail = names[names.index("static_image") + 1:] if "static_image" in names else names   # a triggered .js rung up front is not the floor
+            drawn = [n for n in tail if n in ("studio3d", "physics", "motion", "hyperframes", "threejs", "illustration")]
             at = names.index(drawn[0]) if drawn else names.index("card") if "card" in names else len(names)
             names[at:at] = ["snapshot", "pattern"]
             if ent and ent["kind"] == "character" and loc and "blender" in names and cfg.get("stage_bible_scenes", True)                     and cfg.get("stage_people_cutouts", False):   # the photo-board scene needs the person cut out
@@ -553,14 +568,16 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
         # go into the bible's own Flow project and name its picture as the ingredient (the factory's REF sheets do the same)
         project, labels = asset_bible.flow_refs(job, bible)
         scenes = [{"id": v["id"], "prompt": asset_bible.with_look(bible, vo, story_facts.shot_prompt(cfg, vo, log) or v.get("prompt") or vo),
-                   "narration": vo, "refs": asset_bible.refs_for(bible, vo, labels)} for v, vo, *_ in pending]
+                   "narration": vo, "refs": asset_bible.refs_for(bible, vo, labels)} for v, vo, _a, rest, _c in pending
+                  if v["id"] not in planned or "flow_batch" in rest]   # roadmap: only the beats whose plan uses Flow
         if cfg.get("flow_no_source_people", True) and not source_visuals.own(job):
             # owner 2026-12-04 (Katt explainer: all 18 Flow pictures were AI drawings of Katt and Bartlett): a picture that would
             # show a real person the source shows plays a face-checked clip of them instead; when none is found, Flow gets the
             # beat's own planned shot if that names nobody, else the beat skips Flow
             cast = _cast_names(job, bible, in_source=lambda e: _face(str(job / e["file"])) is not None)
             keep_p, keep_s = [], []
-            for item, scene in zip(pending, scenes):
+            flow_ids = {sc["id"] for sc in scenes}
+            for item, scene in zip([x for x in pending if x[0]["id"] in flow_ids], scenes):
                 visual, vo, attempt, rest, ctx = item
                 who = [n for n in cast if re.search(r"" + re.escape(n) + r"", scene["prompt"], re.I)]
                 if not who:
@@ -579,7 +596,7 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                 else:
                     log(f"  {bid}: no clip of {who[0]} for this line; no Flow picture of a real person - the rest of the ladder")
                     keep_p.append(item)
-            pending, scenes = keep_p, keep_s
+            pending, scenes = keep_p + [x for x in pending if x[0]["id"] not in flow_ids], keep_s
         flow_pics = flow_batch.run(cfg, job, scenes, log, stop, project=project, first_n=len(labels) + 1 if labels else 1) if scenes else {}
         order = [v["id"] for sec in plan["sections"] for v in sec.get("visuals", [])]
         bible_shown = {}   # beat id -> the bible entity whose still it shows
@@ -590,30 +607,32 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                     ent = asset_bible.match(bible, vo)
                     if not ent:
                         return "skipped", "no Asset Bible entity in this line", None
+                    ang = roadmap.angle(rm, bid) if rm else None   # the roadmap's angle (they rotate: a new shot each time)
+                    pic, key = asset_bible.angle_file(job, ent, ang), f"{ent['id']}@{ang or 'main'}"
                     # test 2026-12-02: the data center still ran 30 s across s0_0, s1_0, s1_1 and Eisman's 30 s across s2_1..s4_0,
                     # while Flow's 7 new pictures for those beats were thrown away. The still is not shown twice in a row, and
                     # once it has been shown enough the beat's own Flow picture (same look, new shot) goes first.
                     i = order.index(bid) if bid in order else -1
                     prev = order[i - 1] if i > 0 else None
-                    if flow_pics.get(bid) and (bible_shown.get(prev) == ent["id"] or bible_uses.get(ent["id"], 0) >= bible_cap):
-                        why = "shown in the previous beat" if bible_shown.get(prev) == ent["id"] else f"shown {bible_cap} times"
+                    if flow_pics.get(bid) and (bible_shown.get(prev) == key or bible_uses.get(key, 0) >= bible_cap):
+                        why = "shown in the previous beat" if bible_shown.get(prev) == key else f"shown {bible_cap} times"
                         return "skipped", f"{ent['id']} still {why}; this beat's own Flow picture instead", None
-                    if bible_uses.get(ent["id"], 0) >= bible_cap:
+                    if bible_uses.get(key, 0) >= bible_cap:
                         # the still has been shown enough; a seeded animation is a new shot, so the entity stays the
                         # same person/place (test 2026-12-01: s4_1 named Eisman after the cap and AI image drew a new man)
                         from . import mediaroutes, qc_repair
                         rc = rung_walk._repair_ctx(ctx)
                         clip, _, vr = mediaroutes.video_rung(cfg, qc_repair._space(rc, "video"), qc_repair._sec(rc),
-                                                             f"{rc['key']}_seed", log, aspect=qc_repair._aspect(rc), image=job / ent["file"])
+                                                             f"{rc['key']}_seed", log, aspect=qc_repair._aspect(rc), image=pic)
                         good = bool(clip) and qc_repair.clip_ok(cfg, clip, rc["work"], f"{bid}_seed")[0]
                         if not good:
                             return "skipped", f"{ent['id']} still shown {bible_cap} times and no new animation of it", None
-                        bible_shown[bid] = ent["id"]
-                        return rung_walk._fire_picture(ctx, "asset_bible", clip, job / ent["file"], f"Asset Bible {ent['id']} -> {vr} (seeded)")
-                    r = rung_walk.picture_attempt(ctx, job / ent["file"], f"Asset Bible {ent['id']}", name="asset_bible")
+                        bible_shown[bid] = key
+                        return rung_walk._fire_picture(ctx, "asset_bible", clip, pic, f"Asset Bible {ent['id']} -> {vr} (seeded)")
+                    r = rung_walk.picture_attempt(ctx, pic, f"Asset Bible {ent['id']} ({ang or 'main'} angle)", name="asset_bible")
                     if r[0] == "fired":
-                        bible_shown[bid] = ent["id"]
-                        if "(seeded)" not in str(r[1]): bible_uses[ent["id"]] = bible_uses.get(ent["id"], 0) + 1
+                        bible_shown[bid] = key
+                        if "(seeded)" not in str(r[1]): bible_uses[ent["id"]] = bible_uses.get(key, 0) + 1
                     return r
                 if name == "flow_batch":
                     pic = flow_pics.get(bid)
@@ -622,7 +641,8 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                     return rung_walk.picture_attempt(ctx, pic, "Flow batch picture")
                 return attempt(name)
             first = (["asset_bible"] if bible.get("entities") else []) + ["flow_batch"]
-            rung = rung_walk.climb(bid, vo, vo, second, log, stop, names=first + rest, guard=rung_guard.for_job(job))
+            rung = rung_walk.climb(bid, vo, vo, second, log, stop, names=rest if bid in planned else first + rest, guard=rung_guard.for_job(job))
             _finish_long(job, visual, bid, rung, log, save, plan)
     if kept:
         log(f"Director: {kept} beat(s) kept from the last run (their ladder already fired); only the rest were walked")
+    if rm: roadmap.check(job, plan, log)

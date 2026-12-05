@@ -9,7 +9,8 @@ from studio import atlas_beats, rung_walk, stage_rung, scene_beats, camera_moves
 def test_action_lines_trigger_stage_first():
     for line in ("The plane took off at dawn.", "Workers are hauling seaweed onto the boat.", "The wings sweep down and forward."):
         assert atlas_beats.action(line), line
-        assert rung_walk.walk_names(line)[0] == "blender", line
+        w = rung_walk.walk_names(line)   # owner 2026-12-04 eve: Rapier and .js (atlas STAGE = "blender", three.js, motion) first
+        assert w[:4] == ["physics_react", "blender", "threejs", "motion"], (line, w[:5])
     assert not atlas_beats.action("Moody's sees a shortfall.")
 
 
@@ -71,3 +72,8 @@ def test_skin_for_picks_by_words_then_keeps_the_previous():
     assert stage_rung.skin_for(sk, "Eagles soar on warm air")["name"] == "eagle"
     assert stage_rung.skin_for(sk, "That is thrust.", prev=sk[1])["name"] == "eagle"
     assert stage_rung.skin_for(sk, "That is thrust.")["name"] == "wing"
+
+
+def test_blender_never_a_fall_through():
+    # owner 2026-12-04 eve: a beat that doesn't ask for a dynamic scene gets a static picture, not a forced Blender plate
+    assert "blender" not in rung_walk.walk_names("He sat with his mother in the kitchen and talked about forgiveness.")

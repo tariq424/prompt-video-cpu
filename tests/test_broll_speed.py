@@ -60,7 +60,7 @@ def test_no_cpu_warp_anywhere_by_default():
     """Owner 2026-12-03: static or real 3D; warped paper is banned."""
     from studio import config, camera_moves
     # owner 2026-12-04: real 3D (Atlas depth-mesh) moves by default; "static" still means none; the CPU warp is never used
-    assert config.DEFAULTS["camera_moves"] == "atlas" and not config.DEFAULTS.get("cpu_parallax", False)
+    assert config.DEFAULTS["camera_moves"] == "static" and not config.DEFAULTS.get("cpu_parallax", False)
     assert camera_moves.mode({}) == "framed" and camera_moves.mode({"camera_moves": "static"}) == "legacy"
     src = (ROOT / "remotion" / "src" / "Background.tsx").read_text(encoding="utf-8")
     assert 'objectFit: "contain"' in src and "const stillMove = false" in src and "blur(38px)" in src

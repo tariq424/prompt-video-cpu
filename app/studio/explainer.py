@@ -364,6 +364,10 @@ def build(job, plan, cfg, log, stop=lambda: False):
     from .render_media import sanitize_timeline
     sanitize_timeline(data, pub, log, stop)
     (pub / "teaser.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    try:   # the roadmap's last check: what the viewer will see (a picture under 2.5 s, the same shot twice in a row)
+        from . import roadmap; roadmap.check_timeline(job, data, log)
+    except Exception as e:
+        log(f"Roadmap timeline check skipped ({str(e)[:80]})")
     log(f"Explainer timeline: {total:.1f}s ({len(secs)} sections from the narration + {END_SECS:.0f}s end card)")
     return total
 

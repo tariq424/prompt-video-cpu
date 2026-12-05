@@ -24,14 +24,16 @@ class FakeLLM:
 def test_sits_just_below_stage_everywhere():
     names = list(rungs.SHARED_RUNG_NAMES)
     assert names.index("physics_react") == names.index("blender") + 1
-    for line in ("The tower collapsed onto the street.", "The committee met on Tuesday.", "Birds fly south in winter."):
+    # owner 2026-12-04 eve: Rapier and .js FIRST for a beat that calls for movement; Blender/atlas never a fall-through
+    for line in ("The tower collapsed onto the street.", "Birds fly south in winter."):
         w = rung_walk.walk_names(line)
-        assert w.index("physics_react") == w.index("blender") + 1, line
+        assert w.index("physics_react") < w.index("blender"), line
+    assert "blender" not in rung_walk.walk_names("The committee met on Tuesday.")
     # above every flat fallback and the drawn floor
     w = rung_walk.walk_names("The wall shattered.")
     for floor in ("studio3d", "physics", "motion", "hyperframes", "threejs", "illustration", "card"):
         assert w.index("physics_react") < w.index(floor)
-    assert rungs.physics_after_stage(["source", "blender", "x", "physics_react", "card"]) == ["source", "blender", "physics_react", "x", "card"]
+    assert rungs.physics_after_stage(["source", "blender", "x", "physics_react", "card"]) == ["source", "physics_react", "blender", "x", "card"]
     assert [n for n, _ in qc_repair.RUNGS].index("physics_react") == [n for n, _ in qc_repair.RUNGS].index("blender") + 1
 
 

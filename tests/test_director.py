@@ -135,7 +135,7 @@ def test_long_source_failure_continues_into_generated_rungs(tmp_path, monkeypatc
             return 'fired', 'test double', {}
         return 'failed', 'unavailable', None
     monkeypatch.setattr(rung_walk, 'production_attempt', production)
-    director.long_assets(tmp_path, plan, {}, None, lambda _: None, lambda: False)
+    director.long_assets(tmp_path, plan, {'roadmap_on': False}, None, lambda _: None, lambda: False)   # the old fall-through walk
     assert 'unreal' in called
     assert plan['sections'][1]['visuals'][0]['director_rung'] == 'unreal'
     record = json.loads((tmp_path / 'build/provenance.json').read_text())

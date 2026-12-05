@@ -255,6 +255,12 @@ class Studio:
         cur_s = next((s for s in out if s["id"] == cur), None)
         waiting = sorted((s for s in out if s.get("status") == "queued" and s["id"] != cur),
                          key=lambda s: (self._prio(s["id"]), float(s.get("created") or 0)))
+        if cur_s:   # owner 2026-12-04 "i cant tell what job is currently running": its latest log line (stage progress, time left)
+            try:
+                with open(self.jobs_dir() / cur / "log.txt", "rb") as f:
+                    f.seek(0, 2); f.seek(max(0, f.tell() - 600))
+                    cur_s["last_log"] = (f.read().decode("utf-8", "replace").strip().splitlines() or [""])[-1][-200:]
+            except OSError: pass
         for i, s in enumerate(waiting, 1):
             s["queue_pos"] = i
             if cur_s: s["waiting_for"] = {"id": cur, "title": cur_s.get("title") or cur}
@@ -654,7 +660,7 @@ class Studio:
         self.current = jid
         stop = lambda: jid in self.cancel
         wg = WanGP(cfg); log = j.log
-        j.save(status="running", error="")
+        j.save(status="running", error="", run_started=time.time())   # owner 2026-12-04: the page shows how long it has run
         dbg = debug.Debugger(j, log)
         try:
             if s.get("kind") == "interview": self._interview(j, s, cfg, log)

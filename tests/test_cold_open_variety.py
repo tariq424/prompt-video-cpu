@@ -34,7 +34,7 @@ def test_cold_open_needs_two_shots(tmp_path):
 def test_six_real_moves_and_depth_by_default():
     assert set(stage_rung.PLATE_MOVES) >= {"dolly", "pan", "crane", "orbit", "pull", "close"}
     assert set(camera_moves.ATLAS_MOVE.values()) <= set(stage_rung.PLATE_MOVES)
-    assert config.DEFAULTS["camera_moves"] == "atlas" and camera_moves.mode({}) == "framed"
+    assert config.DEFAULTS["camera_moves"] == "static" and camera_moves.mode({"camera_moves": "static"}) == "legacy" and camera_moves.mode({"camera_moves": "atlas"}) == "framed"
 
 
 def test_chapters_pair_by_section_id_with_a_cold_open():

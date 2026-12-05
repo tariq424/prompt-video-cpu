@@ -263,23 +263,53 @@ def process(cfg, job_dir, log=None):
     led.setdefault("drops", []).append(dict(n=n, sig=sig, at=time.time(), channel=channel, **rows))
     led.pop("pending_drop", None)
     lp.write_text(json.dumps(led, indent=1), encoding="utf-8")
-    if rows.get("short", {}).get("link_error") and rows.get("long", {}).get("video_id"):
-        # owner 2026-12-04: a Short can only point at a PUBLISHED explainer (the publisher refuses: "publish the explainer first"), and drops stay Unlisted, so the 30-minute retries could never succeed (8 refusals per job). The link is set when the pair is published; until then nothing is retried.
-        if str(long_d.get("visibility") or "").lower() in ("unlisted", "private"):
-            say("Short's Related video waits for the pair to be published (the explainer is not published yet)")
-            _mark_waiting(job_dir, n)
-        else:
-            say(f"Short's Related video not set yet; trying again in {LINK_DELAY // 60} min")
-            queue(job_dir, None, delay=LINK_DELAY)
+    over = _over_shorts_limit(job_dir) if rows.get("short", {}).get("link_error") else 0
+    if over:
+        say(f"the Short runs {over // 60:.0f}:{over % 60:02.0f}: YouTube files a video over 3:00 as a regular video, which has no "
+            "Related video field - its description's 'Full breakdown' link points at the explainer instead")
+    elif rows.get("short", {}).get("link_error") and rows.get("long", {}).get("video_id"):
+        # owner 2026-12-04: the retries were refused only because the publisher wasn't given the Unlisted explainer's URL
+        # (_link_only passes it now); YouTube lists a new upload in Studio's picker some time after it lands, so retry later
+        say(f"Short's Related video not set yet; trying again in {LINK_DELAY // 60} min")
+        queue(job_dir, None, delay=LINK_DELAY)
     keep = int(cfg.get("youtube_main_keep") or 2)
     try:   # owner: "only last two videos of the same render stay in the channel"
-        pr = _http(cfg, "/drops/prune", data={"channel": channel, "job": job, "keep": keep}, timeout=1800)
+        pr = _http(cfg, "/drops/prune", data={"channel": channel, "job": job, "keep": keep, "jobs": same_source(job_dir)}, timeout=1800)
         if pr.get("deleted") or pr.get("errors"):
             say(f"kept the newest {keep}; deleted older drops {', '.join(pr.get('deleted') or []) or 'none'}"
                 + (f"; not deleted: {'; '.join(pr['errors'])}" if pr.get("errors") else ""))
     except Exception as e:   # the next drop prunes again; a missed delete is never a failed drop
         say(f"older drops not pruned yet ({str(e)[:120]})")
     return True
+
+SHORTS_MAX = 180   # YouTube: a vertical video over 3:00 is a regular video (no Related video field)
+
+
+def _over_shorts_limit(job_dir):
+    """-> the Short's length in s when it is over 3:00 (no Related video can be set on it), else 0."""
+    try:
+        from . import media
+        secs = media.dur(dict(outputs(job_dir))["short"])
+        return secs if secs and secs > SHORTS_MAX + 0.5 else 0
+    except Exception:
+        return 0
+
+
+def same_source(job_dir):
+    """owner 2026-12-04 ("only keep the last 2 uploads"): the other jobs made from the same source video - one VIDEO for the
+    keep-newest-2 rule, so three jobs of one episode no longer leave every upload on the channel. -> [job ids]"""
+    from .transcript import video_id
+    job_dir = Path(job_dir)
+    def key(d):
+        try: s = json.loads((d / "state.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError): return None
+        u = str(s.get("url") or "").strip()
+        return (video_id(u) or u) if u else None
+    me = key(job_dir)
+    if not me: return []
+    return [d.name for d in job_dir.parent.iterdir()
+            if d.is_dir() and d != job_dir and (d / "output" / "youtube_main.json").is_file() and key(d) == me]
+
 
 def _mark_waiting(job_dir, n):
     """This drop's Short link waits for the pair to be published: no more retries (start-up sweep included)."""
@@ -305,10 +335,8 @@ def _relink(cfg, job_dir, job, channel, last, say):
     lo, sh = last.get("long") or {}, last.get("short") or {}
     target = lo.get("video_id")
     if not (target and sh.get("video_id")) or sh.get("related") == target: return True
-    if last.get("link_waits_publish"):
-        return True   # nothing to retry until the pair is published (the publisher sets the link then)
     tries = int(last.get("link_tries") or 0)
-    if tries >= LINK_TRIES:
+    if tries >= LINK_TRIES or _over_shorts_limit(job_dir):   # over 3:00: not a Short on YouTube, nothing to link
         return True
     if not sh.get("metadata"):   # a drop made before the metadata was kept: rebuild the Short's draft
         try:
@@ -337,6 +365,9 @@ def _link_only(cfg, mine, say):
     and only its Related video is set. -> True once it points at the long video."""
     target = mine["long"]["video_id"]
     body = dict(mine["short"].get("metadata") or {}, mode="resume", link_target=target)
+    # owner 2026-12-04: the publisher refused every retry ("explainer not published yet") because it was never TOLD the Unlisted
+    # explainer's URL - it only knows published records. The drop knows it: pass it (Related video + the description's link)
+    body["long_url"] = mine["long"].get("url") or f"https://www.youtube.com/watch?v={target}"
     body.pop("confirm_replace", None)
     try: tid = _http(cfg, "/publish", data=body)["task_id"]
     except Exception as e:

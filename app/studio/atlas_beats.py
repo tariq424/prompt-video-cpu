@@ -350,7 +350,7 @@ def kind(text):   # noqa: F811  figures first; then growth, spread and bursts
 
 # owner 2026-12-02: "if the beat says 'the plane took off' or 'workers are hauling seaweed', build a 3D representation of that
 # action. Stop waiting for a hard number to trigger 3D." A line that says something physical HAPPENS goes to STAGE first.
-ACTION_WORDS = re.compile(r"\b(fl(y|ies|ew|ying|ight)|took off|takes? off|taking off|land(s|ed|ing)?|soar(s|ed|ing)?|glid(e|es|ed|ing)|"
+ACTION_WORDS = re.compile(r"\b(descend(s|ed|ing)?|descent|touch(es|ed)? down|slam(s|med|ming)?|fl(y|ies|ew|ying|ight)|took off|takes? off|taking off|land(s|ed|ing)?|soar(s|ed|ing)?|glid(e|es|ed|ing)|"
                           r"flap(s|ped|ping)?|haul(s|ed|ing)?|carr(y|ies|ied|ying)|lift(s|ed|ing)?|push(es|ed|ing)?|pull(s|ed|ing)?|"
                           r"pour(s|ed|ing)?|flow(s|ed|ing)?|launch(es|ed|ing)?|crash(es|ed|ing)?|collaps(e|es|ed|ing)|sink(s|ing)?|sank|"
                           r"float(s|ed|ing)?|spin(s|ning)?|turn(s|ed|ing)?|rotat(e|es|ed|ing)|swing(s|ing)?|drill(s|ed|ing)?|"

@@ -52,8 +52,8 @@ def test_the_filled_source_keeps_the_style_and_swaps_only_the_content():
 
 
 def test_a_data_beat_puts_the_stage_rung_first():
-    assert rung_walk.walk_names(NAR)[0] == "blender"
-    assert rung_walk.walk_names("A quiet street at dawn.")[0] != "blender"   # (stock now follows the AI picture rungs)
+    assert rung_walk.walk_names(NAR)[0] == "physics_react" and "blender" in rung_walk.walk_names(NAR)
+    assert "blender" not in rung_walk.walk_names("A quiet street at dawn.")   # (stock now follows the AI picture rungs)
     assert ab.filler_for(NAR, 1080, 1920) == (None, None)                     # portrait: the landscape-only style is not used
 
 
@@ -82,7 +82,7 @@ def test_spelled_out_figures_count_and_pass_the_number_check():
     assert ab.numbers("Revenue grew to two point five billion, up from nine hundred million.") == ["2.5 billion", "900 million"]
     assert ab.numbers("It rose to forty percent, three times the norm.") == ["40 percent", "3"]
     assert ab._said(120, s3) and ab._said(400, s1) and ab._said(2.5, "two point five billion")
-    assert rung_walk.walk_names(s3)[0] == "blender"
+    assert rung_walk.walk_names(s3)[0] == "physics_react" and "blender" in rung_walk.walk_names(s3)
 
 
 def test_bare_small_words_and_spoken_years_are_not_figures():
