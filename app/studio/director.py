@@ -464,6 +464,22 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                             else:
                                 log(f"  {bid}: {ctx.get('seed_name') or 'the person'} could not be matched to a face in the source; no person clip")
                         if not req:
+                            # owner 2026-12-04: "source clip would have sufficed" - planned as a BACKUP (after the
+                            # pictures), the source's own moment for this line is used rather than an AI still or a sketch
+                            ch = roadmap.names(rm, bid) if rm else None
+                            if ch and "source" in ch and ch.index("source") > 0:
+                                sec_bk = {**sec_, "director": {**visual["director"], "source_allowed": True}}
+                                sec_bk.pop("source_visual", None)
+                                item = source_visuals.make(cfg, job, job / "build", sec_bk, log)
+                                if not item:
+                                    return "failed", "no source moment matches this line", None
+                                rel = str(Path(item["path"]).relative_to(job)).replace("\\", "/")
+                                rung_guard.check_live()
+                                for field in ("g", "chart", "illustration"):
+                                    visual.pop(field, None)
+                                visual.update(type="motion" if item["type"] == "video" else "still", stock=rel,
+                                              stock_src="source", tag=item["tag"], timestamp=item.get("timestamp"))
+                                return "fired", f"source at {item.get('timestamp')}s (backup: the moment this point is made)", item
                             return "skipped", "context/fact/joke needs independent illustration", None
                         log(f"  {bid}: a line about {ctx.get('seed_name') or 'a person'}: their own clip from the source at {req['start']:.1f}s")
                         tried = list(_taken())
@@ -579,7 +595,7 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
             flow_ids = {sc["id"] for sc in scenes}
             for item, scene in zip([x for x in pending if x[0]["id"] in flow_ids], scenes):
                 visual, vo, attempt, rest, ctx = item
-                who = [n for n in cast if re.search(r"" + re.escape(n) + r"", scene["prompt"], re.I)]
+                who = [n for n in cast if re.search(r"\b" + re.escape(n) + r"\b", scene["prompt"], re.I)]
                 if not who:
                     keep_p.append(item); keep_s.append(scene); continue
                 bid = visual["id"]
@@ -590,7 +606,7 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                     log(f"  {bid}: the Flow picture would have drawn {who[0]}; their own clip from the source instead")
                     _finish_long(job, visual, bid, "source", log, save, plan); continue
                 plain = str(visual.get("prompt") or "")
-                if plain and not any(re.search(r"" + re.escape(n) + r"", plain, re.I) for n in cast):
+                if plain and not any(re.search(r"\b" + re.escape(n) + r"\b", plain, re.I) for n in cast):
                     log(f"  {bid}: no clip of {who[0]} for this line; Flow draws the planned shot (no people named)")
                     keep_p.append(item); keep_s.append({**scene, "prompt": asset_bible.with_look(bible, vo, plain) + " No recognisable people."})
                 else:
@@ -617,6 +633,8 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                     if flow_pics.get(bid) and (bible_shown.get(prev) == key or bible_uses.get(key, 0) >= bible_cap):
                         why = "shown in the previous beat" if bible_shown.get(prev) == key else f"shown {bible_cap} times"
                         return "skipped", f"{ent['id']} still {why}; this beat's own Flow picture instead", None
+                    if bible_uses.get(key, 0) >= bible_cap and ent.get("real"):
+                        return "skipped", f"{ent['id']} (a real person's still) shown {bible_cap} times; never animated by AI", None
                     if bible_uses.get(key, 0) >= bible_cap:
                         # the still has been shown enough; a seeded animation is a new shot, so the entity stays the
                         # same person/place (test 2026-12-01: s4_1 named Eisman after the cap and AI image drew a new man)
@@ -632,6 +650,8 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                     r = rung_walk.picture_attempt(ctx, pic, f"Asset Bible {ent['id']} ({ang or 'main'} angle)", name="asset_bible")
                     if r[0] == "fired":
                         bible_shown[bid] = key
+                        if ent.get("tag"): visual["tag"] = ent["tag"]   # a still from the source / a credited photo, not AI
+                        if ent.get("credit"): visual["credit"] = ent["credit"]
                         if "(seeded)" not in str(r[1]): bible_uses[ent["id"]] = bible_uses.get(key, 0) + 1
                     return r
                 if name == "flow_batch":

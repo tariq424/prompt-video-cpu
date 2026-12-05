@@ -7,8 +7,10 @@
 
 The beat walk then reuses them: a beat that names an entity is offered its reference picture (the "asset_bible" rung)
 and the video rung animates that picture (the seed), so the same man is the same man in every shot.
-Real people: the picture is drawn from the fact sheet's appearance, never the name (Flow refuses names), and is tagged
-GENERATED like every AI picture.
+Real people (owner 2026-12-04, Iran explainer: the AI "Scott Ritter" was a stranger): a named person the source video shows
+is a STILL OF THEM FROM THE SOURCE (face-matched, tagged SOURCE); a named person it does not show gets an openly licensed
+photo, else no picture at all (never an AI lookalike). The narrator is never a character ("our take" made up a "host").
+A place's picture is a beat's picture only when the line is ABOUT the place ("strikes in Iran"), not when it names it.
 """
 import json
 import re
@@ -16,6 +18,17 @@ import shutil
 from pathlib import Path
 
 KINDS = ("character", "location", "object")
+NARRATOR = re.compile(r"\b(our take|narrator|the host|host|presenter|the channel|viewers?)\b", re.I)   # never "US"
+VAGUE = re.compile(r"\b(not (visually )?(defined|described|specified)|unknown|unspecified|n/a|no description)\b", re.I)
+# a place named as an actor ("Iran has set conditions", "Washington's position"): its picture is not this line's picture
+ACTOR_VERB = re.compile(r"\s+(now\s+|also\s+|still\s+|then\s+)?(has|have|had|is|was|says?|said|wants?|wanted|will|would|can|could|"
+                        r"insists?|insisted|believes?|believed|sets?|agreed|refuses?|refused|threaten\w*|demand\w*|claims?|"
+                        r"claimed|accomplished|got|gets|needs?|needed|must|should|may|might|did|does|knows?|knew|thinks?|"
+                        r"thought|warned|warns|denies|denied|launched|responded|hopes?|plans?|planned|struck|strikes)\b")
+ACTOR_POSS = re.compile(r"['’]s\s+(position|government|leaders?|leadership|regime|strategy|response|demands?|terms|"
+                        r"conditions|military|navy|army|officials?|president|deal|plans?|nuclear|program+e?|stance|policy|"
+                        r"allies|enemies|leverage|side|view|negotiators?)\b")
+PROPER = re.compile(r"^[A-Z][a-z'’.-]+(\s+[A-Z][a-z'’.-]+)+$")   # "Scott Ritter": a real, named person
 # the words that make an "object" a place: it is then a location (a backdrop), not a board in the scene
 PLACE = re.compile(r"\b(data cent(?:er|re)s?|building|facility|facilities|factory|plant|campus|warehouse|office|headquarters|"
                    r"site|city|town|street|port|airport|station|mine|refinery|farm|hospital|school|prison|stadium|mall|"
@@ -33,7 +46,9 @@ For each give:
 - "words": the words or short phrases in the narration that refer to it, lower case (names, surnames, roles, pronoun-free
   aliases such as "eisman", "the investor"); each must actually occur in the narration
 - "look": one sentence describing how it LOOKS, from the fact sheet when it has the person: age, build, hair, clothes,
-  setting. Never the person's name, never a celebrity comparison.
+  setting. Never the person's name, never a celebrity comparison. For a country, city or region: one concrete, recognisable
+  real view of it (a named landmark, skyline or landscape that is really there), never a generic landscape.
+Never list the narrator, the channel, "we", "our take", "the host" of THIS video or the viewer.
 - "beats": the beat ids that refer to it
 
 FACT SHEET:
@@ -70,6 +85,10 @@ def _clean(j, beats, n):
         words = [w for w in (" ".join(str(x).lower().split()) for x in e.get("words") or []) if len(w) >= 3 and w in text]
         if kind not in KINDS or not name or not look or not words: continue
         if kind == "object" and PLACE.search(name): kind = "location"   # test 2026-12-01: "the data center" came back an object
+        if kind == "character" and (NARRATOR.search(name) or all(NARRATOR.search(w) or w in ("we", "our", "i", "you") for w in words)):
+            continue   # owner 2026-12-04: "our take" became an invented bearded "host" on a faceless channel
+        if kind == "location" and VAGUE.search(look):
+            continue   # "Not visually defined": Iran became a Scottish valley
         hit = [b for b, vo in beats if any(_has(vo, w) for w in words)]
         if len(hit) < 2: continue   # recurring only
         sid = f"{kind}_{slug(name)}"
@@ -206,6 +225,7 @@ def build(cfg, job, plan, log=print, stop=lambda: False):
             e.setdefault("angles", {})[a] = rel
             if k == 0: e["file"] = rel
         if not e.get("file") and e.get("angles"): e["file"] = next(iter(e["angles"].values()))   # main angle missing: another one
+    real_people(cfg, job, ents, log)
     made = [e for e in ents if e.get("file")]
     log(f"Asset Bible: {len(made)} of {len(ents)} reference picture(s) made in assets/"
         + ("" if made else " (Flow made none; beats make their own pictures)"))
@@ -214,12 +234,73 @@ def build(cfg, job, plan, log=print, stop=lambda: False):
     return load(job)
 
 
+def real_people(cfg, job, ents, log=print):
+    """owner 2026-12-04: a named real person is never an AI lookalike. In the source -> stills of them from it (SOURCE);
+    else an openly licensed photo (credited); else no picture (their beats use the source clip or other rungs)."""
+    if not cfg.get("bible_real_people", True): return
+    job = Path(job); adir = job / "assets"
+    for e in ents:
+        if e["kind"] != "character" or not PROPER.match(e.get("name") or ""): continue
+        ai = (job / e["file"]) if e.get("file") else None
+        photo = None
+        try:
+            from . import photos
+            got = photos.find(cfg, {"name": e["name"], "kind": "person"}, job / "build" / "bible_photos", log, want=1)
+            photo = got[0] if got else None
+        except Exception as x:
+            log(f"Asset Bible: {e['name']}: no openly licensed photo ({str(x)[:80]})")
+        shots = []
+        try:
+            from . import faces
+            ref = Path(photo["path"]) if photo else ai
+            p = faces.who(job, ref, log) if ref and ref.is_file() else None
+            # a real photo must clear the same-person threshold; an AI lookalike only picks among the source's people
+            sure = p is not None and (p.get("sim", 0) >= faces.SAME or (photo is None and p.get("margin", 0) >= 0.15 and p.get("sim", 0) >= 0.3))
+            if sure:
+                shots = faces.snapshots(job, p["feat"], adir, e["id"], n=3, log=log)
+        except Exception as x:
+            log(f"Asset Bible: {e['name']}: source stills failed ({str(x)[:80]})")
+        if shots:
+            rels = [str(s.relative_to(job)).replace("\\", "/") for s in shots]
+            e["file"] = rels[0]; e["angles"] = {a: r for a, r in zip(("front", "profile", "wide"), rels)}
+            e["real"] = "source"; e["tag"] = "SOURCE"
+            log(f"Asset Bible: {e['name']} = {len(rels)} still(s) of them from the source video (not an AI lookalike)")
+        elif photo:
+            dst = adir / f"{e['id']}.jpg"; shutil.copyfile(photo["path"], dst)
+            rel = str(dst.relative_to(job)).replace("\\", "/")
+            e["file"] = rel; e["angles"] = {"front": rel}; e["real"] = "photo"
+            try:
+                from . import photos
+                e["credit"] = photos.credit(photo); e["tag"] = photos.short_credit(photo)
+            except Exception: pass
+            log(f"Asset Bible: {e['name']} = an openly licensed photo ({e.get('tag', '')})")
+        else:
+            e.pop("file", None); e.pop("angles", None)
+            log(f"Asset Bible: {e['name']}: not in the source and no licensed photo - no picture (never an AI lookalike)")
+
+
+def about_place(vo, words):
+    """True when the line is ABOUT the place (it happens there: "strikes in Iran", "across Tehran", "Iran's coast"), not
+    merely naming its government as an actor ("Iran has set seven conditions", "Washington's position")."""
+    v = (vo or "").lower()
+    for w in words:
+        w = re.escape(w)
+        for m in re.finditer(r"(?<![a-z0-9])" + w + r"(?![a-z0-9])", v):
+            after = v[m.end():m.end() + 40]
+            if ACTOR_VERB.match(after) or ACTOR_POSS.match(after):
+                continue   # the country/city as a government or a side, not as a place
+            return True
+    return False
+
+
 def match(bible, vo):
-    """-> the entity this line names (characters first, then the one with the most mentions), or None."""
+    """-> the entity this line names (characters first, then the one with the most mentions), or None. A location only
+    when the line is about the place (owner 2026-12-04: every mention of Iran showed the same valley)."""
     best = None
     for e in (bible or {}).get("entities", []):
         k = sum(1 for w in e.get("words", []) if _has(vo or "", w))
         if not k: continue
+        if e.get("kind") == "location" and not about_place(vo, e.get("words", [])): continue
         rank = (e["kind"] == "character", k)
         if best is None or rank > best[0]: best = (rank, e)
     return best[1] if best else None

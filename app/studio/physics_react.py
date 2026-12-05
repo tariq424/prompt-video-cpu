@@ -23,7 +23,7 @@ SCENES = {
     "dominoes": "a row of slabs topples one after another (a chain reaction, a domino effect, one failure toppling the next)",
     "debris": "a rain of pieces drops and bounces, piling up (falling debris, rubble, hail, things raining down, scattering)",
 }
-LOOKS = ("glass", "paper", "blueprint", "clay", "neon", "model")
+LOOKS = ("glass", "paper", "clay", "neon", "model")   # no flat blueprint line-work (owner 2026-12-04)
 TRIGGER = re.compile(
     r"\b(smash(es|ed|ing)?|shatter(s|ed|ing)?|crash(es|ed|ing)?|collaps(e|es|ed|ing)|collid(e|es|ed|ing)|collision|"
     r"topple(s|d)?|toppling|domino(es)?|chain reaction|demolish(es|ed|ing)?|demolition|crumbl(e|es|ed|ing)|cave(s|d)? in|"

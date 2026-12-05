@@ -4,6 +4,39 @@ from pathlib import Path
 from flask import Flask, jsonify, request, send_from_directory, abort
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from studio import config
+
+
+def _roomy_temp(min_free=40 * 2**30):
+    """owner 2026-12-05: "can you not use C: for any of your data like temp files, profiles" - C: filled up with Remotion
+    media copies and headless-Chrome profiles. Temporary files (Remotion, ffmpeg, Chrome) never go to the system drive:
+    config "temp_dir" (default G:/studio_tmp, the big USB SSD), else a _tmp folder next to the jobs; the system temp is
+    kept only if it is already off the system drive and roomy. -> the temp folder used."""
+    import shutil, tempfile
+    cur = tempfile.gettempdir()
+    sysdrive = (os.environ.get("SystemDrive") or "C:").upper()
+    try:
+        if not cur.upper().startswith(sysdrive) and shutil.disk_usage(cur).free >= min_free: return cur
+        cfg = config.load()
+        picks = [Path(cfg["temp_dir"])] if cfg.get("temp_dir") else []
+        picks += [Path(r"G:\studio_tmp"), config.disk_path(cfg["jobs_dir"]).parent / "_tmp"]
+        alt = None
+        for c in picks:
+            try:
+                if str(c).upper().startswith(sysdrive) or not Path(c.anchor).exists(): continue
+                c.mkdir(parents=True, exist_ok=True)
+                if shutil.disk_usage(c).free >= min_free: alt = c; break
+            except Exception:
+                continue
+        if alt is None: return cur
+    except Exception:
+        return cur
+    for k in ("TEMP", "TMP", "TMPDIR"): os.environ[k] = str(alt)
+    tempfile.tempdir = str(alt)
+    print(f"temp files -> {alt} (off the system drive)", flush=True)
+    return str(alt)
+
+
+_roomy_temp()
 from studio.pipeline import Studio, STAGES, stages_for
 from studio.wangp import WanGP
 

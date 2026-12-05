@@ -12,7 +12,8 @@ class RuntimeRecoveryTests(unittest.TestCase):
    error='Could not extract frame (original source = http://localhost:3000/public/media/a.mp4).'
    self.assertTrue(fallback_failed_video(f,root,error,lambda _:None))
    result=json.loads(f.read_text());self.assertEqual(result['beats'][0]['bgs'][0]['decoder'],'browser')
-   self.assertEqual(result['beats'][0]['bgs'][1]['decoder'],'browser')
+   self.assertNotIn('decoder',result['beats'][0]['bgs'][1])   # owner 2026-12-04: only the failing clip switches
+   self.assertEqual(json.loads((root/'video_decoder.json').read_text())['browser'],['media/a.mp4'])
    self.assertTrue(fallback_failed_video(f,root,error,lambda _:None))
    result=json.loads(f.read_text());self.assertEqual(result['beats'][0]['bgs'][0]['g']['kind'],'headline')
    self.assertEqual(result['beats'][0]['bgs'][1]['src'],data['beats'][0]['bgs'][1]['src'])

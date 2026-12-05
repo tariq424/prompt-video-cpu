@@ -27,6 +27,11 @@ def do_charts(job, plan, cfg, log):
     for s in plan["sections"]:
         for v in s["visuals"]:
             why = charts.weak(v.get("chart")) if v["type"] == "chart" and not v.get("keep_chart") else ""
+            if why.startswith("its numbers are made up"):
+                fixed = charts.salvage(v.get("chart"), s.get("vo") or "")
+                if fixed:   # owner 2026-12-05: the points the narration states are drawn; the invented ones go
+                    log(f"  {v['id']}: chart kept with the {len(fixed.get('values') or fixed.get('y') or [])} value(s) the narration states")
+                    v["chart"] = fixed; why = charts.weak(fixed)
             if why:   # owner, 2026-11-19: an empty chart becomes a picture slot (the picture ladder takes it)
                 c = v.get("chart") or {}
                 subj = c.get("title") or c.get("caption") or s.get("title") or ""

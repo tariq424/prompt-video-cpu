@@ -265,7 +265,10 @@ def test_the_source_budget_follows_the_sources_length(tmp_path):
     (tmp_path / "src" / "meta.json").write_text(json.dumps({"duration": 333}), encoding="utf-8")
     assert source_visuals.max_uses({"source_visual_max_uses": "auto", "source_clip_secs": 8}, job=tmp_path) == 10   # a quarter of 5.5 min
     (tmp_path / "src" / "meta.json").write_text(json.dumps({"duration": 3600}), encoding="utf-8")
-    assert source_visuals.max_uses({"source_visual_max_uses": "auto", "source_clip_secs": 8}, job=tmp_path) == 40
+    # a quarter of an hour / 8 s = 112; the ceiling is 120 since 2026-12-04 (40 ran out at 8:00 of the Iran explainer)
+    assert source_visuals.max_uses({"source_visual_max_uses": "auto", "source_clip_secs": 8}, job=tmp_path) == 112
+    (tmp_path / "src" / "meta.json").write_text(json.dumps({"duration": 7098}), encoding="utf-8")
+    assert source_visuals.max_uses({"source_visual_max_uses": "auto", "source_clip_secs": 8}, job=tmp_path) == 120
     assert source_visuals.max_uses({"source_visual_max_uses": 6}, job=tmp_path) == 6
     assert source_visuals.max_uses({"source_visual_max_uses": "auto"}) == 6
 

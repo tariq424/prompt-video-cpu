@@ -134,3 +134,30 @@ def share(clip, feat, n=8):
         fs = faces(img)
         if fs and float(np.dot(fs[0][0], feat)) >= SAME: hits += 1
     return hits / tot if tot else 0.0
+
+
+def snapshots(job, feat, out_dir, base, n=3, scan=40, log=print):
+    """owner 2026-12-04: "since you cannot draw real people it would be better to take a snapshot of him from the clip
+    itself". -> up to n stills (paths) of this person from the source video: frames where they are the largest face, as large
+    and sharp as possible, at least a minute apart (different moments = different angles)."""
+    import cv2
+    from . import render
+    src = render._source_video(job)
+    if not src or not available(): return []
+    hits = []
+    for t, img in _frames(src, scan, start=15.0):
+        fs = faces(img, min_frac=0.12)
+        if fs and float(np.dot(fs[0][0], feat)) >= SAME:
+            sharp = float(cv2.Laplacian(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), cv2.CV_64F).var())
+            hits.append((fs[0][1] * min(1.0, sharp / 120.0), t, img))
+    hits.sort(key=lambda h: -h[0])
+    out, used = [], []
+    Path(out_dir).mkdir(parents=True, exist_ok=True)
+    for score, t, img in hits:
+        if len(out) >= n: break
+        if any(abs(t - u) < 60 for u in used): continue
+        p = Path(out_dir) / f"{base}{'' if not out else '__src' + str(len(out))}.jpg"
+        cv2.imwrite(str(p), img); out.append(p); used.append(t)
+    log(f"  faces: {len(out)} still(s) of this person taken from the source")
+    return out
+

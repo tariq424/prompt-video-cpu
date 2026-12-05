@@ -58,10 +58,10 @@ def test_figurative_line_is_skipped_not_failed():
 
 
 def test_literal_line_gets_scene_look_and_stable_seed():
-    llm = FakeLLM({"physical": True, "scene": "collapse", "look": "blueprint", "why": "a building comes down"})
+    llm = FakeLLM({"physical": True, "scene": "collapse", "look": "clay", "why": "a building comes down"})
     a, _ = physics_react.plan({}, "The old tower collapsed in seconds.", llm=llm)
     b, _ = physics_react.plan({}, "The old tower collapsed in seconds.", llm=llm)
-    assert a == b and a["scene"] == "collapse" and a["look"] == "blueprint" and 1 <= a["seed"] <= 997
+    assert a == b and a["scene"] == "collapse" and a["look"] == "clay" and 1 <= a["seed"] <= 997
 
 
 def test_bad_scene_is_rejected_by_check():

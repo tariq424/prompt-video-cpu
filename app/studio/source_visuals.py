@@ -370,7 +370,7 @@ def _extract(job, req, dest, meta, log):
         with Image.open(dest) as image:
             image.verify()
     else:
-        media.ff("-ss", start, "-i", source, "-t", duration, "-an", "-vf", "fps=30,scale=1280:-2",
+        media.ff("-ss", start, "-i", source, "-t", duration, "-an", "-vf", to30(source) + ",scale='min(1920,iw)':-2",
                  "-c:v", "libx264", "-crf", 20, "-pix_fmt", "yuv420p", dest, timeout=120)
         total = _quick_dur(local) if source == local else float(inspect_video(source).get("duration") or 0)
         start0 = start
@@ -406,8 +406,50 @@ def shot_cuts(path, thr=0.3):
         return []
 
 
+def to30(path):
+    """ffmpeg filter that brings footage to the 30 fps timeline. owner 2026-12-05 ("visible judder when using source clips"):
+    fps=30 on a 24 fps source repeats every 4th frame (the stutter measured in the Iran and AI-reckoning renders); 25 fps
+    repeats every 5th. Such a source gets blended in-between frames (framerate filter: smooth, ~1 s per 6 s clip; full motion
+    interpolation took 27-48 s); 30 and 60 fps sources keep the plain, lossless fps filter."""
+    try:
+        r = subprocess.run([media._bin("ffprobe"), "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=avg_frame_rate",
+                            "-of", "csv=p=0", str(path)], capture_output=True, text=True, timeout=20)
+        n, d = r.stdout.strip().split("/")[:2]; f = float(n) / float(d)
+    except Exception:
+        return "fps=30"
+    if not f or abs(f - 30) < 0.5 or abs(f - 60) < 0.5 or abs(f - 29.97) < 0.05 or abs(f - 59.94) < 0.05: return "fps=30"
+    return "framerate=fps=30"
+
+
+def extend_excerpt(job, clip, need, log=print):
+    """owner 2026-12-05 ("visible judder when using source clips"): a source excerpt shorter than its slot was played slowed
+    (rate 0.89-0.98), which repeats frames. Instead, cut the same moment again from the local source, as long as the slot
+    (bounded by the source's end, the tail kept off a flashing shot). -> the longer clip's path, or None (keep the original)."""
+    try:
+        job, clip = Path(job), Path(clip)
+        local = job / "src" / "source_video.mp4"
+        if not local.is_file(): local = full_path(job)
+        if not local.is_file(): local = job / "src" / "source.mp4"
+        if not local.is_file(): return None
+        ledger = json.loads((clip.parent / "usage.json").read_text(encoding="utf-8"))
+        e = next((x for x in ledger.values() if x.get("asset") == clip.name and x.get("kind") == "clip"), None)
+        if not e: return None
+        total = _quick_dur(local) or 0
+        start = float(e["start"]); d = min(float(need) + 0.2, total - start)
+        if d <= float(e.get("duration") or 0) + 0.3: return None
+        dest = clip.with_name(f"{clip.stem}_x{int(round(d * 10))}.mp4")
+        if not dest.exists():
+            _cut_to(local, start, d, dest)
+            no_flash(local, start, d, dest, total, log)
+        log(f"  {clip.name}: re-cut {d:.1f}s from the source to fill its slot at real speed (no slow motion)")
+        return dest
+    except Exception as error:
+        log(f"  {Path(clip).name}: could not lengthen the excerpt ({str(error)[:100]}); real speed, last frame held")
+        return None
+
+
 def _cut_to(local, s, d, dest):
-    media.ff("-ss", s, "-i", local, "-t", d, "-an", "-vf", "fps=30,scale=1280:-2", "-c:v", "libx264", "-crf", 20, "-pix_fmt", "yuv420p", dest, timeout=120)
+    media.ff("-ss", s, "-i", local, "-t", d, "-an", "-vf", to30(local) + ",scale='min(1920,iw)':-2", "-c:v", "libx264", "-crf", 20, "-pix_fmt", "yuv420p", dest, timeout=120)
 
 
 def no_flash(local, start, duration, dest, total, log):
@@ -453,7 +495,7 @@ def _best_framed(local, start, duration, dest, total, req, log):
         for d in SHIFTS:
             s2 = start + d
             if s2 < 0 or s2 + min(duration, 2.0) > total: continue
-            media.ff("-ss", s2, "-i", local, "-t", min(duration, total - s2), "-an", "-vf", "fps=30,scale=1280:-2",
+            media.ff("-ss", s2, "-i", local, "-t", min(duration, total - s2), "-an", "-vf", to30(local) + ",scale='min(1920,iw)':-2",
                      "-c:v", "libx264", "-crf", 20, "-pix_fmt", "yuv420p", tmp, timeout=120)
             sc = reframe.framing(tmp)
             if sc > best[0]:
@@ -509,8 +551,10 @@ def max_uses(cfg, key="source_visual_max_uses", default=6, job=None):
         except (OSError, ValueError, TypeError):
             dur = 0.0
         share = float(cfg.get("source_share", 0.25))
-        return max(6, min(40, int(dur * share / clip_secs(cfg)))) if dur else 6
-    try: return max(0, min(40, int(raw)))
+        # owner 2026-12-04: the ceiling of 40 ran out at 8:00 of the Iran explainer and every later beat lost its source clip
+        top = int(cfg.get("source_visual_ceiling", 120))
+        return max(6, min(top, int(dur * share / clip_secs(cfg)))) if dur else 6
+    try: return max(0, min(int(cfg.get("source_visual_ceiling", 120)), int(raw)))
     except (TypeError, ValueError): return default
 
 
@@ -749,7 +793,7 @@ def _best_own_frame(local, start, duration, dest, total, req, log):
                 if sc > best_s: best_s, best_t = sc, t
             except Exception: pass
     if abs(best_t - start) >= 0.4:
-        media.ff("-ss", best_t, "-i", local, "-t", duration, "-an", "-vf", "fps=30,scale=1280:-2", "-c:v", "libx264", "-crf", "20", "-pix_fmt", "yuv420p", dest, timeout=120)
+        media.ff("-ss", best_t, "-i", local, "-t", duration, "-an", "-vf", to30(local) + ",scale='min(1920,iw)':-2", "-c:v", "libx264", "-crf", "20", "-pix_fmt", "yuv420p", dest, timeout=120)
         log(f"  own_footage frame-score: nudged {start:.1f}s -> {best_t:.1f}s (score={best_s:.2f})")
     return best_t
 def make_many(cfg, job, sd, beat, log, count=3, used_starts=None):

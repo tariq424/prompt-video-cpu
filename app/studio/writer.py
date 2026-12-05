@@ -98,7 +98,7 @@ Chart specs (object in "chart"), one of:
  {{"kind":"cards","title":"...","items":[{{"head":"...","body":"..."}}]}}  (2-4 items)
  {{"kind":"timeline","title":"...","events":[{{"label":"...","when":"2027"}}]}}  (2-6 events)
  {{"kind":"quote","text":"short paraphrased key claim","who":"speaker name"}}
-Chart numbers must come from the points; if a chart shows an illustrative shape, put "Illustrative" in its note. Keep chart text short.
+Chart numbers must come from the points AND be said in that section's narration (a chart shows what the viewer hears); never pad a chart with invented in-between values or years. Without at least two real, stated numbers, use a "cards" or "compare" chart instead of a bar or line chart. Keep chart text short.
 
 COVERAGE: if you have used every point above and more words would only be padding or repetition, stop short of the word count
 and set "covered": true. Otherwise write the full word count and set "covered": false. Never pad.
