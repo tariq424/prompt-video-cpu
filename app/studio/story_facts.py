@@ -193,6 +193,19 @@ def with_facts(cfg, job, log=print):
     return dict(cfg, story_facts=s) if s else cfg
 
 
+# owner 2026-12-06: no overhead shots and no camera going round people, unlike the Video factory's "The Visitor". The factory's
+# prompt guideline (DeepSeek + the owner's Google Doc): start with the named place or subject, concrete
+# things, light and time of day, the camera framing written in, then "photorealistic". The framing is chosen by what the line is
+# about and never repeats on neighbouring beats.
+ANGLES = {
+    "aerial": "aerial view from high above - places, cities, scale, crowds, journeys",
+    "overhead": "straight-down overhead shot - a table, a desk of papers, a square, a car park, a pattern of things",
+    "low": "low angle looking up - institutions, buildings, power, authority, monuments",
+    "wide": "wide establishing shot at eye level - a setting and what happens in it",
+    "eye": "eye-level medium shot - people at work or talking (from behind, side-on or at a distance)",
+    "close": "close-up detail - an object, a document, hands, a screen, a mechanism",
+    "tracking": "tracking or dolly shot alongside a moving subject - vehicles, people walking, a production line",
+}
 SHOT = """Write the prompt for ONE photorealistic picture that plays under this line of a news video.
 Line: "{vo}"
 Story facts (the picture must obey them): {facts}
@@ -208,29 +221,53 @@ Rules:
   "looks like": skin tone, hair, age, build, dress - write those details into the prompt in full); vehicles are the exact
   model and livery named.
 - Nothing listed under "Never show". No text, letters, logos, flags or brand names in the picture.
-- 40 to 70 words: subject, setting, light, camera angle.
-Reply with JSON only: {{"prompt": "..."}}"""
+- Choose the camera framing that suits the line best, one of:
+{angles}
+  {avoid}Write the framing into the prompt in plain words.
+- Order: start with the named place or subject; then the concrete things in view; the light and time of day; the camera
+  framing; the mood; end with "photorealistic". 40 to 70 words.
+Reply with JSON only: {{"prompt": "...", "angle": "<one of: {names}>"}}"""
 _SHOTS = {}
+_LAST = {"angle": None}   # the framing of the previous beat's shot (beats are written in order)
 
 
-def shot_prompt(cfg, vo, log=print):
+def shot_prompt(cfg, vo, log=print, avoid=None):
     """owner 2026-11-30: "Narrative to prompt translation needs better context ... keep the narration but make better prompts
     for accurate media". The raw narration (cut mid-sentence) was pasted into the image prompt; the picture service guessed.
-    -> a written shot description from the line and the story facts, or "" (the caller then uses the line itself)."""
+    -> a written shot description from the line and the story facts, or "" (the caller then uses the line itself).
+    avoid: a framing not to use (default: the previous shot's), so neighbouring beats never share one (owner 2026-12-06)."""
     facts = (cfg or {}).get("story_facts") or ""
     vo = " ".join(str(vo or "").split())[:900]
     if not facts or not vo or not (cfg or {}).get("shot_prompts_on", True):
         return ""
-    key = (vo, facts[:300])
+    avoid = avoid if avoid is not None else _LAST["angle"]
+    key = (vo, facts[:300], avoid)
     if key not in _SHOTS:
+        _SHOTS[key] = ("", None)
         try:
             from .llm import LLM
+            ask = SHOT.format(vo=vo.replace('"', "'"), facts=facts[:1200], names=", ".join(ANGLES),
+                              angles="\n".join(f"  {k}: {v}" for k, v in ANGLES.items()),
+                              avoid=f"Not {avoid}: the picture before this one was {avoid}. " if avoid in ANGLES else "")
             with LLM(cfg, log, lambda: False) as llm:
-                j = llm.chat_json("You write precise prompts for a photo generator. Reply with JSON only.",
-                                  SHOT.format(vo=vo.replace('"', "'"), facts=facts[:1200]), max_tokens=300)
-            p = " ".join(str(j.get("prompt") or "").split())
-            _SHOTS[key] = p if len(p.split()) >= 12 else ""
+                for _ in range(2):
+                    j = llm.chat_json("You write precise prompts for a photo generator. Reply with JSON only.", ask, max_tokens=350)
+                    p = " ".join(str(j.get("prompt") or "").split())
+                    ang = str(j.get("angle") or "").strip().lower()
+                    if ang != avoid or avoid not in ANGLES: break
+                    ask += f"\nYour last answer used {avoid} again. Choose a DIFFERENT framing."
+                if ang == avoid and avoid in ANGLES:
+                    log(f"  shot prompt: framing {ang} repeats the previous beat's")
+            _SHOTS[key] = (p, ang if ang in ANGLES else None) if len(p.split()) >= 12 else ("", None)
         except Exception as e:
             log(f"  shot prompt: not written ({str(e)[:80]}); the line itself is used")
-            _SHOTS[key] = ""
-    return _SHOTS[key]
+    p, ang = _SHOTS[key]
+    if p: _LAST["angle"] = ang
+    return p
+
+
+def shot_angle(prompt):
+    """The framing a written shot uses (for the Flow batch's Veo choice), or None."""
+    for k, v in _SHOTS.items():
+        if v[0] and v[0] == prompt: return v[1]
+    return None

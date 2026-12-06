@@ -20,11 +20,13 @@ class RuntimeRecoveryTests(unittest.TestCase):
    self.assertFalse(fallback_failed_video(f,root,error,lambda _:None))
  def test_decoder_choice_survives_rebuild(self):
   with tempfile.TemporaryDirectory() as d:
-   root=Path(d);(root/'video_decoder.json').write_text('{"decoder":"browser"}')
-   data={'beats':[{'id':'b','bgs':[{'type':'video','src':'a.mp4','from':0}]}]}
+   # per clip (owner 2026-12-04); an old run's global {"decoder":"browser"} no longer moves every clip (2026-12-06 jitter)
+   root=Path(d);(root/'video_decoder.json').write_text('{"decoder":"browser","browser":["a.mp4"]}')
+   data={'beats':[{'id':'b','bgs':[{'type':'video','src':'a.mp4','from':0},{'type':'video','src':'b.mp4','from':4,'decoder':'browser'}]}]}
    with patch('studio.render_media.inspect_video',return_value={'duration':8,'fps':30,'frames':240}):
     sanitize_timeline(data,root,lambda _:None)
    self.assertEqual(data['beats'][0]['bgs'][0]['decoder'],'browser')
+   self.assertNotIn('decoder',data['beats'][0]['bgs'][1])
  def test_encoded_timeout_and_unrelated_errors(self):
   with tempfile.TemporaryDirectory() as d:
    root=Path(d);f=root/'teaser.json'

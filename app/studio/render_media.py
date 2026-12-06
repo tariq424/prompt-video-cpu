@@ -58,17 +58,19 @@ def sanitize_timeline(data, public_dir, log, stop=lambda: False):
     checked = {}
     try:
         dec = json.loads((root / "video_decoder.json").read_text(encoding="utf-8"))
-        use_browser = dec.get("decoder") == "browser"            # an older run's "every clip" switch
-        browser_srcs = set(dec.get("browser") or [])             # owner 2026-12-04: only the clips that failed
+        # 2026-12-06: an older run's "every clip" switch ({"decoder": "browser"}) is no longer obeyed - it put the whole AI
+        # reckoning Short on Chrome's seek-per-frame decoder (jitter). Only the clips that failed keep it (owner 2026-12-04).
+        browser_srcs = set(dec.get("browser") or [])
     except (OSError, ValueError, AttributeError):
-        use_browser, browser_srcs = False, set()
+        browser_srcs = set()
     for beat in data['beats']:
         for index, bg in enumerate(beat.get('bgs', [])):
             if stop():
                 raise RuntimeError('cancelled')
             if bg.get('type') != 'video':
                 continue
-            if use_browser or bg.get('src') in browser_srcs: bg['decoder'] = 'browser'
+            if bg.get('src') in browser_srcs: bg['decoder'] = 'browser'
+            elif bg.get('decoder') == 'browser': bg.pop('decoder')
             try:
                 path = (root / bg['src']).resolve()
                 if not path.is_relative_to(root):

@@ -644,8 +644,11 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
         # test 2026-12-02: the words alone gave Flow's Eisman curly hair and a heavier build than the bible's. The scenes now
         # go into the bible's own Flow project and name its picture as the ingredient (the factory's REF sheets do the same)
         project, labels = asset_bible.flow_refs(job, bible)
-        scenes = [{"id": v["id"], "prompt": asset_bible.with_look(bible, vo, story_facts.shot_prompt(cfg, vo, log) or v.get("prompt") or vo),
-                   "narration": vo, "refs": asset_bible.refs_for(bible, vo, labels)} for v, vo, _a, rest, _c in pending
+        def _scene(v, vo):   # owner 2026-12-06: the written shot names its framing (aerial / overhead / low ...): Veo picks by it
+            shot = story_facts.shot_prompt(cfg, vo, log)
+            return {"id": v["id"], "prompt": asset_bible.with_look(bible, vo, shot or v.get("prompt") or vo), "narration": vo,
+                    "refs": asset_bible.refs_for(bible, vo, labels), "angle": story_facts.shot_angle(shot) if shot else None}
+        scenes = [_scene(v, vo) for v, vo, _a, rest, _c in pending
                   if v["id"] not in planned or "flow_batch" in rest]   # roadmap: only the beats whose plan uses Flow
         if cfg.get("flow_no_source_people", True) and not source_visuals.own(job):
             # owner 2026-12-04 (Katt explainer: all 18 Flow pictures were AI drawings of Katt and Bartlett): a picture that would
@@ -719,6 +722,12 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                     pic = flow_pics.get(bid)
                     if not pic:
                         return "skipped", "no Flow batch picture for this beat", None
+                    clip = flow_batch.clip_for(pic)   # owner 2026-12-06: a Veo orbit / rise, its poster frame checked first
+                    if clip:
+                        r = rung_walk._fire_picture(ctx, "flow_batch", clip, pic, "Flow Veo clip (camera move)")
+                        if r[0] == "fired":
+                            return r
+                        log(f"  {bid}: the Veo clip failed its check ({str(r[1])[:80]}); the poster frame as a still")
                     return rung_walk.picture_attempt(ctx, pic, "Flow batch picture")
                 return attempt(name)
             first = (["asset_bible"] if bible.get("entities") else []) + ["flow_batch"]

@@ -1,22 +1,25 @@
 """Google Flow in ONE batch per video, for the beats nothing cheaper covered (owner, 2026-11-30).
 
-The Video factory has sent whole batches to Flow as one Agent message since 2026-11-22 (topic renders 22, 23, 24 Nov:
-3-5 pictures each, no refusal). Video Studio now does the same, sparingly: after the cheap pass (source, the STAGE rung
-for figures, stock), the beats still without a picture go to Flow together, once, and the second pass offers each its
-Flow picture before the AI picture rungs. Per-prompt Flow use stays off (flow_on false): that is what got flagged.
+After the cheap pass (source, the STAGE rung for figures, stock), the beats still without a picture go to Flow together,
+once, and the second pass offers each its Flow picture before the AI picture rungs. Per-prompt Flow use stays off (flow_on
+false): that is what got flagged.
 
-The batch runs scripts/flow_batch_driver.py in a subprocess with the factory's own Flow code, browser profile and
-Flow-browser interlock (one driver at a time, the factory included). If Flow ever answers with a rate-limit or
-unusual-activity notice, the rung switches itself off for good (flow_batch_off.json beside the jobs folder) and says so.
+The batch runs scripts/flow_batch_driver.py in a subprocess on Video Studio's OWN Flow code (owner 2026-12-06: nothing here
+imports the Video factory): studio.flow_web (its own Chrome profile, sign-in check, one driver at a time) and
+studio.flow_prompts (sanitizer, Veo rows, Veo ledger). If Flow ever answers with a rate-limit or unusual-activity notice,
+the rung switches itself off for good (flow_batch_off.json beside the jobs folder) and says so.
 
 Settings: flow_batch_on (true), flow_batch_min (3 beats, else not worth a batch), flow_batch_max (20 per video),
-flow_batch_wait_min (30), flow_factory_dir (F:\\code\\video-flow), flow_batch_python ("python").
+flow_batch_wait_min (15), flow_batch_python ("python"), flow_profile_dir (<repo>/profiles/flow, signed in once with
+scripts/flow_signin.py), flow_cdp_port (9232), flow_batch_veo_on (true), flow_batch_veo_max (2), veo_daily (3).
 """
 import json
 import shutil
 import subprocess
 import time
 from pathlib import Path
+
+from . import flow_prompts
 
 ROOT = Path(__file__).resolve().parents[2]
 DRIVER = ROOT / "scripts" / "flow_batch_driver.py"
@@ -37,8 +40,8 @@ def enabled(cfg):
         except (OSError, ValueError):
             why = ""
         return False, f"the Flow batch switched itself off ({why[:120]})"
-    if not (Path(cfg.get("flow_factory_dir") or r"F:\code\video-flow") / "topic_video.py").is_file():
-        return False, "the Video factory's Flow code is not on this PC"
+    if not (Path(cfg.get("flow_profile_dir") or ROOT / "profiles" / "flow") / "Default").is_dir():
+        return False, "Video Studio's Flow profile is not signed in yet (python scripts/flow_signin.py)"
     return True, ""
 
 
@@ -76,13 +79,18 @@ def run(cfg, job, beats, log, stop=lambda: False, sub="flow_batch", project=None
     batch = {"title": Path(job).name, "beats": beats, "context": (cfg.get("story_facts") or "")[:1200],
              "first_wait_min": float(cfg.get("flow_batch_first_wait_min", 5)),
              "stall_min": float(cfg.get("flow_batch_stall_min", 3))}
+    veo = veo_pick(cfg, beats)
+    if veo:
+        batch.update(veo=veo, veo_max=int(cfg.get("flow_batch_veo_max", 2)), veo_daily=int(cfg.get("veo_daily", 3)),
+                     jobs_dir=str(cfg.get("jobs_dir") or Path(job).parent))
+        log(f"Flow batch: Veo clip candidates (camera orbit / rise, while today's allowance lasts): {', '.join(veo)}")
     if project and any(b.get("refs") for b in beats):
         batch.update(project=project, first_n=int(first_n))
         log(f"Flow batch: in the Asset Bible's Flow project, {sum(1 for b in beats if b.get('refs'))} scene(s) using its pictures")
     (wd / "batch.json").write_text(json.dumps(batch, indent=1, ensure_ascii=False), encoding="utf-8")
     wait = float(cfg.get("flow_batch_wait_min", 15))   # Flydubai redo: 16 of 20 in 7 min; nothing more came after that
     cmd = [cfg.get("flow_batch_python") or "python", "-u", str(DRIVER), str(wd / "batch.json"), str(wd),
-           "--factory", str(cfg.get("flow_factory_dir") or r"F:\code\video-flow"), "--wait-min", f"{wait:g}"]
+           "--wait-min", f"{wait:g}"]
     log(f"Flow batch: {len(beats)} beat(s) in one Flow message (waiting up to {wait:g} min for the pictures)")
     t0 = time.time()
     try:
@@ -124,6 +132,15 @@ def run(cfg, job, beats, log, stop=lambda: False, sub="flow_batch", project=None
         if placed: log(f"Flow batch: {len(placed)} untitled picture(s) placed by what they show")
     log(f"Flow batch: {len(got)} of {len(beats)} picture(s) back in {(time.time() - t0) / 60:.0f} min")
     return got
+
+
+veo_pick = flow_prompts.veo_pick   # (kept here for callers)
+
+
+def clip_for(pic):
+    """The Veo clip Flow made for a beat (beside its poster frame), or None."""
+    c = Path(pic).with_suffix(".mp4") if pic else None
+    return c if c is not None and c.is_file() and c.stat().st_size > 10000 else None
 
 
 STOP = set("a an the and or of to in on at for with from by is are was were be this that it its as into over under about "

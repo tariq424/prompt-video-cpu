@@ -21,8 +21,8 @@ sys.exit(3 if mode == "flag" else 0)
 
 
 def _cfg(tmp_path):
-    fac = tmp_path / "factory"; fac.mkdir(exist_ok=True); (fac / "topic_video.py").write_text("")
-    return {"jobs_dir": str(tmp_path / "jobs"), "flow_factory_dir": str(fac), "flow_batch_python": sys.executable}
+    prof = tmp_path / "profile"; (prof / "Default").mkdir(parents=True, exist_ok=True)   # Video Studio's own signed-in profile
+    return {"jobs_dir": str(tmp_path / "jobs"), "flow_profile_dir": str(prof), "flow_batch_python": sys.executable}
 
 
 def _beats(n=3):
@@ -110,23 +110,25 @@ def test_the_roadmap_is_followed_assets_first_then_one_flow_batch(tmp_path, monk
     assert (tmp_path / "build" / "roadmap.md").is_file()
 
 
-def test_flow_pictures_are_rematched_when_flow_drops_the_scene_titles():
-    """Flydubai redo 2026-11-30: 16 pictures, no "S03" titles, the factory's matcher got no JSON -> 0 saved."""
-    import importlib.util, json as _json, re as _re
+def test_flow_pictures_are_rematched_when_flow_drops_the_scene_titles(monkeypatch):
+    """Flydubai redo 2026-11-30: 16 pictures, no "S03" titles, the matcher got no JSON -> 0 saved. Now Video Studio's own
+    LLM matches them (2026-12-06: no Video factory code), retried once; a made-up item is ignored."""
+    import importlib.util
     spec = importlib.util.spec_from_file_location("fbd", str(Path(__file__).resolve().parents[1] / "scripts" / "flow_batch_driver.py"))
     fbd = importlib.util.module_from_spec(spec); spec.loader.exec_module(fbd)
-    class TV:
-        replies = ["Sure! Here you go", '{"s1_0": "T1", "s1_1": "T0", "s1_2": "T9"}']
-        @staticmethod
-        def ask(prompt, system=None, max_tokens=0): return TV.replies.pop(0)
-        @staticmethod
-        def _json_of(t):
-            a, b = t.find("{"), t.rfind("}")
-            if a < 0: raise ValueError("no JSON object in the reply")
-            return _json.loads(t[a:b + 1])
-        @staticmethod
-        def log(m): pass
-    rows = [{"asset": "s1_0", "prompt": "flydubai 737 at Tabuk"}, {"asset": "s1_1", "prompt": "two pilots"}, {"asset": "s1_2", "prompt": "map"}]
+    replies = [ValueError("no JSON object in the reply"), {"s1_0": "T1", "s1_1": "T0", "s1_2": "T9"}]
+    class FakeLLM:
+        def __init__(self, *a): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def chat_json(self, *a, **k):
+            r = replies.pop(0)
+            if isinstance(r, Exception): raise r
+            return r
+    import studio.llm as L
+    monkeypatch.setattr(L, "LLM", FakeLLM)
+    rows = [{"asset": "s1_0", "mode": "still", "prompt": "flydubai 737 at Tabuk"}, {"asset": "s1_1", "mode": "still", "prompt": "two pilots"},
+            {"asset": "s1_2", "mode": "still", "prompt": "map"}]
     tiles = [{"key": "a", "label": "Pilots on the flight deck"}, {"key": "b", "label": "Jet on desert tarmac"}]
-    got = fbd._rematch(TV, rows, tiles)
+    got = fbd._rematch(rows, tiles, {})
     assert got == {"s1_0": tiles[1], "s1_1": tiles[0]}   # a made-up T9 is ignored

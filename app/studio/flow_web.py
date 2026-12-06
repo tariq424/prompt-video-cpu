@@ -1,0 +1,377 @@
+"""Video Studio's own Google Flow browser code (owner 2026-12-06: "nothing in this project should be importing from video
+factory. this is a self contained project. we need our own code in our own repository").
+
+Used by scripts/flow_batch_driver.py (a subprocess), so it imports nothing heavy at module level. Pieces:
+  open_browser(cfg)      a real Chrome on Video Studio's OWN profile (flow_profile_dir, default <repo>/profiles/flow) with a
+                         CDP port (flow_cdp_port, default 9232); attaches when it is already running. One driver at a time:
+                         a lock file beside the profile.
+  signed_in(page)        Flow's editor or the Google account avatar is on the page; a sign-in host is not.
+  new_project / open_project / send (ONE Agent message) / tiles / video_src / approve / download
+  check_session(page, our_text)   raises Flagged on a rate-limit or unusual-activity notice (about the session, not the
+                         prompt); returns a quoted refusal for a prompt refusal.
+  match(rows, tiles)     "S03 ..." titles -> scenes (the leftovers are matched by the driver with Video Studio's own LLM).
+The profile must be signed in to Google Flow once by the owner: python scripts/flow_signin.py."""
+import base64
+import json
+import os
+import re
+import subprocess
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+FLOW_HOME = "https://flow.google.com/"
+SIGNIN_HOSTS = ("accounts.google.com/signin", "accounts.google.com/servicelogin", "accounts.google.com/v3/signin",
+                "flow.google.com/about")
+FLAG_WORDS = ("unusual activity", "suspicious activity", "rate limit", "too many requests",
+              "browser extensions that modify the page")
+REFUSAL_WORDS = ("violates", "violation", "content policy", "couldn't generate", "could not generate", "unable to generate",
+                 "wasn't created", "was not created", "try a different prompt")
+SEND_BUTTONS = ("button[aria-label='Start generation']", "button[aria-label*='Send' i]", "button[aria-label*='Submit' i]",
+                "button:has(i:text('arrow_forward'))", "button[type='submit']")
+
+SCENE_PREAMBLE = """Make exactly ONE separate image for each scene below, in order.
+- When a scene names a reference image in this project, use that image as an ingredient so the person, place or object
+  looks the same.
+- Every scene is its own photorealistic, cinematic 16:9 shot with the camera framing it describes. NARRATION lines are
+  context only, never words in the picture. No text, captions, letters, logos, watermarks, collages or grids.
+- Use Nano Banana for the still images. Save each as a separate project asset.
+- Title each item with its scene label first, exactly as given, e.g. "S03 harbour at dawn".
+- When done, list each scene with done or failed."""
+
+
+class Blocker(Exception):
+    """A step cannot run now, with the reason (signed out, busy, the page changed)."""
+
+
+class Flagged(Blocker):
+    """Google flagged the browser session (unusual activity, rate limit): not a prompt refusal. Stop, never retry."""
+
+
+def log(msg):
+    print(msg, flush=True)
+
+
+def profile_dir(cfg):
+    return Path((cfg or {}).get("flow_profile_dir") or ROOT / "profiles" / "flow")
+
+
+def cdp_port(cfg):
+    return int((cfg or {}).get("flow_cdp_port") or 9232)
+
+
+# ------------------------------------------------------------------ one driver at a time
+def _pid_alive(pid):
+    try:
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {int(pid)}", "/NH"], capture_output=True, text=True, timeout=20).stdout
+        return str(int(pid)) in out
+    except Exception:
+        return True   # unsure: treat as alive (never two drivers)
+
+
+class Lock:
+    """A lock file beside the profile: {pid, what, since}. A lock whose process is gone is taken over."""
+    def __init__(self, cfg):
+        self.f = profile_dir(cfg).with_name(profile_dir(cfg).name + ".lock"); self.held = False
+
+    def acquire(self, what, wait_s=900):
+        self.f.parent.mkdir(parents=True, exist_ok=True)
+        t0 = time.time()
+        while True:
+            try:
+                fd = os.open(str(self.f), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.write(fd, json.dumps({"pid": os.getpid(), "what": what, "since": time.strftime("%H:%M:%S")}).encode())
+                os.close(fd); self.held = True; return True
+            except FileExistsError:
+                try: cur = json.loads(self.f.read_text(encoding="utf-8"))
+                except (OSError, ValueError): cur = {}
+                if cur.get("pid") and not _pid_alive(cur["pid"]):
+                    self.f.unlink(missing_ok=True); continue
+                if time.time() - t0 > wait_s:
+                    raise Blocker(f"the Flow browser is busy ({cur.get('what', '?')} since {cur.get('since', '?')})")
+                time.sleep(15)
+
+    def release(self):
+        if self.held: self.f.unlink(missing_ok=True); self.held = False
+
+
+# ------------------------------------------------------------------ browser
+def _chrome():
+    import shutil
+    for p in (r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+              r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+              str(Path.home() / "AppData" / "Local" / "Google" / "Chrome" / "Application" / "chrome.exe")):
+        if Path(p).is_file(): return p
+    return shutil.which("chrome") or shutil.which("chrome.exe")
+
+
+def _cdp_up(port, timeout=2):
+    import urllib.request
+    try:
+        urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=timeout).read(); return True
+    except Exception:
+        return False
+
+
+def _clean_exit(profile):
+    """A crashed last exit shows a 'Restore pages?' bubble over Flow: mark it clean (only while Chrome is not running)."""
+    p = Path(profile) / "Default" / "Preferences"
+    try:
+        raw = p.read_text(encoding="utf-8", errors="ignore")
+        fixed = re.sub(r'("exit_type"\s*:\s*)"Crashed"', r'\1"Normal"', raw)
+        fixed = re.sub(r'("exited_cleanly"\s*:\s*)false', r"\1true", fixed)
+        if fixed != raw: p.write_text(fixed, encoding="utf-8")
+    except OSError:
+        pass
+
+
+def open_browser(cfg, onscreen=False):
+    """-> (pw, ctx, page) on Video Studio's own Chrome profile. Raises Blocker."""
+    from playwright.sync_api import sync_playwright
+    port, prof = cdp_port(cfg), profile_dir(cfg)
+    if not _cdp_up(port):
+        chrome = _chrome()
+        if not chrome: raise Blocker("Google Chrome is not installed")
+        prof.mkdir(parents=True, exist_ok=True); _clean_exit(prof)
+        args = [f"--user-data-dir={prof}", f"--remote-debugging-port={port}", "--lang=en-US", "--no-first-run",
+                "--no-default-browser-check", "--hide-crash-restore-bubble", "--disable-sync",
+                "--disable-blink-features=AutomationControlled",
+                f"--window-position={80 if onscreen else -32000},80", "--window-size=1440,1000", "about:blank"]
+        subprocess.Popen([chrome] + args, creationflags=getattr(subprocess, "DETACHED_PROCESS", 0))
+        t0 = time.time()
+        while not _cdp_up(port, 1) and time.time() - t0 < 30: time.sleep(0.5)
+        if not _cdp_up(port): raise Blocker(f"Chrome did not open its debug port {port} within 30 s")
+    pw = sync_playwright().start()
+    b = pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
+    ctx = b.contexts[0] if b.contexts else b.new_context()
+    page = ctx.pages[0] if ctx.pages else ctx.new_page()
+    page.set_default_timeout(20000)
+    return pw, ctx, page
+
+
+def close_browser(pw, ctx):
+    try:
+        if ctx is not None: ctx.browser.new_browser_cdp_session().send("Browser.close")   # leave nothing on screen
+    except Exception:
+        pass
+    try:
+        if pw is not None: pw.stop()
+    except Exception:
+        pass
+
+
+def goto(page, url):
+    for i in range(2):
+        try:
+            page.goto(url, wait_until="domcontentloaded", timeout=30000); return
+        except Exception as e:
+            if i: raise Blocker(f"{url} did not load ({str(e).splitlines()[0][:100]})")
+
+
+def _seen(page, sel, ms=1200):
+    try: return page.locator(sel).first.is_visible(timeout=ms)
+    except Exception: return False
+
+
+def signed_in(page):
+    """-> (True/False/None, why). None: cannot tell (a CAPTCHA, a changed page)."""
+    url = page.url.lower()
+    if any(h in url for h in SIGNIN_HOSTS): return False, f"sign-in page ({page.url[:80]})"
+    if _seen(page, "button:has-text('New project')") or _seen(page, "[contenteditable='true']"): return True, "Flow editor"
+    if _seen(page, "img[alt*='Google Account']") or _seen(page, "a[aria-label*='Google Account']"): return True, "account avatar"
+    if _seen(page, "button:has-text('Sign in')") or _seen(page, "a:has-text('Sign in')"): return False, "a Sign in button"
+    return None, "no sign of the editor"
+
+
+def gate(page, wait_s=0):
+    """Raise Blocker unless Flow is signed in (waiting up to wait_s for the owner, e.g. a CAPTCHA)."""
+    page.wait_for_timeout(5000)
+    t0 = time.time()
+    while True:
+        ok, why = signed_in(page)
+        if ok: return
+        if ok is False and not wait_s:
+            raise Blocker("Video Studio's Flow profile is signed out - run scripts/flow_signin.py once and sign in")
+        if time.time() - t0 >= wait_s:
+            raise Blocker(f"Flow sign-in not confirmed ({why})")
+        page.wait_for_timeout(5000)
+
+
+def close_popups(page):
+    """'What's new' windows and promos over the editor."""
+    for _ in range(3):
+        hit = False
+        for fr in page.frames:
+            for sel in ("button:has-text('Get started')", "button:has-text('Got it')", "button:has-text('Maybe later')",
+                        "button:has-text('Not now')", "[role='dialog'] button[aria-label*='close' i]"):
+                try:
+                    b = fr.locator(sel).first
+                    if b.is_visible(timeout=400): b.click(timeout=3000); hit = True; page.wait_for_timeout(1200); break
+                except Exception:
+                    continue
+            if hit: break
+        if not hit: return
+
+
+def new_project(page):
+    goto(page, FLOW_HOME); page.wait_for_timeout(6000)
+    b = page.get_by_role("button", name=re.compile("create with (google )?flow", re.I)).first
+    if b.count():
+        b.click(); page.wait_for_timeout(6000)
+    gate(page); close_popups(page)
+    np_ = page.get_by_role("button", name=re.compile("new project", re.I)).first
+    if not np_.count(): raise Blocker("no 'New project' button on Flow's home page")
+    np_.click(); page.wait_for_timeout(9000)
+    if "/project/" not in page.url: raise Blocker(f"New project did not open a project (at {page.url[:100]})")
+    close_popups(page)
+    return page.url
+
+
+def open_project(page, url):
+    """-> the project URL, or None when it did not open (the caller starts a new project)."""
+    try:
+        goto(page, url); page.wait_for_timeout(6000); gate(page); close_popups(page)
+        return page.url if "/project/" in page.url else None
+    except Flagged:
+        raise
+    except Blocker as e:
+        if "signed out" in str(e): raise
+        return None
+
+
+def _agent_box(page):
+    tog = page.get_by_role("button", name=re.compile(r"^flow agent$", re.I)).first
+    try:
+        if tog.count() and tog.get_attribute("aria-pressed") != "true": tog.click(); page.wait_for_timeout(3000)
+    except Exception:
+        pass
+    boxes = page.locator("textarea, [contenteditable='true'], [role='textbox']").filter(visible=True)
+    best, best_x = None, -1
+    for i in range(boxes.count()):
+        b = boxes.nth(i)
+        try:
+            if re.search("describe your goal", b.get_attribute("aria-label") or "", re.I): return b
+            x = b.bounding_box()["x"]
+            if x > best_x: best, best_x = b, x   # the Agent panel is the right-most box
+        except Exception:
+            continue
+    if best is None: raise Blocker("Flow's Agent message box was not found")
+    return best
+
+
+def _box_text(box):
+    try: return box.input_value()
+    except Exception:
+        try: return box.inner_text()
+        except Exception: return ""
+
+
+def send(page, text):
+    """The whole batch as ONE Agent message (pasted in one insert, never typed prompt by prompt)."""
+    box = _agent_box(page); box.click()
+    page.keyboard.insert_text(text); page.wait_for_timeout(1200)
+    page.keyboard.press("Enter"); page.wait_for_timeout(3000)
+    for _ in range(6):   # the send arrow can ignore Enter while the Agent is still writing its welcome
+        if len(_box_text(box).strip()) < 40: return
+        for sel in SEND_BUTTONS:
+            try:
+                b = page.locator(sel).last
+                if b.is_visible(timeout=600) and b.is_enabled(): b.click(timeout=4000); break
+            except Exception:
+                continue
+        page.wait_for_timeout(2500)
+    if len(_box_text(box).strip()) >= 40: raise Blocker("the batch was typed into Flow but not sent")
+
+
+def tiles(page):
+    """Every media tile of the project: [{key (its image src), label, video}]."""
+    return page.evaluate("""() => [...document.querySelectorAll('flow-grid-tile-container')].map(t => {
+        const im = t.querySelector('img'), v = t.querySelector('video');
+        return {key: im ? (im.currentSrc || im.src) : (v ? (v.currentSrc || v.src || v.poster) : ''),
+                label: t.getAttribute('aria-label') || '', video: !!v || !!(im && /video/i.test(im.alt || ''))};
+    }).filter(x => x.key)""")
+
+
+def video_src(page, key):
+    """A Veo tile shows a poster; its clip URL is on the <video> that appears when the tile is hovered."""
+    tile = page.locator("flow-grid-tile-container").filter(has=page.locator(f"img[src='{key}']")).first
+    try:
+        tile.hover(); page.wait_for_timeout(1500)
+        return tile.evaluate("t => { const v = t.querySelector('video'); return v ? (v.currentSrc || v.src) : '' }") or None
+    except Exception:
+        return None
+
+
+def approve(page):
+    """Flow quotes credits for Veo clips: its plain 'Approve' once, never 'Always approve'. -> True when pressed."""
+    for b in page.get_by_role("button", name=re.compile(r"^approve$", re.I)).all():
+        try:
+            if b.is_visible(): b.click(); log("  Flow asked to approve the Veo clips - approved once"); return True
+        except Exception:
+            continue
+    return False
+
+
+def _is_image(d): return bool(d) and len(d) > 2000 and (d[:3] == b"\xff\xd8\xff" or d[:8] == b"\x89PNG\r\n\x1a\n" or d[8:12] == b"WEBP")
+def _is_video(d): return bool(d) and len(d) > 10000 and (d[4:8] == b"ftyp" or d[:4] == b"\x1a\x45\xdf\xa3")
+
+
+def download(src, ctx, page, kind="image"):
+    """A result URL -> bytes: the signed-in browser context first, then a fetch inside the page (blob: URLs). -> None."""
+    ok = _is_video if kind == "video" else _is_image
+    if src.startswith("http"):
+        try:
+            d = ctx.request.get(src, timeout=180000).body()
+            if ok(d): return d
+        except Exception:
+            pass
+    for fr in page.frames:
+        try:
+            b64 = fr.evaluate("""async (u) => { const r = await fetch(u); const b = new Uint8Array(await r.arrayBuffer());
+                let s = ''; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode.apply(null, b.subarray(i, i + 32768));
+                return btoa(s); }""", src)
+            d = base64.b64decode(b64)
+            if ok(d): return d
+        except Exception:
+            continue
+    return None
+
+
+def check_session(page, our_text=""):
+    """Raises Flagged on a rate-limit / unusual-activity notice; -> a quoted prompt refusal, or None. Our own message is
+    taken out first so a script word ('violation') never reads as Flow's."""
+    for fr in page.frames:
+        try: txt = fr.locator("body").inner_text()
+        except Exception: continue
+        if our_text: txt = txt.replace(our_text, " ")
+        low = txt.lower()
+        for w in FLAG_WORDS:
+            i = low.find(w)
+            if i != -1: raise Flagged("Google flagged this browser session: \"" + txt[max(0, i - 40): i + 160].strip() + "\"")
+        for w in REFUSAL_WORDS:
+            i = low.find(w)
+            if i != -1: return txt[max(0, i - 40): i + 160].strip()
+    return None
+
+
+def scene_lines(rows):
+    out = []
+    for s in rows:
+        label = f"Scene {s['n']} (VIDEO CLIP)" if s["mode"] == "video" else f"Scene {s['n']}"
+        line = f"{label}, title \"S{s['n']:02d}\": {s['prompt']}"
+        if s.get("narration"): line += f"\nNARRATION: {s['narration']}"
+        out.append(line)
+    return "\n\n".join(out)
+
+
+def match(rows, got):
+    """rows [{asset, n, mode}], got: new tiles -> {asset: tile} by the 'S03 ...' titles Flow was asked to give (a still
+    only to a still scene, a clip only to a clip scene)."""
+    out, used = {}, set()
+    for t in got:
+        m = re.match(r"\s*S\s*0*(\d+)\b", t.get("label") or "", re.I)
+        if not m: continue
+        for r in rows:
+            if r["n"] == int(m.group(1)) and r["asset"] not in out and (r["mode"] == "video") == bool(t.get("video")):
+                out[r["asset"]] = t; used.add(t["key"]); break
+    return out

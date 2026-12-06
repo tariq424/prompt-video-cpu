@@ -62,6 +62,25 @@ CATALOG = {
     "stat-rounds-away": ("Gemini judge 2026-12-05 AI reckoning Short 0:04: a stat of 0.33 with 0 decimals read '~0 of GDP "
                          "growth'", "guard: a fraction below 1 is shown as a percent, else decimals are added until the number "
                          "reads right; backup: unchanged"),
+    "source-panel": ("Gemini judge 2026-12-06 AI reckoning Short 1:50 / 2:48: source excerpts re-cut to fill whole beats carried the "
+                     "source channel's own burned-in graphics ('THE FALL OF AI-RELATED SHARES', a 1900 farm-workforce fact box) under "
+                     "narration about something else", "guard: a source graphic that shares no number or word with the narration "
+                     "around it is cut out of the clip, re-cut from the source (source_panels.py); backup: the clip as it was"),
+    "browser-decoder": ("2026-12-06 review of the AI reckoning Short: 'visible jitter/shimmer in the hook and many of the source "
+                        "clips' - an old run's video_decoder.json {\"decoder\": \"browser\"} still sent EVERY clip through Chrome's "
+                        "seek-per-frame decoder (Html5Video), as the 2026-12-04 Iran explainer jittered", "guard: only the clips listed "
+                        "as failed in video_decoder.json keep Chrome decoding; the rest use the frame-exact native decoder"),
+    "same-framing": ("2026-12-06 owner: 'how come there are no overhead shots at all ... neither any camera view going around "
+                     "people?' - every written shot was the same eye-level framing", "story_facts.shot_prompt: the framing is "
+                     "chosen by the line (aerial / overhead / low / close ...) and never repeats the previous beat's; flow_batch "
+                     "sends the best people / aerial beats as Veo orbit or rise clips while Video Studio's own daily Veo ledger allows"),
+    "flow-refused-word": ("2026-12-06 owner: the factory sanitizes the prompt set before Flow; Video Studio sent its prompts raw, "
+                          "and one refusal switches the Flow batch off for every video", "flow_batch_driver: Video Studio's own "
+                          "flow_prompts.sanitize on every prompt before the Agent message"),
+    "cold-open-stale": ("2026-12-06 review of the AI reckoning explainer: 'the Blueprint look is a failure ... Drafting Interrogatories' - "
+                        "slot s3_8 had been re-made in a shaded look, but the cold open kept its own copy of the old flat blueprint "
+                        "clip (vid/s3_8.mp4)", "guard: a cold-open shot of a slot whose clip was replaced in the beat editor plays "
+                        "the replacement"),
     "chart-negative": ("2026-12-05 AI reckoning s2_1 'The Sell-Off': drawdowns (-12/-40/-70 %) drawn on a 0..1 axis, an empty "
                        "chart that passed", "guarded in charts.render (the bar axis spans min..max through zero)"),
 }
@@ -248,12 +267,43 @@ def _held(b, bg, slot, d, pub, job, log, done):
     return nd
 
 
+def _native_decoder(data, pub, done):
+    """browser-decoder: Chrome decoding (Html5Video) only for clips the native compositor rejected (video_decoder.json "browser")."""
+    try: listed = set(json.loads((Path(pub) / "video_decoder.json").read_text(encoding="utf-8")).get("browser") or [])
+    except (OSError, ValueError, AttributeError): listed = set()
+    for b in data.get("beats") or []:
+        n = 0
+        for bg in b.get("bgs") or []:
+            if bg.get("decoder") == "browser" and bg.get("src") not in listed:
+                bg.pop("decoder"); n += 1
+        if n: done.append((b.get("id"), "browser-decoder", f"{n} clip(s) back on the frame-exact native decoder"))
+
+
+def _cold_open_follows_edits(data, done):
+    """cold-open-stale: the cold open's copy of slot sX_Y (vid/sX_Y.mp4) plays the slot's beat-editor replacement (media/fb/...)."""
+    import re
+    beats = {b.get("id"): b for b in data.get("beats") or []}
+    co = beats.get("cold_open")
+    if not co: return
+    for bg in co.get("bgs") or []:
+        m = re.fullmatch(r"vid/(s\d+)_(\d+)\.mp4", str(bg.get("src") or ""))
+        if not m or m[1] not in beats: continue
+        new = [x for x in beats[m[1]].get("bgs") or [] if x.get("slot") == int(m[2]) and x.get("type") == "video"
+               and str(x.get("src") or "").startswith("media/fb/")]
+        if new and new[0]["src"] != bg["src"]:
+            old = bg["src"]; bg["src"] = new[0]["src"]; bg.pop("decoder", None)
+            if new[0].get("freezeAt") is not None: bg["freezeAt"] = new[0]["freezeAt"]
+            done.append(("cold_open", "cold-open-stale", f"{old} -> {bg['src']} (the slot's re-made clip)"))
+
+
 def guard(data, pub, log=print):
     """Check every shot of every beat in a Teaser timeline against the catalog and correct it in place.
     -> [(beat id, catalog id, what was done)]."""
     pub = Path(pub); tall = _tall(data); done = []; job = _job_of(pub)
     _cards(data, done)
     _card_early(data, done)
+    _native_decoder(data, pub, done)
+    _cold_open_follows_edits(data, done)
     for b in data.get("beats") or []:
         _restore_stills(b, pub, done)
         _same_pose(b, pub, done)
@@ -265,6 +315,12 @@ def guard(data, pub, log=print):
             def probe():
                 nonlocal w, h, d
                 if d is None: w, h, d = _probe(pub / bg["src"])
+            if _source_like(bg) and not bg.get("user"):
+                try:
+                    from . import source_panels, config as _c
+                    source_panels.check(b, bg, slot, pub, job, _c.load(), log, done, TAIL)
+                except Exception as e_:
+                    log(f"  source panels {b.get('id')}: skipped ({type(e_).__name__}: {str(e_)[:100]})")
             if tall and _source_like(bg) and not bg.get("fit") and bg.get("pos") is None and not bg.get("seq") and not bg.get("user"):
                 probe()
                 if not w or w / max(h, 1) > 1.05:

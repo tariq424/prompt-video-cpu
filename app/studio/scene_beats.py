@@ -165,7 +165,22 @@ def clean(content, duration, narration="", portrait=False):
         out["objects"].append(row)
     if not out["objects"]:
         raise ValueError("no object the scene template can draw")
+    _one_label_each(out["objects"], portrait)
     return _setting(_fill_frame(out, narration, duration, portrait), narration)
+
+
+def _one_label_each(objs, portrait):
+    """Gemini judge 2026-12-06, AI reckoning Short 0:00-0:05: two buildings both labelled "Big Tech" at x=+-0.5 on the tall frame.
+    Their floor labels ran into each other ("BIG TECHTECH") and off both edges - garbled text sinking into the floor. A word
+    is printed once per scene, and on a tall frame only under an object near enough the middle for it to fit."""
+    seen = set()
+    for o in objs:
+        lab = (o.get("label") or "").strip().lower()
+        if not lab: continue
+        if lab in seen or (portrait and abs(o["at"][0]) > 0.4):
+            o["label"] = ""
+        else:
+            seen.add(lab)
 
 
 def _setting(out, narration):
