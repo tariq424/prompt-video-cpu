@@ -31,6 +31,30 @@ def _word_edge(vo, i, back):
     return i
 
 
+def _card_words(x):
+    if isinstance(x, dict): return [w for v in x.values() for w in _card_words(v)]
+    if isinstance(x, list): return [w for v in x for w in _card_words(v)]
+    return [w for w in re.findall(r"[a-z0-9]+", str(x).lower()) if len(w) > 3 or w.isdigit()]
+
+
+def _home_cards(visuals, pieces):
+    """Gemini judge 2026-12-05 (AI reckoning Short): every piece of a split beat kept ALL of its parent's cards, so the same
+    stat / quote / icon card came back 20-30 s later over different narration (4 of 16 findings). Each card now goes to the
+    ONE piece whose words it shares most (its trigger word first); a card that shares nothing stays with the first piece."""
+    if not visuals: return
+    for p in pieces: p["visuals"] = []
+    for k, v in enumerate(visuals):
+        at = re.sub(r"[^a-z0-9]", "", str(v.get("at") or "").lower())
+        cw = set(_card_words(v.get("chart") or v.get("g") or {}))
+        best, score = 0, 0
+        for j, p in enumerate(pieces):
+            pw = set(re.findall(r"[a-z0-9]+", p["vo"].lower()))
+            sc = len(cw & pw) + (3 if k and at and at in pw else 0)
+            if sc > score: best, score = j, sc
+        if (v.get("chart") or v.get("g") or {}).get("kind") == "hook": best = 0   # the opener's hook stays on the opening line
+        pieces[best]["visuals"].append(v)
+
+
 def split_short(plan):
     """Separate written asides from proof without rewriting or dropping a narration word.
     2026-12-03 (Cybersecurity job): a take matched partway into a word cut that word in two, the word check failed and the
@@ -67,6 +91,8 @@ def split_short(plan):
             if a:
                 item["graphics"] = []  # original word triggers belong to the original beat
             pieces.append(item)
+        if len(pieces) > 1:
+            _home_cards(section.get("visuals") or [], pieces)
         if " ".join(x["vo"] for x in pieces).split() == vo.split():
             result.extend(pieces)
         else:   # never rewrite a word: this section stays one beat

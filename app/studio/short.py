@@ -492,6 +492,26 @@ def map_useful(g, min_deg=0.5):
     return max(max(lat) - min(lat), max(lon) - min(lon)) >= min_deg
 
 
+def _lengthen_source(job, sd, fb, need, log):
+    """Gemini judge 2026-12-05 (AI reckoning Short, 6 of 16 findings): every source excerpt was cut ~6 s long, then had to
+    cover a 10-32 s beat, so the guest froze on one frame (or the beat fell to one still) for up to 30 s. A source clip now
+    runs as long as its share of the beat: the same moment re-cut longer from the source (source_visuals.extend_excerpt,
+    as the explainer does), never into another beat's moment. -> fb with the longer clips."""
+    src = [x for x in fb if x.get("type") == "video" and "source_excerpts/" in str(x.get("src") or "")]
+    if not src: return fb
+    other = sum(x.get("secs", FB_SECS) for x in fb if x not in src)
+    share = (need - other) / len(src) + 1.2   # + the double-exposure tail under the next shot
+    from . import source_visuals
+    out = []
+    for x in fb:
+        if x in src and share > float(x.get("secs") or 0) + 0.5:
+            longer = source_visuals.extend_excerpt(job, sd / x["src"], share, log)
+            if longer:
+                x = {**x, "src": _rel_sd(longer, sd), "secs": round(media.dur(longer) or x.get("secs") or 0, 2)}
+        out.append(x)
+    return out
+
+
 def _fill_beat(items, d):
     """[(kind, item, secs)] whose shots are shorter than the beat (d s) -> a list that covers it without freezing one shot.
     Stills (images, parallax layers) take up to STILL_EXTRA s more each (their slow push-in carries it); then the beat's shots
@@ -1327,6 +1347,7 @@ def build(job, plan, cfg, log):
         bgs = []
         clips = [c for c in clips if _clip_len(sd, c) > 0]
         fb = fallback.get(s["id"], []) if cap(clips) < d - 0.5 else []
+        if fb: fb = _lengthen_source(job, sd, fb, d - cap(clips), log)
         items = [("clip", c, _clip_len(sd, c) / 0.85) for c in clips] + [("fb", x, x.get("secs", FB_SECS)) for x in fb]
         dec = review.final_items(rv, s) if rv else None   # the reviewer's choice for this beat (visual review)
         if dec is not None:

@@ -44,6 +44,24 @@ CATALOG = {
                     "asset_gate: index moved to the front before the bundle"),
     "backup-after-bundle": ("2026-12-04 AI reckoning: the runtime recovery's still was made after the bundle (404) and the "
                             "piece failed again (25 min lost twice)", "asset_gate: a backup still of every clip made before the bundle"),
+    "held-clip": ("Gemini judge 2026-12-05 AI reckoning Short 0:14-0:34, 0:46-1:11, 2:05-2:36, 2:52-3:20: a ~6 s source excerpt "
+                  "had to cover a 10-32 s beat and froze on its last frame", "guard: a source clip held 2 s+ is re-cut longer from the "
+                  "source at the same moment (never into another beat's moment); backup: the held frame with its slow push-in"),
+    "recovered-still": ("Gemini judge 2026-12-05 AI reckoning Short b3/b7: a clip that failed in the render proxy was swapped for "
+                        "one still for 27-32 s", "guard: the still goes back to its clip when the clip is on disk (asset gate "
+                        "fixes the index); backup: the still"),
+    "same-pose": ("Gemini judge 2026-12-05 AI reckoning Short 2:40-2:47: one clip cut into 3-4 slots, each restarting at its "
+                  "first frame - 'jump cuts back to the exact same pose'", "guard: the slots start at different moments of the "
+                  "clip; backup: unchanged"),
+    "card-repeat": ("Gemini judge 2026-12-05 AI reckoning Short 0:29, 1:37, 2:05, 2:48: a split beat's cards were copied to "
+                    "every piece, so the same stat / quote came back 20-30 s later over different narration",
+                    "guard: a card identical to one already shown in the previous beat is dropped; backup: the first showing"),
+    "card-early": ("Gemini judge 2026-12-06 AI reckoning Short 1:56 / 2:37: the Titanic quote and the 'Security & resilience' "
+                   "card showed a beat early, over narration about something else", "guard: a card whose words match the NEXT "
+                   "beat's narration clearly better moves there, at its first matching word; backup: unchanged"),
+    "stat-rounds-away": ("Gemini judge 2026-12-05 AI reckoning Short 0:04: a stat of 0.33 with 0 decimals read '~0 of GDP "
+                         "growth'", "guard: a fraction below 1 is shown as a percent, else decimals are added until the number "
+                         "reads right; backup: unchanged"),
     "chart-negative": ("2026-12-05 AI reckoning s2_1 'The Sell-Off': drawdowns (-12/-40/-70 %) drawn on a 0..1 axis, an empty "
                        "chart that passed", "guarded in charts.render (the bar axis spans min..max through zero)"),
 }
@@ -102,11 +120,143 @@ def _clear_framed(b):
     return out
 
 
+def _job_of(pub):
+    pub = Path(pub).resolve()
+    return pub.parent.parent if pub.parent.name in ("build", "short") else pub.parent
+
+
+def _excerpt_of(job, src):
+    """The source_excerpts original of a staged source clip (its name, without an _xNN lengthening suffix)."""
+    import re
+    stem = re.sub(r"_x\d+(?:b\d+)?$", "", Path(src).stem)
+    for d in ("short", "build"):
+        f = Path(job) / d / "source_excerpts" / f"{stem}.mp4"
+        if f.is_file(): return f
+    return None
+
+
+def _fix_stat(g):
+    v, k = g.get("value"), int(g.get("decimals") or 0)
+    if not isinstance(v, (int, float)) or not v: return None
+    if abs(round(v, k) - v) <= 0.1 * abs(v): return None
+    if abs(v) < 1 and not str(g.get("suffix") or "").strip():
+        g.update(value=round(v * 100, 1), suffix="%", decimals=0); return f"{v} shown as {round(v * 100)}%"
+    while k < 2 and abs(round(v, k) - v) > 0.1 * abs(v): k += 1
+    g["decimals"] = k; return f"{v} shown with {k} decimal(s)"
+
+
+def _cards(data, done):
+    prev = set()
+    for b in data.get("beats") or []:
+        keep, mine = [], set()
+        for g in b.get("graphics") or []:
+            gg = g.get("g") or {}
+            if gg.get("kind") == "stat":
+                what = _fix_stat(gg)
+                if what: done.append((b.get("id"), "stat-rounds-away", what))
+            key = json.dumps(gg, sort_keys=True, default=str)
+            if gg.get("kind") != "cta" and key in prev:
+                done.append((b.get("id"), "card-repeat", f"{gg.get('kind')} card already shown in the previous beat: dropped")); continue
+            keep.append(g); mine.add(key)
+        if "graphics" in b: b["graphics"] = keep
+        prev = mine
+
+
+def _words_of(x):
+    import re
+    if isinstance(x, dict): return [w for k, v in x.items() if k not in ("kind", "icon", "e", "accent") for w in _words_of(v)]
+    if isinstance(x, list): return [w for v in x for w in _words_of(v)]
+    return [w for w in re.findall(r"[a-z0-9]+", str(x).lower()) if len(w) > 3]
+
+
+def _card_early(data, done):
+    import re
+    beats = data.get("beats") or []
+    norm = lambda w: re.sub(r"[^a-z0-9]", "", str(w).lower())
+    for i, b in enumerate(beats[:-1]):
+        nb = beats[i + 1]; keep = []
+        mine = {norm(w[0]) for w in b.get("words") or []}
+        nxt = [(norm(w[0]), w[1]) for w in nb.get("words") or []]
+        for g in b.get("graphics") or []:
+            gg = g.get("g") or {}; cw = set(_words_of(gg))
+            if gg.get("kind") in ("cta", "hook") or not cw: keep.append(g); continue
+            own, there = len(cw & mine), len(cw & {w for w, _ in nxt})
+            if there >= 2 and there >= own + 2:
+                hits = [j for j, (w, _) in enumerate(nxt) if w in cw]
+                j0 = next((j for j in hits if sum(1 for k in hits if j <= k < j + 8) >= 2), hits[0])
+                t = nxt[j0][1]
+                at = round(min(max(0.3, t - 0.2), max(0.3, float(nb.get("dur") or 0) - 2.5)), 3)
+                nb.setdefault("graphics", []).append({**g, "at": at}); nb["graphics"].sort(key=lambda x: x.get("at") or 0)
+                done.append((b.get("id"), "card-early", f"{gg.get('kind')} card moved to {nb.get('id')} at {at:.1f}s (its words are spoken there)"))
+                done.append((nb.get("id"), "card-early", f"{gg.get('kind')} card from {b.get('id')}"))
+                continue
+            keep.append(g)
+        if "graphics" in b: b["graphics"] = keep
+
+
+def _restore_stills(b, pub, done):
+    import re
+    for i, bg in enumerate(b.get("bgs") or []):
+        if bg.get("type") != "image" or not bg.get("src"): continue
+        m = re.match(r"^(.*)_still\.(?:jpg|png)$", Path(bg["src"]).name)
+        if not m: continue
+        clip = next((c for c in pub.rglob(m.group(1) + ".mp4") if c.is_file()), None)
+        if not clip: continue
+        nb = {k: bg[k] for k in ("from", "slot", "tag", "credit", "side_credit") if k in bg}
+        nb.update(type="video", src=str(clip.relative_to(pub)).replace("\\", "/"), rate=1.0, fit="frame")
+        b["bgs"][i] = nb
+        done.append((b.get("id"), "recovered-still", f"{bg['src']} back to its clip {nb['src']}"))
+
+
+def _same_pose(b, pub, done):
+    bgs = b.get("bgs") or []; i = 0
+    while i < len(bgs):
+        j = i
+        while j + 1 < len(bgs) and bgs[j + 1].get("type") == "video" and bgs[j + 1].get("src") == bgs[i].get("src"): j += 1
+        grp = bgs[i:j + 1]
+        if bgs[i].get("type") == "video" and len(grp) > 1 and not any(g.get("start") for g in grp):
+            _, _, L = _probe(pub / bgs[i]["src"])
+            if L:
+                ends = [(bgs[k + 1].get("from") if k + 1 < len(bgs) else b.get("dur")) or 0 for k in range(i, j + 1)]
+                slots = [e - (g.get("from") or 0) for e, g in zip(ends, grp)]
+                room = max(0.0, L - max(slots) - TAIL)
+                for n, (g, sl) in enumerate(zip(grp, slots)):
+                    st = round(room * n / (len(grp) - 1), 2)
+                    left = L - st
+                    if left < sl + TAIL: g["freezeAt"] = round(max(0.1, left - 0.12), 2)
+                    else: g.pop("freezeAt", None)
+                    if st: g["start"] = st
+                done.append((b.get("id"), "same-pose", f"{len(grp)} slots of {bgs[i]['src']} start at different moments"))
+        i = j + 1
+
+
+def _held(b, bg, slot, d, pub, job, log, done):
+    """A source clip held 2 s+ on its last frame -> re-cut longer from the source. -> the new duration, or None."""
+    rt = float(bg.get("rate") or 1.0); left = d / rt - float(bg.get("start") or 0)
+    if left >= slot + TAIL - 2.0 or not _source_like(bg): return None
+    ex = _excerpt_of(job, bg["src"])
+    if not ex: return None
+    from . import source_visuals
+    longer = source_visuals.extend_excerpt(job, ex, slot + TAIL + float(bg.get("start") or 0), log)
+    if not longer: return None
+    import shutil
+    dst = (pub / bg["src"]).with_name(longer.name)
+    if not dst.exists(): shutil.copy2(longer, dst)
+    bg["src"] = str(dst.relative_to(pub)).replace("\\", "/")
+    _, _, nd = _probe(dst)
+    done.append((b.get("id"), "held-clip", f"source clip {left:.1f}s for a {slot:.1f}s slot: re-cut {nd or 0:.1f}s from the source"))
+    return nd
+
+
 def guard(data, pub, log=print):
     """Check every shot of every beat in a Teaser timeline against the catalog and correct it in place.
     -> [(beat id, catalog id, what was done)]."""
-    pub = Path(pub); tall = _tall(data); done = []
+    pub = Path(pub); tall = _tall(data); done = []; job = _job_of(pub)
+    _cards(data, done)
+    _card_early(data, done)
     for b in data.get("beats") or []:
+        _restore_stills(b, pub, done)
+        _same_pose(b, pub, done)
         bgs = b.get("bgs") or []
         for i, bg in enumerate(bgs):
             if bg.get("type") != "video" or not bg.get("src"): continue
@@ -121,6 +271,13 @@ def guard(data, pub, log=print):
                     bg["fit"] = "frame"; done.append((b.get("id"), "short-crop", "wide source clip shown whole (fit=frame)"))
             if bg.get("fit") in ("frame", "portal") and bg.get("punch"):
                 bg.pop("punch", None); done.append((b.get("id"), "punch-on-whole", "zoom crop removed from a whole-frame clip"))
+            if not bg.get("loop") and not bg.get("user") and not bg.get("seq"):
+                probe()
+                nd = _held(b, bg, slot, d, pub, job, log, done) if d else None
+                if nd:
+                    d = nd; left = nd / float(bg.get("rate") or 1.0) - float(bg.get("start") or 0)
+                    if left < slot + TAIL: bg["freezeAt"] = round(max(0.1, left - 0.12), 2)
+                    else: bg.pop("freezeAt", None)
             r = bg.get("rate")
             if r is not None and float(r) < 0.98 and not bg.get("user"):
                 probe(); bg["rate"] = 1.0

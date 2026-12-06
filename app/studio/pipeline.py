@@ -928,6 +928,26 @@ class Studio:
         except Exception as e:
             if str(e) == "cancelled" or type(e).__name__ == "Paused": raise
             log(f"Smoke test skipped ({type(e).__name__}: {str(e)[:200]})")
+        if cfg.get("gemini_judge_on", True) and not stop():
+            # owner 2026-12-05: "once the video is done ... Gemini ... ask about issues like narration mismatch, judder and other
+            # bugs we have found". Gemini watches each finished video; its findings, mapped to beats, are kept as judge_open for
+            # the beat editor. Every confirmed new kind of finding becomes a beat_smoke check (and the guard then fixes it in
+            # every render and splice). Never stops the job.
+            try:
+                from . import gemini_judge, edit as _edit
+                judged = {}
+                for mp4 in sorted((j.dir / "output").glob("*.mp4")):
+                    k = "short" if "short" in mp4.stem.lower() else "long"
+                    tj = j.dir / ("short" if k == "short" else "build") / "public" / "teaser.json"
+                    if not tj.exists() or stop(): continue
+                    tz = json.loads(tj.read_text(encoding="utf-8"))
+                    units = _edit.short_frames(tz)[0] if k == "short" else _edit._frames_of(tz)[0]
+                    rep = gemini_judge.judge(cfg, j.dir, k, mp4, tz, units, log)
+                    if rep and rep["issues"]: judged[mp4.name] = rep["issues"]
+                j.save(judge_open=judged)
+            except Exception as e:
+                if str(e) == "cancelled" or type(e).__name__ == "Paused": raise
+                log(f"Gemini judge skipped ({type(e).__name__}: {str(e)[:200]})")
         if cfg.get("qc_on", False) and not gpu_held:   # frame QC uses the GPU (vision model): keep/take the lock (Claude)
             gpu_lock.acquire(desc=f"job:{jid}:qc"); gpu_held = True
         if cfg.get("qc_on", False):   # (off until calibrated: the first run flagged most news frames) owner, 2026-10-24: frame QC on every video (fingers, smudges, sideways, blur, giant faces)

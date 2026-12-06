@@ -435,9 +435,20 @@ def extend_excerpt(job, clip, need, log=print):
         e = next((x for x in ledger.values() if x.get("asset") == clip.name and x.get("kind") == "clip"), None)
         if not e: return None
         total = _quick_dur(local) or 0
-        start = float(e["start"]); d = min(float(need) + 0.2, total - start)
+        start = float(e["start"]); want = float(need) + 0.2; d = min(want, total - start)
+        # Gemini judge 2026-12-05: never run into the moment another beat shows (the same footage twice). Blocked ahead (the
+        # next beat's moment 6 s later, AI reckoning b5/b6), the clip grows BACKWARD into the lead-up instead, never into an
+        # earlier beat's moment.
+        others = [(float(x.get("start") or 0), float(x.get("start") or 0) + float(x.get("duration") or 6.0))
+                  for x in ledger.values() if x is not e and x.get("kind") == "clip"]
+        nxt = [a for a, _ in others if a > start]
+        if nxt: d = min(d, min(nxt) - start - 0.1)
+        if d < want - 0.5:
+            floor = max([b_ for a, b_ in others if a < start and b_ <= start] + [0.0]) + 0.1
+            back = min(want - d, start - floor)
+            if back > 0.5: start -= back; d += back
         if d <= float(e.get("duration") or 0) + 0.3: return None
-        dest = clip.with_name(f"{clip.stem}_x{int(round(d * 10))}.mp4")
+        dest = clip.with_name(f"{clip.stem}_x{int(round(d * 10))}" + (f"b{int(round((float(e['start']) - start) * 10))}" if start < float(e["start"]) else "") + ".mp4")
         if not dest.exists():
             _cut_to(local, start, d, dest)
             no_flash(local, start, d, dest, total, log)

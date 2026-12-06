@@ -99,6 +99,8 @@ DEFAULTS = {
     "camera_moves": "static",  # owner 2026-12-04 eve: stills shown flat and whole, as the video factory does - no depth mesh, no cut-outs ("too much circus"); "atlas" = 3D depth-mesh moves
     "backups_in_tow": True,           # owner 2026-12-05: every beat's backup (a still of the source) made right after the roadmap
     "beat_budget_min": 8,             # owner 2026-12-05: minutes a beat may spend failing rungs before it takes its ready backup
+    "gemini_judge_on": True,          # owner 2026-12-05: Gemini watches every finished video (gemini_judge.py)
+    "gemini_judge_per_day": 8,        # uploads a day (one per finished video)
     "roadmap_on": True,               # owner 2026-12-04: every explainer is planned first (roadmap.py): per beat a first choice + backups
                                       # down to a still and the card, the source clips to cut, the bible angle; then followed
     "asset_bible_angles": 3,          # owner 2026-12-04: each bible person/place/object from this many angles, in the same Flow message
