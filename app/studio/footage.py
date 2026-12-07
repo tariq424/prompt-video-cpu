@@ -964,6 +964,7 @@ def fill(cfg, slots, orient, need, out_dir, log, stop, want_long_side, max_secs,
     save = lambda: state_file.write_text(json.dumps(st, indent=1), encoding="utf-8")
     todo = [s for s in slots if s["id"] not in st["picked"]]
     if not todo: return st["picked"]
+    os_job = next((p for p in Path(out_dir).resolve().parents if (p / "state.json").exists()), None)
     if not cfg.get("story_facts"):   # owner 2026-11-30: a crime-scene reporter passed for an airliner story; the judge sees the facts
         job = next((p for p in Path(out_dir).resolve().parents if (p / "src").is_dir() and (p / "state.json").exists()), None)
         if job is not None:
@@ -986,6 +987,12 @@ def fill(cfg, slots, orient, need, out_dir, log, stop, want_long_side, max_secs,
         dropped = [str(q).strip() for q in qs if str(q).strip() and str(q).strip() not in kept]
         if dropped: log(f"  {s['id']}: stock search skipped named person: " + "; ".join(dropped)[:140])
         cands[s["id"]] = search_slot(kept[:3], orient, text, log, want_long_side, st["cache"], people=people)
+        if os_job is not None:   # owner 2026-12-07: licence-checked open-source media the PLANNER gathered for this beat go
+            from . import open_sources   # first in line; ranking, vision check and download stay exactly as for any stock clip
+            mine = open_sources.stock_candidates(os_job, s["id"], orient)
+            if mine:
+                have = {c["id"] for c in cands[s["id"]]}
+                cands[s["id"]] = [c for c in mine if c["id"] not in have] + cands[s["id"]]
     save()
     unranked = [s for s in todo if s["id"] not in st["ranked"]]
     if unranked:

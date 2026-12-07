@@ -475,6 +475,10 @@ def do_stock(job, plan, cfg, log, stop):
     """Pexels + Pixabay (+ NASA for space beats): ranked by meaning, checked by the vision model, cut at high quality."""
     from . import footage
     d = job / "short" / "stock"
+    try:   # owner 2026-12-07: the plan gathers licence-checked open-source media (PD / CC) before any rung picks
+        from . import open_sources
+        open_sources.collect(cfg, job, [(x["id"], x["vo"]) for x in plan["sections"] if not x.get("cta")], log, kind="short")
+    except Exception as e: log(f"  open sources skipped ({str(e)[:120]})")
     slots, need = [], {}
     own = {}
     from . import clips

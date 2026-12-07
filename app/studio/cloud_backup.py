@@ -186,7 +186,7 @@ def index_own(page, cfg, job_dir, log):
 def process(cfg, job_dir, log=None):
     """Back up the job's finished videos, then index its own footage's day. Safe to repeat."""
     log = _log_to(job_dir, log)
-    ups = pending(job_dir) if cfg.get("gphotos_backup", True) else []
+    ups = pending(job_dir) if cfg.get("gphotos_backup", False) else []
     want_index = cfg.get("gphotos_index_own", True) and own_sources(job_dir)
     if not ups and not want_index: return
     from playwright.sync_api import sync_playwright

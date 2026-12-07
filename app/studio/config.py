@@ -214,6 +214,10 @@ DEFAULTS = {
     "legal_sources": True,   # owner 2026-12-07: other creators' clips only as 2-4 s muted PIP evidence (<= legal_third_party_share of the runtime); no source quotes with their own sound; licenses.json per job (legal_gate.py)
     "legal_clip_max": 4.0,           # seconds per third-party evidence clip
     "legal_third_party_share": 0.15, # most of a video's runtime third-party clips may fill (the rest PD / CC / stock / own)
+    "gphotos_backup": False,       # owner 2026-12-07: "please don't back up to google photos ever" (cloud_backup.py; was on since 2026-11-09)
+    "open_sources_on": True,       # owner 2026-12-07: the plan asks Gemini (else DeepSeek web search) for PD / CC media per beat; licence checked at the source; the rungs use them first (open_sources.py)
+    "open_sources_per_day": 10,    # Gemini asks a day (one per video)
+    "open_sources_max_asks": 24,   # targeted asks per video
     "postmortem_on": True,      # owner 2026-12-07: failed rungs are logged; when idle, postmortem.py builds the live RUNG_GUIDELINES.md
     "postmortem_demote": True,  # rungs failing most of the time in recent jobs move down the ladder (postmortem.apply)
     "dvids_on": False,     # owner 2026-12-04: DVIDS wired, OFF until DVIDS_API_KEY is in the .env and this is switched on

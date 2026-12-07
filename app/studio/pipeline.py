@@ -110,9 +110,10 @@ def _backup(j, log):
     """owner, 2026-11-09: every finished video goes to his Google Photos (F: is a USB drive), and his own footage's day is
     indexed into the media database - in the background, never holding up or failing the job (cloud_backup)."""
     try:
-        from . import cloud_backup
-        cloud_backup.queue(j.dir)
-        log("Backing up to Google Photos in the background (output/gphotos_backup.json, backup.log)")
+        from . import cloud_backup, config as _cfg
+        if _cfg.load().get("gphotos_backup", False):   # owner 2026-12-07: off for good ("don't back up to google photos ever")
+            cloud_backup.queue(j.dir)
+            log("Backing up to Google Photos in the background (output/gphotos_backup.json, backup.log)")
     except Exception as e:
         log(f"Google Photos backup not queued ({type(e).__name__}: {str(e)[:120]})")
     try:   # owner, 2026-11-12: every successfully finished video is also saved Private on his main YouTube channel

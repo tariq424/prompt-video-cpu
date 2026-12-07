@@ -155,6 +155,12 @@ def find(cfg, subject, out_dir, log, want=4, keys=None):
     from .footage import ensure_vet_model
     q = subject["name"]
     cands, problem = _openverse(q, log)
+    try:   # owner 2026-12-07: licence-checked photos the PLANNER gathered (open_sources) first; the same check below
+        from . import open_sources
+        job = next((p for p in out_dir.resolve().parents if (p / "state.json").exists()), None)
+        cands = open_sources.photo_candidates(job, q) + cands
+    except Exception:
+        pass
     if len(cands) < 6: cands += _commons(q, log)
     if len(cands) < 6:   # Internet Archive: public-domain / CC0 only
         from . import archive

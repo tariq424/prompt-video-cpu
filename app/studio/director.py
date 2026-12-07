@@ -488,6 +488,11 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
     if rm and cfg.get("backups_in_tow", True):   # owner 2026-12-05: every beat's backup on disk before the walk
         try: roadmap.prefetch_backups(cfg, job, rm, plan, log)
         except Exception as e: log(f"  backups in tow skipped ({str(e)[:120]})")
+    try:   # owner 2026-12-07: open sources - licence-checked PD / CC media gathered in the plan; the rungs use them first
+        from . import open_sources
+        open_sources.collect(cfg, job, [(v["id"], (v.get("director") or {}).get("vo") or v.get("vo") or "")
+                                        for s_ in plan.get("sections", []) for v in s_.get("visuals", [])], log)
+    except Exception as e: log(f"  open sources skipped ({str(e)[:120]})")
     # owner 2026-12-05: a beat that has spent its budget failing rungs goes straight to its ready backup (the 8 h jobs ground
     # down the ladder beat after beat). Only time spent IN rungs counts - never the wait for the one Flow message.
     budget_s, spent = float(cfg.get("beat_budget_min", 8)) * 60, {}

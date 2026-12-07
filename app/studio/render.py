@@ -258,6 +258,11 @@ def climb_explainer(cfg, job, v, section_vo, log, wg=None, stop=lambda: False):
         "render_unreal": _climb_unreal, "src_mp4": _source_video(job),
         "render_illustration": lambda c, item: _paint_illustration(cfg, job, v, item, log),
     }
+    try:   # owner 2026-12-07: public-domain photos the PLANNER gathered (open_sources) wait in the walk's picture list; the
+        from . import open_sources   # still rung holds one when the walk reaches it - no rung fires differently
+        ctx["images"] = open_sources.images(job, v.get("id"))
+    except Exception:
+        pass
     from . import rung_guard
     return climb(v["id"], prompt, section_vo or "", lambda name: production_attempt(name, ctx), log, stop=stop, names=walk_names(prompt),
                  guard=rung_guard.for_job(job))
