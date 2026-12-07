@@ -40,9 +40,12 @@ def walk_names(text=None):
         names.insert(names.index("card"), "illustration")
     # owner 2026-11-30: "since stock media is the first rung, maybe it should be demoted". Seaweed job: 131 stock searches
     # failed (~23 s each, 49 min) for 32 hits, while the AI picture rungs fired 47 of 50 times. Stock now comes after them.
-    after = _stock_after()
-    if after and "stock" in names and after in names:
-        names.remove("stock"); names.insert(names.index(after) + 1, "stock")
+    # owner 2026-12-07: stock is a true last resort - below Unreal and Rapier too (stock_after may list several rungs:
+    # stock goes right after the LAST of them that is in the walk)
+    after = [a for a in _stock_after() if a in names]
+    if after and "stock" in names:
+        names.remove("stock")
+        names.insert(max(names.index(a) for a in after) + 1, "stock")
     if text and "blender" in names:
         from . import atlas_beats
         if atlas_beats.kind(text) or atlas_beats.action(text):   # figures, and (owner 2026-12-02) physical actions
@@ -63,13 +66,18 @@ def walk_names(text=None):
     return names
 
 
+STOCK_AFTER = "chatgpt_chain,unreal,physics_react"
+
+
 def _stock_after():
-    """The rung stock footage follows (setting stock_after; "" = stock first, as before)."""
+    """The rungs stock footage follows (setting stock_after, comma-separated; "" = stock first)."""
     try:
         from . import config
-        return str(config.load().get("stock_after", "chatgpt_chain") or "")
+        v = config.load().get("stock_after", STOCK_AFTER)
     except Exception:
-        return "chatgpt_chain"
+        v = STOCK_AFTER
+    if v is None: v = STOCK_AFTER
+    return [a.strip() for a in str(v).split(",") if a.strip()]
 
 
 def asked_place(text):
@@ -418,6 +426,8 @@ def production_attempt(name, ctx):
     section = ctx.get("section_vo") or ""
     if name == "stock":
         return "failed", ctx.get("stock_why") or "nothing suitable", None
+    if name == "archive":   # the planner's public-domain / CC picks: only the director walks fetch them
+        return "skipped", "no planned archive media here", None
     if name == "unreal":
         if not cfg.get("unreal_on", True):
             return "skipped", "unreal is off", None

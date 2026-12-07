@@ -15,12 +15,17 @@ ROLES = {"evidence", "reaction", "context", "fact_check", "joke"}
 _STOCK = {}   # job -> {"secs", "tries", "hits"}: the stock rung's per-job budget (see the stock rung in run())
 
 
-def _stock(cfg, job, work, bid, vo, visual, log, stop):
-    """One beat's stock search (Pexels / Pixabay) -> (status, why, payload)."""
+def _stock(cfg, job, work, bid, vo, visual, log, stop, archive_only=False):
+    """One beat's stock search (Pexels / Pixabay) -> (status, why, payload). archive_only: only the public-domain / CC media
+    the planner gathered for this beat (open_sources), no stock-library search."""
     from . import footage
-    d = work / "stock"
+    if archive_only:
+        from . import open_sources
+        if not open_sources.stock_candidates(job, bid):
+            return "skipped", "no planned archive clip for this beat", None
+    d = work / ("archive" if archive_only else "stock")
     found = footage.fill(cfg, [{"id": bid, "text": vo, "queries": [visual.get("prompt") or vo],
-                                "subject": visual.get("subject"), "avoid": []}],
+                                "subject": visual.get("subject"), "avoid": [], "archive_only": archive_only}],
                          "landscape", {bid: 1}, d, log, stop, want_long_side=1920, max_secs=6.0,
                          state_file=d / "footage.json")   # owner 2026-11-29: no filler clips; a weak
                                                             # stock clip loses to the rungs below it
@@ -374,8 +379,9 @@ def short_fallback(job, plan, cfg, wg, log, stop, dbg=None):
                 item = dict(item); item["src"] = str(Path(item.pop("path")).relative_to(sd)).replace("\\", "/")
                 selected["item"] = item
                 return "fired", f"source evidence at {item.get('timestamp')}s", item
-            if name == "stock":
-                valid = [c for c in picks.get(bid, []) if media.ok(sd / "stock" / "clips" / f"{c['id']}.mp4", 0.3)]
+            if name in ("stock", "archive"):   # archive: only the planner's public-domain / CC clips (ids "os...")
+                valid = [c for c in picks.get(bid, []) if media.ok(sd / "stock" / "clips" / f"{c['id']}.mp4", 0.3)
+                         and (name == "stock" or str(c.get("id", "")).startswith("os"))]
                 if valid:
                     selected["stock"] = valid
                     return "fired", f"{len(valid)} checked stock clips", None
@@ -646,6 +652,8 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                     if still:
                         return rung_walk.picture_attempt(ctx, still, why, name="grok")
                     return ("skipped" if "off" in why or "not set up" in why else "failed"), why, None
+                if name == "archive":   # the planner's public-domain / CC picks: no stock budget, no library search
+                    return _stock(cfg, job, work, bid, vo, visual, log, stop, archive_only=True)
                 if name == "stock":
                     # 2026-12-06 Weinstein job: stock took 25.5 min for 9 clips (40 beats tried; people banned, too dark,
                     # blurry). A per-job budget and a hit-rate stop: once it is spent, beats go straight to the rungs below.

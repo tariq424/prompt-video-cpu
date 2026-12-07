@@ -53,11 +53,13 @@ def chain(vo, src=None, ent=None, person=False, has_source=False):
         # owner 2026-12-07 (legal sources): another creator's clip is never the first choice. Legal stock / public domain is
         # hunted first; the source moment comes next only as short evidence (legal_gate caps it at 4 s, PIP, muted); else our
         # own content - the source is no longer a backup on every beat, and its snapshot is left out of the tail
+        # owner 2026-12-07 eve: the planner's public-domain / CC archive picks lead ("archive"); commercial stock is a true last
+        # resort, below Unreal and Rapier, in the shared tail like every other video
         evid = ["source"] if (src or person) else []
         if dyn:
-            names = dyn + ["stock"] + evid + bible + ["flow_batch", "grok"]
+            names = dyn + ["archive"] + evid + bible + ["flow_batch", "grok"]
         else:
-            names = ["stock"] + evid + bible + ["flow_batch", "grok"] + plan_b
+            names = ["archive"] + evid + bible + ["flow_batch", "grok"] + plan_b
         return [n for n in _uniq(names + shared_tail(vo, names)) if n != "snapshot"]
     if src:
         names = ["source"] + bible + dyn + ["flow_batch", "grok"] + plan_b
@@ -72,7 +74,7 @@ def legal_head(walk):
     """The director's ladder for a beat: the source moment first (as before), or under legal_sources (owner 2026-12-07) legal
     stock first, then the source only as capped evidence, then the shared ladder."""
     if not _legal(): return ["source"] + list(walk)
-    return ["stock", "source"] + [n for n in walk if n != "stock"]
+    return ["archive", "source"] + [n for n in walk if n not in ("archive", "source")]   # stock stays where the walk put it
 
 
 def _legal():

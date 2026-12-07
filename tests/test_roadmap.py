@@ -13,12 +13,15 @@ def _pre_legal(request, monkeypatch):
         monkeypatch.setattr(roadmap, "_legal", lambda: False)
 
 
-def test_legal_chain_hunts_stock_first_source_only_as_evidence_no_snapshot():
+def test_legal_chain_hunts_archives_first_source_only_as_evidence_no_snapshot():
+    # owner 2026-12-07 eve: the planner's public-domain / CC archive picks lead; commercial stock is a true last resort,
+    # below Unreal and Rapier (it was first under legal mode)
     c = roadmap.chain("The sailor handed over fleet movements.", src="clip", has_source=True)
-    assert c[:2] == ["stock", "source"] and "snapshot" not in c and c[-1] == "card"
+    assert c[:2] == ["archive", "source"] and "snapshot" not in c and c[-1] == "card"
+    assert c.index("stock") > c.index("unreal") and c.index("stock") > c.index("grok")
     plain = roadmap.chain("He sat with his mother.", has_source=True)
-    assert plain[0] == "stock" and "source" not in plain   # no source backup on every beat any more
-    assert roadmap.legal_head(["grok", "stock", "card"]) == ["stock", "source", "grok", "card"]
+    assert plain[0] == "archive" and "source" not in plain   # no source backup on every beat any more
+    assert roadmap.legal_head(["grok", "unreal", "stock", "card"]) == ["archive", "source", "grok", "unreal", "stock", "card"]
 
 
 def test_every_chain_ends_with_still_then_card():
@@ -72,3 +75,22 @@ def test_timeline_check_flags_flashes_and_repeats(tmp_path):
                                                               {"type": "video", "src": "v.mp4", "from": 5.0}]}]}
     notes = roadmap.check_timeline(tmp_path, tz, log=lambda *_: None)
     assert any("only 1.0s" in n for n in notes) and any("same shot" in n for n in notes)
+
+
+def test_archive_rung_only_uses_the_planners_open_source_clips(tmp_path, monkeypatch):
+    import sys
+    from studio import director, footage, open_sources
+    monkeypatch.setattr(open_sources, "stock_candidates", lambda job, bid, orient="landscape": [])
+    st, why, _ = director._stock({}, tmp_path, tmp_path, "b01", "The rocket lifted off.", {}, print, lambda: False, archive_only=True)
+    assert st == "skipped" and "archive" in why
+    seen = []
+    monkeypatch.setattr(footage, "search_slot", lambda *a, **k: seen.append(a) or [])
+    monkeypatch.setattr(open_sources, "stock_candidates", lambda job, bid, orient="landscape": [{"id": "osx"}])
+    def stop_here(*a, **k): raise RuntimeError("stop")   # ranking, vetting and download need models: only the search matters
+    monkeypatch.setattr(footage, "rank", stop_here)
+    try:
+        footage.fill({}, [{"id": "b01", "text": "x", "queries": ["rocket"], "archive_only": True}], "landscape", {"b01": 1},
+                     tmp_path / "a", print, lambda: False, 1920, 6.0, tmp_path / "a" / "f.json")
+    except RuntimeError:
+        pass
+    assert seen == []   # no Pexels / Pixabay search for an archive-only slot

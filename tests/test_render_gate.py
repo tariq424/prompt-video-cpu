@@ -255,9 +255,11 @@ def test_a_rung_that_worked_earlier_still_goes_off_after_failures_in_a_row():
     assert not g4.blocked("motion")                                                       # quick failures cost nothing
 
 
-def test_stock_comes_after_the_ai_picture_rungs():
-    names = rung_walk.walk_names()
-    assert names.index("stock") == names.index("chatgpt_chain") + 1 and names.index("ai_image") < names.index("stock")
+def test_stock_comes_after_the_ai_picture_rungs_unreal_and_rapier():
+    # owner 2026-12-07 eve: stock is a true last resort - after the AI picture rungs, Unreal and Rapier
+    for text in (None, "The crew talked about the long trip home.", "Sales grew 40 percent from 2019 to 2023."):
+        names = rung_walk.walk_names(text)
+        assert all(names.index(n) < names.index("stock") for n in ("grok", "ai_image", "chatgpt_chain", "unreal", "physics_react"))
 
 
 def test_the_source_budget_follows_the_sources_length(tmp_path):

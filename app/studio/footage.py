@@ -986,7 +986,7 @@ def fill(cfg, slots, orient, need, out_dir, log, stop, want_long_side, max_secs,
         kept = queries_for_stock(qs, text, people)
         dropped = [str(q).strip() for q in qs if str(q).strip() and str(q).strip() not in kept]
         if dropped: log(f"  {s['id']}: stock search skipped named person: " + "; ".join(dropped)[:140])
-        cands[s["id"]] = search_slot(kept[:3], orient, text, log, want_long_side, st["cache"], people=people)
+        cands[s["id"]] = [] if s.get("archive_only") else search_slot(kept[:3], orient, text, log, want_long_side, st["cache"], people=people)
         if os_job is not None:   # owner 2026-12-07: licence-checked open-source media the PLANNER gathered for this beat go
             from . import open_sources   # first in line; ranking, vision check and download stay exactly as for any stock clip
             mine = open_sources.stock_candidates(os_job, s["id"], orient)
