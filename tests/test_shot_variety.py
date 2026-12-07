@@ -75,6 +75,7 @@ def test_music_rotates_least_recently_used_and_grows_a_thin_mood(tmp_path, monke
     monkeypatch.setattr(music_gen, "allowed", lambda c: True)
     monkeypatch.setattr(music_gen, "generate", lambda c, desc, out, log, evidence_dir=None: (made.append(desc), Path(out).write_bytes(b"y")))
     cfg.update(music_min_per_mood=4, music_grow_per_day=3)
+    music._GEN_FAIL.clear()   # no cooldown left by an earlier failed generation
     new = music.choose(cfg, "bed", "somber", rng, lambda m: None)
     assert made and new.name.startswith("somber_") and new.name not in got and "with " in made[0]
 

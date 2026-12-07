@@ -129,7 +129,7 @@ class ServiceRotation(unittest.TestCase):
 
     def test_fixed_priority_gemini_last(self):
         calls = []
-        cfg = {"jobs_dir": str(self.root / "jobs"), "imagegen_delay_secs": [0, 0]}   # the defaults: hf -> chatgpt -> bing -> gemini
+        cfg = {"jobs_dir": str(self.root / "jobs"), "imagegen_delay_secs": [0, 0]}   # the defaults: cloudflare -> hf -> bing -> chatgpt ... -> gemini
         from app.studio import config
         cfg = dict(config.DEFAULTS, **cfg)
         with patch.object(imagegen, "_session_hf", self.fake("hf", calls, RuntimeError("vision check: plane with four wings"))), \
@@ -139,7 +139,7 @@ class ServiceRotation(unittest.TestCase):
             img, site, _ = imagegen.generate(cfg, self.sd("A"), {"id": "b0", "vo": "x"}, "b0", print)
             imagegen.generate(cfg, self.sd("B"), {"id": "b0", "vo": "x"}, "b0", print)   # next video: hf again, chatgpt cooling
         self.assertEqual(site, "bing")
-        self.assertEqual(calls, ["hf", "chatgpt", "bing", "hf", "bing"])   # Gemini never touched while another works
+        self.assertEqual(calls, ["hf", "bing", "hf", "bing"])   # Gemini never touched while another works (bing now before chatgpt)
 
     def test_one_image_per_beat_by_default(self):
         calls = []

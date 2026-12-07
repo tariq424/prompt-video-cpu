@@ -10,8 +10,12 @@ def kinds(c): return [o["kind"] for o in c["objects"]]
 def test_airliner_and_shards_only_when_the_line_says_so():
     c = scene_beats.clean(_scene("airliner", "fragments", "clock"), 6, "So why does the whole canal run on rain?")
     assert "airliner" not in kinds(c) and "fragments" not in kinds(c)
-    c = scene_beats.clean(_scene("airliner", "fragments"), 6, "The jet broke apart over the runway.")
+    sc = _scene("airliner", "fragments"); sc["objects"][1]["assemble"] = False   # shards breaking apart
+    c = scene_beats.clean(sc, 6, "The jet broke apart over the runway.")
     assert "airliner" in kinds(c) and "fragments" in kinds(c)
+    # owner 2026-12-04 ("floating triangles represent what?"): shards assembling into an abstract shape never stay
+    c = scene_beats.clean(_scene("airliner", "fragments"), 6, "The jet broke apart over the runway.")
+    assert "airliner" in kinds(c) and "fragments" not in kinds(c)
 
 def test_water_and_walls_under_a_canal_line():
     c = scene_beats.clean(_scene("clock"), 6, "Fresh water pours into the lock chamber and lifts the ship.")

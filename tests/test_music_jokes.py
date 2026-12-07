@@ -52,7 +52,9 @@ def test_extra_jokes_random_and_budget(monkeypatch):
 def test_library_mood_choice_and_generation_cap(monkeypatch):
     import random
     from studio import music_gen
-    tmp = Path(tempfile.mkdtemp()); cfg = {"jobs_dir": str(tmp / "jobs"), "music_generate_per_day": 1}
+    music._GEN_FAIL.clear()   # a failed generation in another test must not leave its 1-hour cooldown here
+    # music_min_per_mood 1: this test is about reuse vs one new track; growing thin moods is test_shot_variety's
+    tmp = Path(tempfile.mkdtemp()); cfg = {"jobs_dir": str(tmp / "jobs"), "music_generate_per_day": 1, "music_min_per_mood": 1}
     (tmp / "music" / "bed").mkdir(parents=True)
     ff("-f", "lavfi", "-i", "sine=f=220:d=6", tmp / "music" / "bed" / "mine.mp3")
     ff("-f", "lavfi", "-i", "sine=f=330:d=6", tmp / "music" / "bed" / "classical_1.mp3")

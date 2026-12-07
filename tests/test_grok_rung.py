@@ -21,7 +21,7 @@ def test_grok_is_a_picture_service_after_chatgpt():
     assert "grok" in imagegen.PROVIDERS
     order = config.DEFAULTS["imagegen_providers"] if hasattr(config, "DEFAULTS") else None
     order = order or next(v for k, v in vars(config).items() if isinstance(v, dict) and "imagegen_providers" in v)["imagegen_providers"]
-    assert order.index("grok") == order.index("chatgpt") + 1
+    assert order.index("grok") > order.index("chatgpt")   # Flow's 0-credit stills (r14) now sit between them
 
 
 def _clip(p):
