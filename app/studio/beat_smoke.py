@@ -76,6 +76,10 @@ CATALOG = {
                       "a sentence END is a Whisper period followed by a real pause (STOP_GAP), a START follows a heard period; "
                       "refine() sets both edges from Whisper word times on the source audio and ends on the sentence's last "
                       "word plus a breath; ends_quiet() drops any excerpt whose sound is still speech at the cut"),
+    "ai-lookalike": ("2026-12-06 AI reckoning explainer: 14 Flow pictures were 'Photorealistic image of Michael Cembalest ... Daron "
+                     "Acemoglu ... Alexandr Wang' (the job predates the flow_no_source_people prompt check)", "guard: a Flow picture "
+                     "whose prompt named a person of the cast shows a still of the source at its line's moment (lookalike.py); "
+                     "backup: the picture stays and the log says so"),
     "source-run": ("2026-12-06 owner, AI reckoning Short: 'duplicate rendering' - every beat was ONE source clip for 10-32 s, "
                    "the same two podcast angles for 3 minutes", "guard: a source shot over 9 s in a Short gets cutaways of what is "
                    "said (Asset Bible, else the explainer's pictures) while the source plays on (short_variety.py); backup: the "
@@ -323,6 +327,12 @@ def guard(data, pub, log=print):
     pub = Path(pub); tall = _tall(data); done = []; job = _job_of(pub)
     _cards(data, done)
     _card_early(data, done)
+    if job is not None:   # owner 2026-12-04: real people come from the source, never an AI lookalike
+        try:
+            from . import lookalike
+            lookalike.fix(data, pub, job, log, done)
+        except Exception as e_:
+            log(f"  lookalike check: skipped ({type(e_).__name__}: {str(e_)[:100]})")
     _native_decoder(data, pub, done)
     _cold_open_follows_edits(data, done)
     for b in data.get("beats") or []:
