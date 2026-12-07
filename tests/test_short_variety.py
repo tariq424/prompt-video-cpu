@@ -81,3 +81,29 @@ def test_a_picture_shown_again_gets_a_move_it_has_not_had(tmp_path, monkeypatch)
     cm.framed_copy(data, pub, {"camera_moves": "framed", "atlas_subshots": False, "reframe": False, "cpu_parallax": True})
     a1, _, a2 = (bg["cam"] for bg in data["beats"][0]["bgs"])
     assert a1 == "push" and a2 != "push" and a2 in cm.REPEAT_MOVES
+
+
+def test_a_picture_with_a_face_is_never_a_cutaway(tmp_path, monkeypatch):
+    """2026-12-06: the first cutaways put the explainer's AI 'J.P. Morgan office' trio beside lines about Cembalest - an AI
+    lookalike of a real person (owner 2026-12-04: real people come from the source)."""
+    job, pub, data = _job(tmp_path, bible=True)
+    monkeypatch.setattr(short_variety, "_has_face", lambda p: "spreads" in str(p))
+    short_variety.cutaways(data, pub, job, lambda m: None, [], probe=lambda s: 60.0)
+    assert not any("spreads" in bg["src"] for bg in data["beats"][0]["bgs"])
+    b = json.loads((job / "assets" / "bible.json").read_text(encoding="utf-8"))
+    b["entities"][0]["kind"] = "character"; (job / "assets" / "bible.json").write_text(json.dumps(b), encoding="utf-8")
+    assert not any(it["kind"] == "bible" for it in short_variety._pool(job, pub))   # a person's reference picture: never
+
+
+def test_a_face_cutaway_already_in_a_timeline_is_replaced(tmp_path, monkeypatch):
+    job, pub, data = _job(tmp_path, bible=True)
+    short_variety.cutaways(data, pub, job, lambda m: None, [], probe=lambda s: 60.0)
+    assert any("spreads" in bg["src"] for bg in data["beats"][0]["bgs"])
+    monkeypatch.setattr(short_variety, "_has_face", lambda p: "spreads" in str(p))
+    done = []
+    short_variety.cutaways(data, pub, job, lambda m: None, done, probe=lambda s: 60.0)
+    bgs = data["beats"][0]["bgs"]
+    assert not any("spreads" in bg["src"] for bg in bgs) and any("/xa/" in bg["src"] for bg in bgs)
+    srcs = [bg for bg in bgs if bg["src"] == "media/fb/talk.mp4"]
+    assert srcs[0]["from"] == 0 and all(s["start"] == s["from"] for s in srcs[1:])
+    assert any("face taken out" in w for _, _, w in done)

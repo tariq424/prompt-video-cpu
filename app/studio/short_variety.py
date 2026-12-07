@@ -40,6 +40,21 @@ def _source(bg):
     return str(bg.get("tag") or "").upper().startswith("SOURCE")
 
 
+def _has_face(path):
+    """True when a picture (or a clip's frames) shows a person's face. owner 2026-12-04 (source-first, real people): a named
+    person is shown from the source, never as an AI lookalike - 2026-12-06 the first cutaways put the explainer's generated
+    'J.P. Morgan office' trio beside lines about Cembalest. A Short's people come from its source shots, so a cutaway never
+    shows a face."""
+    try:
+        from . import reframe
+        import cv2
+        p = Path(path)
+        frames = [cv2.imread(str(p))] if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp") else reframe._frames(p, k=3, width=640)
+        return any(f is not None and reframe.faces(f, min_frac=0.03) for f in frames)
+    except Exception:
+        return True   # unsure: not a cutaway
+
+
 def _pool(job, pub):
     """[{src (under the explainer's or the job's folder), type, tag, words, root, kind}] - every picture this job already has."""
     out = []
@@ -50,11 +65,12 @@ def _pool(job, pub):
         bible = {}
     for e in bible.get("entities") or []:
         files = [e.get("file")] + [a.get("file") if isinstance(a, dict) else a for a in (e.get("angles") or {}).values()]
+        if e.get("kind") == "character": continue   # a person: the source shows them, never their reference picture
         for f in files:
             if f and (job / f).is_file():
                 out.append({"src": f, "root": job, "type": "image", "tag": "GENERATED · ASSET BIBLE", "kind": "bible",
                             "words": {_stem(w) for x in (e.get("words") or []) + [e.get("name") or ""] for w in _words(str(x).split())}})
-    ep = job / "build" / "public"
+    ep = job / "build" / "public"; faced = {}
     try: ex = json.loads((ep / "teaser.json").read_text(encoding="utf-8"))
     except (OSError, ValueError): ex = {}
     for b in ex.get("beats") or []:
@@ -63,6 +79,8 @@ def _pool(job, pub):
             if bg.get("type") not in ("image", "video") or _source(bg) or bg.get("user") or bg.get("quote") or not bg.get("src"): continue
             if not (ep / bg["src"]).is_file(): continue
             if CARD.search(Path(bg["src"]).name) or "CARD" in str(bg.get("tag") or "").upper(): continue   # the explainer's own title / end card
+            if bg["src"] not in faced: faced[bg["src"]] = _has_face(ep / bg["src"])
+            if faced[bg["src"]]: continue
             a = float(bg.get("from") or 0); e_ = float(bgs[i + 1].get("from") or b.get("dur") or 0) if i + 1 < len(bgs) else float(b.get("dur") or 0)
             said = [w[0] for w in b.get("words") or [] if a - 1.0 <= float(w[1]) <= e_ + 1.0]
             ws = {_stem(w) for w in _words(said)}
@@ -96,12 +114,30 @@ def _place(item, pub):
     return str(dest.relative_to(pub)).replace("\\", "/")
 
 
+def _uncut(b):
+    """Undo this module's cutaways in a beat: the cutaways and the source's continuation pieces go, the source shot they cut
+    runs whole again (the next cutaways() pass cuts it afresh). -> cutaways removed."""
+    out, n, last = [], 0, None
+    for bg in b.get("bgs") or []:
+        if "/xa/" in str(bg.get("src")):
+            n += 1; continue
+        if last is not None and bg.get("cut") and bg.get("src") == last.get("src") and _source(bg):
+            continue   # the source carrying on after a cutaway
+        out.append(bg); last = bg if _source(bg) and bg.get("type") == "video" else None
+    b["bgs"] = out
+    return n
+
+
 def cutaways(data, pub, job, log=print, done=None, probe=None):
     """Break up long source shots in a Short with cutaways of what is said (see the module note). -> number of cutaways added."""
     pub, job = Path(pub), Path(job)
     done = done if done is not None else []
     if not ((data.get("h") or 1920) > (data.get("w") or 1080)) or pub.parent.name != "short": return 0
     pool = None
+    for b in data.get("beats") or []:   # a cutaway made before the face rule: the beat is cut again from its source shot
+        if any("/xa/" in str(bg.get("src")) and _has_face(pub / bg["src"]) for bg in b.get("bgs") or []):
+            n = _uncut(b)
+            done.append((b.get("id"), "source-run", f"{n} cutaway(s) with a face taken out (real people come from the source)"))
     used = {bg.get("src") for b in data.get("beats") or [] for bg in b.get("bgs") or [] if "/xa/" in str(bg.get("src"))}
     added = 0
     for b in data.get("beats") or []:
