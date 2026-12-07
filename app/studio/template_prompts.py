@@ -40,10 +40,13 @@ def parse(text):
     return out
 
 
-def fill(llm, system, plan, thread, log, jobdir=None):
-    """Send the end-of-chat message and put the prompts on the plan's visuals. -> how many visuals got one."""
+def fill(llm, system, plan, thread, log, jobdir=None, per_beat=False):
+    """Send the end-of-chat message and put the prompts on the plan's visuals. -> how many visuals got one.
+    per_beat (a Short): one scene per beat (section), put on the beat itself as s["template_prompt"]."""
     try:
         template = TEMPLATE_FILE.read_text(encoding="utf-8")
+        if per_beat:
+            return _fill_beats(llm, system, plan, thread, log, jobdir, template)
         counts = "\n".join(f"Section {k}: {len(s.get('visuals') or [])} scene(s)" for k, s in enumerate(plan["sections"], 1))
         llm.thread = thread
         try:
@@ -73,3 +76,26 @@ def fill(llm, system, plan, thread, log, jobdir=None):
             raise
         log(f"  visual prompts from the script chat failed ({str(e)[:120]}); beats write their own shots")
         return 0
+
+
+def _fill_beats(llm, system, plan, thread, log, jobdir, template):
+    """A Short: one scene per spoken beat ("## SECTION k" = beat k), the prompt on the beat as s["template_prompt"]."""
+    beats = [s for s in plan["sections"] if not s.get("cta")]
+    counts = "\n".join(f"Section {k}: 1 scene (beat {k})" for k in range(1, len(beats) + 1))
+    llm.thread = thread
+    try:
+        ans = llm.trace("template prompts (short)").follow_up(system, END_OF_CHAT.format(counts=counts, template=template))
+    finally:
+        llm.thread = None
+    if jobdir:
+        try:
+            (Path(jobdir) / "template_prompts_short.txt").write_text(ans, encoding="utf-8")
+        except OSError:
+            pass
+    got, n = parse(ans), 0
+    for k, s in enumerate(beats, 1):
+        if got.get(k):
+            s["template_prompt"], s["template_narration"] = got[k][0]
+            n += 1
+    log(f"  visual prompts (last message of the Short's script chat, owner's template): {n} of {len(beats)} beats")
+    return n

@@ -328,6 +328,20 @@ def short_fallback(job, plan, cfg, wg, log, stop, dbg=None):
     # source evidence allowed, no checked stock clip) get their Grok clip / still made NOW, in story order, each seeded from its
     # Asset Bible place / object or the previous Grok picture; the walk's grok rung (qc_repair._rung_grok) then finds it
     # premade in short/director/<beat>/grok and nothing is generated while beats are stitched
+    # owner 2026-12-07 eve (two-step DeepSeek, Shorts): the template prompts written at the end of the Short's script chat go
+    # to Google Flow in ONE batch - the primary B-roll for every beat that will not show source evidence; Grok, the archives
+    # and the other rungs fill the gaps (a beat with a Flow picture is not prebaked for Grok)
+    flow_pics = {}
+    fscenes = [{"id": s_["id"], "prompt": s_["template_prompt"], "narration": s_["vo"]} for s_ in spoken
+               if s_.get("template_prompt") and not (s_.get("director") or {}).get("source_allowed")]
+    if fscenes:
+        try:
+            from . import flow_batch
+            flow_pics = flow_batch.run(cfg, job, fscenes, log, stop, sub="flow_batch_short") or {}
+            log(f"Short: Flow batch - {len(flow_pics)} of {len(fscenes)} beat(s) have their template picture")
+        except Exception as e:
+            if str(e) == "cancelled" or type(e).__name__ == "Paused": raise
+            log(f"  Short Flow batch skipped ({' '.join(str(e).split())[:120]})")
     if cfg.get("grok_rung_on", True) and cfg.get("grok_prebake_short", True):
         try:
             from . import asset_bible, grok_rung
@@ -337,9 +351,9 @@ def short_fallback(job, plan, cfg, wg, log, stop, dbg=None):
                 b = s_["id"]; gw = sd / "director" / b / "grok"
                 if "grok" not in rung_walk.walk_names(s_["vo"]) or (s_.get("director") or {}).get("source_allowed"): continue
                 if any(media.ok(sd / "stock" / "clips" / f"{c['id']}.mp4", 0.3) for c in picks.get(b, [])): continue
-                if grok_rung.premade(gw): continue
+                if grok_rung.premade(gw) or b in flow_pics: continue
                 ent = asset_bible.match(bible, s_["vo"]) if bible else None
-                g_items.append({"id": b, "prompt": grok_rung.shot(cfg, s_["vo"], log), "section": "short", "work": gw,
+                g_items.append({"id": b, "prompt": s_.get("template_prompt") or grok_rung.shot(cfg, s_["vo"], log), "section": "short", "work": gw,
                                 "seed": str(job / ent["file"]) if ent and ent.get("kind") != "character" and ent.get("file") else None})
             if g_items: grok_rung.prebake(cfg, job, g_items, log, stop, 1080, 1920, plan_file="grok_plan_short.json")
         except Exception as e:
@@ -379,6 +393,17 @@ def short_fallback(job, plan, cfg, wg, log, stop, dbg=None):
                 item = dict(item); item["src"] = str(Path(item.pop("path")).relative_to(sd)).replace("\\", "/")
                 selected["item"] = item
                 return "fired", f"source evidence at {item.get('timestamp')}s", item
+            if name == "flow_batch":   # this beat's picture from the Short's one Flow batch (its template prompt)
+                pic = flow_pics.get(bid)
+                if not pic:
+                    return "skipped", "no Flow batch picture for this beat", None
+                from . import flow_batch
+                clip = flow_batch.clip_for(pic)
+                if clip:
+                    r = rung_walk._fire_picture(ctx, "flow_batch", clip, pic, "Flow Veo clip (camera move)")
+                    if r[0] == "fired":
+                        return r
+                return rung_walk.picture_attempt(ctx, pic, "Flow batch picture")
             if name in ("stock", "archive"):   # archive: only the planner's public-domain / CC clips (ids "os...")
                 valid = [c for c in picks.get(bid, []) if media.ok(sd / "stock" / "clips" / f"{c['id']}.mp4", 0.3)
                          and (name == "stock" or str(c.get("id", "")).startswith("os"))]
@@ -396,6 +421,10 @@ def short_fallback(job, plan, cfg, wg, log, stop, dbg=None):
             attempts.append({"rung": name, "status": result[0], "reason": result[1]})
             return result
         names = roadmap.legal_head(rung_walk.walk_names(vo))
+        if bid in flow_pics:   # Flow is the primary B-roll: right after the source, before the archives and Grok
+            names = [n for n in names if n not in ("flow_batch", "archive")]
+            at = names.index("source") + 1 if "source" in names else 0
+            names[at:at] = ["flow_batch", "archive"]
         if roadmap.backup(rmb, bid): names.insert(names.index("card") if "card" in names else len(names), "snapshot")
         rung = rung_walk.climb(bid, vo, vo, roadmap.budgeted(rmb, bid, recorded, spent, budget_s), log, stop, names=names,
                                guard=rung_guard.for_job(job))

@@ -48,3 +48,20 @@ def test_the_chat_is_recorded_and_the_follow_up_carries_it(monkeypatch):
 def test_flow_comes_before_the_archives_in_the_legal_chain():
     c = roadmap.chain("He sat with his mother.", has_source=True)
     assert c.index("flow_batch") < c.index("archive") < c.index("grok")
+
+
+def test_a_short_gets_one_template_prompt_per_beat_from_the_same_chat(monkeypatch):
+    sent = []
+    def fake_chat(self, system, user, max_tokens, web=False, history=None):
+        sent.append((user, list(history or [])))
+        return ANSWER
+    monkeypatch.setattr(llm_mod.LLM, "_chat", fake_chat)
+    llm = llm_mod.LLM({"script_provider": "deepseek", "deepseek_model": "m"}, print)
+    thread = [{"role": "user", "content": "write the Short"}, {"role": "assistant", "content": '{"beats": []}'}]
+    plan = {"sections": [{"id": "b0", "vo": "a"}, {"id": "b1", "vo": "b"}, {"id": "b2", "vo": "c", "cta": True}]}
+    assert tp.fill(llm, "S", plan, thread, print, per_beat=True) == 2
+    user, history = sent[-1]
+    assert "Section 1: 1 scene (beat 1)" in user and "Section 3" not in user and history == thread
+    assert plan["sections"][0]["template_prompt"].startswith("Aerial view of Cape Canaveral")   # beat 1 = SECTION 1's first scene
+    assert plan["sections"][1]["template_prompt"].startswith("Close-up of a mission control console")
+    assert "template_prompt" not in plan["sections"][2]   # the call to action has no picture prompt

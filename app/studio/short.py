@@ -315,6 +315,7 @@ def write_short(cfg, meta, transcript, secs, mode, long_title, log, stop, srcdir
             prompt += '\nBEGINNER PRIORITY: depth over breadth. Explain one core technical idea per beat instead of listing many features. Keep the technical names of the chosen idea, and explain what they mean immediately. Omit secondary features that would introduce more terms than you have room to explain.'
             if smoke:
                 prompt += f'\nFor this 30-second test, use the TWO beats to explain ONE technical idea from the title/notes, in {int(words * lo)}-{int(words * hi)} words TOTAL. Do not introduce API keys, radar, lightning density or other secondary jargon unless that is the chosen topic. Keep source_spoken to 2-4 words so the closing line stays short. Plain and clear; no jokes (they are added separately).'
+        if cfg.get("two_step_prompts", True): llm.thread = []   # owner 2026-12-07 eve: the script is step 1 of ONE chat
         try: j = llm.trace("short script").chat_json(SYSTEM, prompt, max_tokens=8000, check=chk)
         except RuntimeError:
             if tries:
@@ -351,6 +352,14 @@ def write_short(cfg, meta, transcript, secs, mode, long_title, log, stop, srcdir
                                      "protect": [str(b.get("take") or "")] if _quoted(b.get("take"), b["vo"]) else [],
                                      "still_prompt": str(b.get("still_prompt") or "")[:500], "motion": str(b.get("motion") or "")[:160],
                                      "visuals": [{"type": "chart", "chart": g["g"], "at": g.get("at")} for g in gs]})
+        # step 2, straight after the script in the same chat: every beat's visual prompt in the owner's template
+        # (template_prompts.py, the same AI_INSTRUCTIONS.txt as the explainer); the narration is not sent back
+        thread, llm.thread = llm.thread, None
+        if thread is not None:
+            if not thread:   # the script that was kept came from a near-miss retry: that exchange is the chat
+                thread = [{"role": "user", "content": prompt}, {"role": "assistant", "content": json.dumps(j, ensure_ascii=False)}]
+            from . import template_prompts
+            template_prompts.fill(llm, SYSTEM, plan, thread, log, Path(srcdir).parent, per_beat=True)
         log("Checking the Short against the source (names, attributions, numbers)...")
         if smoke: plan['smoke'] = True
         plan = fact_check(llm, plan, meta, transcript, log, stop, cfg)   # an opinion of ours (take) is protected from here on
