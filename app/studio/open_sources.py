@@ -502,7 +502,7 @@ def collect(cfg, job, beats, log=print, kind="explainer", facts=None, use_gemini
     _tow(out, f.parent / "open_sources", log)
     f.write_text(json.dumps(out, indent=1, ensure_ascii=False), encoding="utf-8")
     n = sum(len(v) for v in out.values())
-    log(f"  open sources: {n} licence-checked item(s) for {len(out)} of {len(beats)} beat(s) from {tried} Gemini link(s) "
+    log(f"  open sources: {n} licence-checked item(s) for {len(out)} of {len(beats)} beat(s) from {tried} link(s) "
         f"+ archive searches in {time.time() - t0:.0f}s ({_dir(kind)}/open_sources.json) - the rungs use them first")
     return out
 
