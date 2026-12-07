@@ -9,7 +9,7 @@ enforce(data, pub, job, cfg, ...) runs inside beat_smoke.guard, so every render 
     portal window (fit=portal: framed over its blurred self, with the credit chip as its callout), muted (backgrounds are);
   * all third-party seconds together stay under legal_third_party_share of the runtime - once spent, a source shot gives
     way entirely;
-  * the rest of its slot gets a picture of what is said there from this job's own pool (Asset Bible, the explainer's own
+  * the rest of its slot gets a new picture every FILL_MAX seconds or sooner, each of what is said there from this job's own pool (Asset Bible, the explainer's own
     generated / stock pictures - short_variety._pool: never a face, never another source clip), else a headline card of the
     line itself;
   * a quote with its own sound is never made (config: legal_sources forces source_quotes off); an old one is left alone and
@@ -18,10 +18,12 @@ The owner's own footage (source_visuals.own) is exempt. manifest(...) writes <jo
 license or why it is safe, and the third-party clips with their seconds.
 Settings: legal_sources (true), legal_clip_max (4.0), legal_third_party_share (0.15)."""
 import json
+import math
 import re
 import time
 from pathlib import Path
 
+FILL_MAX = 5.0    # the gap a source shot leaves is filled with a new picture at least this often
 MIN_PIECE = 1.5   # a source piece shorter than this is not worth showing: the fill takes the whole slot
 
 
@@ -100,8 +102,10 @@ def enforce(data, pub, job, cfg, log=print, done=None, probe=None):
                 from . import short_variety
                 try: pool = short_variety._pool(job, pub)
                 except Exception: pool = []
-            out.append(_fill(b, a + keep, L - keep, pool, used, pub, probe))
-            cut += L - keep
+            rest = L - keep; k = max(1, math.ceil(rest / FILL_MAX)); step = rest / k
+            for j in range(k):   # a new picture every few seconds, each fitting what is said in its own stretch
+                out.append(_fill(b, a + keep + j * step, step, pool, used, pub, probe))
+            cut += rest
             changed.append(f"{L:.1f}s source shot -> {keep:.1f}s evidence + {L - keep:.1f}s of our own")
         if changed:
             b["bgs"] = out

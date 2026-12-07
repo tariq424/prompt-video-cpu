@@ -1298,6 +1298,50 @@ def _urlify_props(props, pub, k):
     return props
 
 
+def drop_beat(job, bid, log=print, k="short"):
+    """Take one whole beat out of a finished Remotion video (owner 2026-12-07, repeat-line: India Short b10 only repeated b9's
+    last sentence). The beat's frames are cut from the video and its seconds from the narration track (the timeline's audio),
+    later beats move up, the timeline's total shrinks. Frame-exact: the whole file is re-encoded once (ENC_S). The old video
+    and timeline are kept as an undo step (history/NNN: old_video.mp4, teaser.json). -> seconds removed."""
+    from .pipeline import Job
+    job = Path(job); outp = _tl_out(job, k); pub = _tl_pub(job, k); tz = _tl_json(job, k)
+    frames, total = short_frames(tz) if k == "short" else _frames_of(tz)
+    row = next((x for x in frames if x[0] == bid), None)
+    if row is None: raise ValueError(f"no beat {bid}")
+    _, a, e = row; i = next(n for n, b in enumerate(tz["beats"]) if b["id"] == bid)
+    if i == len(tz["beats"]) - 1: raise ValueError("the last beat (end card) is not dropped")
+    d = round(tz["beats"][i + 1]["start"] - tz["beats"][i]["start"], 3)
+    hd = _hnew(job); shutil.copy2(pub / "teaser.json", hd / "teaser.json"); shutil.copy2(outp, hd / "old_video.mp4")
+    pre = _nframes(outp); t0, t1 = a / FPS_S, e / FPS_S
+    tmp = outp.with_name(outp.stem + "_drop.mp4")
+    media.ff("-i", outp, "-filter_complex",
+             f"[0:v]trim=end_frame={a},setpts=PTS-STARTPTS[v0];[0:v]trim=start_frame={e},setpts=PTS-STARTPTS[v1];"
+             f"[0:a]atrim=end={t0:.4f},asetpts=PTS-STARTPTS[a0];[0:a]atrim=start={t1:.4f},asetpts=PTS-STARTPTS[a1];"
+             "[v0][a0][v1][a1]concat=n=2:v=1:a=1[v][a]", "-map", "[v]", "-map", "[a]", *ENC_S, "-c:a", "aac", "-b:a", "192k",
+             "-movflags", "+faststart", tmp, timeout=1800)
+    if abs(_nframes(tmp) - (pre - (e - a))) > 1: raise RuntimeError(f"drop {bid}: {_nframes(tmp)} frames, expected {pre - (e - a)}")
+    vo = pub / str(tz.get("audio") or "voice.wav")
+    if vo.is_file():
+        shutil.copy2(vo, hd / ("old_" + vo.name)); vt = vo.with_name(vo.stem + "_drop" + vo.suffix)
+        media.ff("-i", vo, "-filter_complex", f"[0:a]atrim=end={t0:.4f},asetpts=PTS-STARTPTS[a0];"
+                 f"[0:a]atrim=start={t1:.4f},asetpts=PTS-STARTPTS[a1];[a0][a1]concat=n=2:v=0:a=1[a]", "-map", "[a]", vt, timeout=600)
+        replace_file(vt, vo, log)
+    replace_file(tmp, outp, log)
+    del tz["beats"][i]
+    for b in tz["beats"][i:]: b["start"] = round(b["start"] - d, 3)
+    tz["total"] = round(float(tz["total"]) - d, 3)
+    (pub / "teaser.json").write_text(json.dumps(tz, indent=1, ensure_ascii=False), encoding="utf-8")
+    meta = {"beat": bid, "beats": [bid], "kind": k, "type": "drop", "t": time.strftime("%Y-%m-%d %H:%M"),
+            "label": f"Beat {bid} taken out ({d:.2f}s)", "range": [a, e], "after": _ostamp(outp), "out": str(outp)}
+    (hd / "meta.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
+    j = Job(job); es = j.state.get("edits", [])
+    es.append({"beat": bid, "fit": "drop", "t": time.time(), "kind": k, "h": int(hd.name), "user": False})
+    j.save(edits=es, edit_last={"beat": bid, "ok": True, "msg": f"Beat {bid} taken out.", "t": time.time()})
+    _stamp_keyframes(job, k)
+    log(f"Drop: beat {bid} ({d:.2f}s, frames {a}-{e}) taken out; {pre} -> {_nframes(outp)} frames (undo step {int(hd.name)})")
+    return d
+
+
 def apply_many(job, edits, cfg, log, label="batch"):
     """owner 2026-12-04: "if doing several beats in one pass would be much faster, then please make that change". Several
     explainer slots / Short beats re-made at once: edits = [(bid, sd, lay)] (lay as layout() gives it). Each beat's frames are

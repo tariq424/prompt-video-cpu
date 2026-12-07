@@ -84,3 +84,23 @@ def test_postmortem_reads_walk_route_and_precheck_lines():
     ])
     got = postmortem.scan(log)
     assert sorted(f["rung"] for f in got["failures"]) == ["grok", "stock"] and got["fired"] == {"grok": 1}
+
+
+def test_end_card_badge_never_cut_mid_word():
+    """Gemini judge 2026-12-07 India Short: 'DEFENCE LEAKS · CONDENSE'."""
+    from studio.short import fit_badge
+    assert fit_badge("DEFENCE LEAKS · CONDENSED") == "DEFENCE LEAKS"
+    assert fit_badge("MOONSHOTS #293 · CONDENSED") == "MOONSHOTS #293"
+    assert fit_badge("AI · CONDENSED") == "AI · CONDENSED"
+    assert fit_badge("A VERY LONG SERIES NAME THAT GOES ON") == "A VERY LONG SERIES NAME"
+
+
+def test_a_sentence_the_next_beat_repeats_leaves_the_earlier_beat():
+    """Gemini judge 2026-12-07 India Short 2:39: the punch-up line closed b9 and was all of b10."""
+    from studio.short import dedupe_beats
+    s = [{"id": "b9", "vo": "Culture is the problem. So it's not the plan that's the problem \u2014 it's the plan to have a plan.",
+          "punchline": "So it's not the plan that's the problem \u2014 it's the plan to have a plan."},
+         {"id": "b10", "vo": "So it's not the plan that's the problem\u2014it's the plan to have a plan."},
+         {"id": "b11", "vo": "Follow for more.", "cta": {}}]
+    assert dedupe_beats(s, lambda *_: None) == 1
+    assert s[0]["vo"] == "Culture is the problem." and "punchline" not in s[0] and s[1]["vo"].startswith("So it's")

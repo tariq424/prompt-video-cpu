@@ -109,6 +109,35 @@ Reply with ONLY JSON:
 
 def _log_none(m): pass
 
+def fit_badge(tag, n=24):
+    """The end card's pill label in n characters, never cut mid-word (Gemini judge 2026-12-07, India Short: 'DEFENCE LEAKS ·
+    CONDENSE'). Too long: the trailing ' · PART' goes first, then whole words from the end."""
+    t = " ".join(str(tag or "").split())
+    while len(t) > n and " · " in t:
+        t = t.rsplit(" · ", 1)[0].strip()
+    if len(t) > n:
+        t = t[:n + 1].rsplit(" ", 1)[0] if " " in t[:n + 1] else t[:n]
+    return t.rstrip(" ·-")
+
+
+def dedupe_beats(sections, log=print):
+    """A sentence a beat repeats from the beat right before it is taken out of the EARLIER beat (Gemini judge 2026-12-07, India
+    Short 2:39: the punch-up line closed b9 and was all of b10, so it was heard twice in a row). -> beats changed."""
+    import re as _re
+    def sents(t): return [x for x in _re.split(r"(?<=[.!?])\s+", str(t or "").strip()) if x]
+    def norm(x): return _re.sub(r"[^a-z0-9]+", " ", x.lower()).strip()
+    n = 0
+    for a, b in zip(sections, sections[1:]):
+        if a.get("cta") or b.get("cta"): continue
+        later = {norm(x) for x in sents(b.get("vo"))}
+        sa = sents(a.get("vo")); keep = [x for x in sa if norm(x) not in later]
+        if len(keep) < len(sa) and keep:
+            a["vo"] = " ".join(keep); n += 1
+            if a.get("punchline") and norm(a["punchline"]) in later: a.pop("punchline", None)
+            log(f"  repeat check {a.get('id')}: {len(sa) - len(keep)} sentence(s) also spoken in {b.get('id')} taken out")
+    return n
+
+
 def _clean_backdrop(bd, vo):
     """Validate the script AI's fallback graphic; anything malformed becomes a headline card."""
     if isinstance(bd, dict) and bd.get("kind") == "map":
@@ -376,7 +405,7 @@ def write_short(cfg, meta, transcript, secs, mode, long_title, log, stop, srcdir
     # the description only.
     cta_vo = "Follow for more."
     # CB-011: end card needs a title (Remotion draws the card only when title/thumb/play is set)
-    cta = {"kind": "cta", "badge": str(plan.get("tag") or "")[:24], "title": str(plan.get("title") or "")[:80],
+    cta = {"kind": "cta", "badge": fit_badge(plan.get("tag")), "title": str(plan.get("title") or "")[:80],
            "line": "Follow for more", "play": False, "arrow": True}
     plan["sections"].append({"id": f"b{len(plan['sections'])}", "title": "Call to action", "vo": cta_vo, "queries": [], "cta": cta, "visuals": []})
     # CB-011: opening beat gets a hook graphic under the cold-open line when the script left visuals empty
@@ -394,6 +423,7 @@ def write_short(cfg, meta, transcript, secs, mode, long_title, log, stop, srcdir
         if lines:
             opener.setdefault("visuals", []).insert(0, {"type": "chart", "chart": {"kind": "hook", "lines": lines[:4], "accent": min(1, len(lines) - 1)}, "at": None})
             log(f"  {opener['id']}: hook graphic added under the opening line")
+    dedupe_beats(plan["sections"], log)
     w = sum(len(s["vo"].split()) for s in plan["sections"])
     for x in plan["sections"]:   # did the fact-check / jargon passes keep the voice?
         if x.get("cta"): continue

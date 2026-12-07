@@ -80,6 +80,12 @@ CATALOG = {
                      "Acemoglu ... Alexandr Wang' (the job predates the flow_no_source_people prompt check)", "guard: a Flow picture "
                      "whose prompt named a person of the cast shows a still of the source at its line's moment (lookalike.py); "
                      "backup: the picture stays and the log says so"),
+    "badge-cut": ("Gemini judge 2026-12-07 India Short 2:53: the end card's pill read 'DEFENCE LEAKS · CONDENSE' (tag cut at 24 "
+                  "characters)", "short.fit_badge drops the trailing ' · PART', then whole words; guard rebuilds a cut badge from "
+                  "the plan's tag"),
+    "repeat-line": ("Gemini judge 2026-12-07 India Short 2:39: the punch-up line closed b9 and was all of b10 - heard twice in a "
+                    "row", "short.dedupe_beats takes a sentence the next beat repeats out of the earlier beat before the voice "
+                    "is made; an existing video loses the repeating beat (edit.drop_beat)"),
     "legal-source": ("2026-12-07 owner: 'some of our content is not legally sourced ... avoid other party videos which could put "
                      "the channel in jeopardy' (India explainer: 34 KAY Rated source shots of 6-8 s)", "guard: another creator's "
                      "clip plays at most legal_clip_max (4 s) in the portal window, muted and credited, all of them under "
@@ -192,6 +198,20 @@ def _fix_stat(g):
         g.update(value=round(v * 100, 1), suffix="%", decimals=0); return f"{v} shown as {round(v * 100)}%"
     while k < 2 and abs(round(v, k) - v) > 0.1 * abs(v): k += 1
     g["decimals"] = k; return f"{v} shown with {k} decimal(s)"
+
+
+def _cta_badge(data, job, done):
+    """End card pill cut mid-word (badge-cut): rebuilt from the Short plan's tag with short.fit_badge."""
+    try: tag = json.loads((Path(job) / "short" / "plan.json").read_text(encoding="utf-8")).get("tag")
+    except (OSError, ValueError): return
+    if not tag: return
+    from .short import fit_badge
+    want = fit_badge(tag)
+    for b in data.get("beats") or []:
+        for g in b.get("graphics") or []:
+            gg = g.get("g") or {}
+            if gg.get("kind") == "cta" and gg.get("badge") and gg["badge"] != want and want.startswith(gg["badge"][:8]):
+                done.append((b.get("id"), "badge-cut", f"end card label '{gg['badge']}' -> '{want}'")); gg["badge"] = want
 
 
 def _cards(data, done):
@@ -344,6 +364,7 @@ def guard(data, pub, log=print):
         except Exception as e_:
             log(f"  legal gate: skipped ({type(e_).__name__}: {str(e_)[:100]})")
     _native_decoder(data, pub, done)
+    if job is not None: _cta_badge(data, job, done)
     _cold_open_follows_edits(data, done)
     for b in data.get("beats") or []:
         _restore_stills(b, pub, done)
