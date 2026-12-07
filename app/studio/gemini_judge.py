@@ -139,6 +139,7 @@ def ask(cfg, clip, prompt, log, timeout=900):
             page.goto(cfg.get("gemini_url") or ig.URL, wait_until="domcontentloaded", timeout=60000)
             page.wait_for_timeout(5000)
             ig._check(page, "open")
+            _new_chat(page)
             gc._temporary(page)
             gc._upload(page, clip)
             # the upload must finish processing before the question is sent (a long video takes a while)
@@ -148,10 +149,15 @@ def ask(cfg, clip, prompt, log, timeout=900):
                 if not busy.count() or not busy.first.is_visible(): break
                 page.wait_for_timeout(2000)
             page.wait_for_timeout(6000)
-            before = len(ig._responses(page))
+            # 2026-12-07: twice the judge returned an OLD chat's answer (a link list) - the page showed a past
+            # conversation that finished loading after the answers were counted. Only an answer that was not on the
+            # page when the question went out counts.
+            old = set(ig._responses(page))
             ig._send(page, ig._box(page), prompt)
-            ans = ig._wait_answer(page, before, timeout, "video judge")
+            ans = _new_answer(page, old, timeout, ig)
             ig._answered("gemini")
+            try: page.screenshot(path=str(Path(clip).with_suffix(".answer.png")), full_page=False)
+            except Exception: pass
             return ans
         except Exception:
             try: page.screenshot(path=str(Path(clip).with_suffix(".fail.png")), full_page=False)   # what the page showed
@@ -159,6 +165,32 @@ def ask(cfg, clip, prompt, log, timeout=900):
             raise
         finally:
             context.close()
+
+
+def _new_chat(page):
+    """Start from an empty chat: when Gemini reopens a past conversation, its answers must not be mistaken for ours."""
+    try:
+        page.wait_for_timeout(3000)
+        b = page.locator("[aria-label='New chat'], a[href='/app'][aria-label*='New' i], button[aria-label*='New chat' i]").first
+        if b.count() and b.is_visible():
+            b.click(); page.wait_for_timeout(3000)
+    except Exception:
+        pass
+
+
+def _new_answer(page, old, timeout, ig):
+    """Wait for an answer that was not on the page before the question, finished streaming. -> its text."""
+    t0, last, stable = time.time(), "", 0
+    while time.time() - t0 < timeout:
+        page.wait_for_timeout(2500)
+        ig._check(page, "video judge")
+        fresh = [r for r in ig._responses(page) if r not in old]
+        text = fresh[-1].strip() if fresh else ""
+        stable = stable + 1 if text and text == last and not ig._busy(page) else 0
+        last = text
+        if stable >= 2: return text
+    if last: return last
+    raise RuntimeError(f"no answer from Gemini after {timeout}s")
 
 
 def judge(cfg, job, kind, video, data, units, log):

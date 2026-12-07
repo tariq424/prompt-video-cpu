@@ -248,7 +248,11 @@ def _send(page, box, text):
     from .flow import _first
     box.click()
     if box.evaluate("e => e.tagName") in ("TEXTAREA", "INPUT"): box.fill(text)
-    else: page.keyboard.insert_text(text)
+    else:
+        # Gemini restores an unsent draft into the box (2026-12-07: an open-sources link request was left there and the
+        # video judge's question was typed after it - Gemini answered the draft). Empty the box first.
+        page.keyboard.press("Control+A"); page.keyboard.press("Backspace"); page.wait_for_timeout(300)
+        page.keyboard.insert_text(text)
     page.wait_for_timeout(800)
     send = _first(page, ["button[aria-label*='Send message' i]", "button[aria-label*='Send' i]", "button[aria-label*='Submit' i]"], 3000)
     if send:
