@@ -41,6 +41,10 @@ List each problem once, with the times where it happens. If there are no problem
 
 # owner 2026-12-07 eve: a YouTube link instead of a file upload (a short PUBLIC check clip; Gemini cannot open Unlisted)
 LINK = "Watch this YouTube video: {url}\n\n"
+# 2026-12-07 eve: by link Gemini answered {"issues": []} for a video it could not open (asked what was on screen, it said
+# CANNOT WATCH): a link run must prove it watched, else it is "could not run", never a clean pass
+LINK_TAIL = ("\n\nIf you cannot open or watch this video, answer exactly CANNOT WATCH. Otherwise add to the JSON a key "
+             "\"seen\": one short line per 10 seconds saying what picture is on screen.")
 
 
 def _usage_file(cfg):
@@ -212,9 +216,11 @@ def judge(cfg, job, kind, video, data, units, log, url=None):
         prompt = ASK.format(length=mmss(dur), checks="\n".join(f"- {k}: {v}" for k, v in KINDS.items()),
                             beats=beat_lines(data), kinds=", ".join(KINDS))
         if url:
-            prompt = LINK.format(url=url) + prompt.replace("I attached a finished video", "It is a finished video", 1)
+            prompt = LINK.format(url=url) + prompt.replace("I attached a finished video", "It is a finished video", 1) + LINK_TAIL
             log(f"Gemini judge: watching {url} ({mmss(dur)}, YouTube link - no upload)")
             answer = ask(cfg, video, prompt, log, url=url)
+            if "CANNOT WATCH" in answer.upper() or not re.search(r'"seen"\s*:', answer):
+                log(f"  Gemini judge could not watch {url} ({' '.join(answer.split())[:120]}); no verdict"); return None
         else:
             clip = judge_copy(video, Path(job) / "edit" / "judge" / (video.stem + "_480.mp4"))
             _count(cfg)
