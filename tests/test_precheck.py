@@ -12,16 +12,36 @@ def _cfg(tmp):
     return {"jobs_dir": str(tmp / "jobs"), "deepseek_api_key": "x", "script_provider": "deepseek", "precheck_min_free_gb": 0}
 
 
-def test_a_signed_out_rung_fails_opens_its_login_and_writes_the_table(tmp_path, monkeypatch):
-    seen, opened = [], []
+def test_a_signed_out_rung_is_skipped_not_waited_on(tmp_path, monkeypatch):
+    """Owner 2026-12-07: 'no justification waiting for 4 hours on grok login ... log it for postmortem ... move on to the next
+    rung'. A failed sign-in opens no window, is logged for postmortem.PAT_PRE and switches that rung off for the job."""
+    seen, opened, lines = [], [], []
     monkeypatch.setattr(precheck, "_signin", lambda cfg, site, fresh: seen.append(site) or
                         (("signed_in", "ok") if site != "grok" else ("login_wall", "accounts.x.ai")))
     monkeypatch.setattr(precheck, "open_login", lambda cfg, site, log: opened.append(site))
     monkeypatch.setattr(precheck.time, "sleep", lambda s: None)
-    bad = precheck.run(_cfg(tmp_path), tmp_path / "job", lambda *_: None)
-    assert [r["rung"] for r in bad if r.get("site")] == ["grok"] and opened == ["grok"]
+    bad = precheck.run(_cfg(tmp_path), tmp_path / "job", lines.append)
+    assert [r["rung"] for r in bad] == ["grok"] and opened == []
+    assert not [r for r in bad if precheck.fatal(r)]
+    assert precheck.skips(bad) == {"grok_rung_on": False, "grok_video_on": False}
+    assert any("precheck grok: FAILED - " in l and "skipped, next rung" in l for l in lines)
     assert seen.count("grok") == 2                      # retried once before failing
     assert "flow" in seen and (tmp_path / "job" / "build" / "precheck.json").is_file()
+    from studio import postmortem
+    got = postmortem.scan(chr(10).join("[10:00:00] " + l for l in lines))
+    assert [f["rung"] for f in got["failures"]] == ["grok"]
+
+
+def test_a_missing_script_key_still_stops_the_job(tmp_path, monkeypatch):
+    monkeypatch.setattr(precheck, "_signin", lambda cfg, site, fresh: ("signed_in", "ok"))
+    cfg = {**_cfg(tmp_path), "deepseek_api_key": ""}
+    bad = precheck.run(cfg, tmp_path / "job", lambda *_: None)
+    assert [r["rung"] for r in bad if precheck.fatal(r)] == ["script_model"]
+
+
+def test_pipeline_skips_failed_rungs_and_pauses_only_on_fatal_rows():
+    src = (ROOT / "app" / "studio" / "pipeline.py").read_text(encoding="utf-8")
+    assert "precheck.fatal(r)" in src and "precheck.skips(bad)" in src
 
 
 def test_rungs_that_are_off_are_not_checked(tmp_path, monkeypatch):

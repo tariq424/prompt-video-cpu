@@ -8,11 +8,22 @@ saying then, not what our narration says over it.
 check(...) reads the clip every few seconds with the local vision model (cached per clip and second). A graphic that shares no
 number and no real word with our narration around it is a mismatch; the clip is cut again from the local source with that
 stretch left out (jump cut on the same speaker), never running into another beat's moment, and the new stretch is read too.
-Backup: the clip is left as it is and the mismatch is logged."""
-import hashlib, json, re
+Backup: the clip is left as it is and the mismatch is logged.
+
+Speed-up (owner 2026-12-07; the India job spent ~1 h here: a "KAY RATED" channel badge on nearly every frame read as a
+graphic, so almost every stretch was a mismatch and the walk read on through the whole lead-up, 6 times):
+  branding  a text the reads find again and again (BRAND_MIN reads of this source) is the channel's own badge, not a
+            graphic about the moment: it never counts as a mismatch;
+  caps      one clip's walk reads at most `need` + max(6 s, need) of source, best_plan retries twice, and a clip stops
+            after MAX_READS reads (clip kept as it is, logged);
+  progress  each checked clip logs its reads and seconds."""
+import hashlib, json, re, time
 from pathlib import Path
 
 STEP = 3.0      # seconds between reads
+BRAND_MIN = 4   # a text read this many times in one source is its branding / watermark
+MAX_READS = 14  # reads per clip before the check gives up (clip kept)
+RETRIES = 2     # earlier starts best_plan tries
 NEAR = 5.0      # a graphic may echo narration this far before or after it
 PROMPT = ('Look at this video frame. Is there a text graphic added by the video\'s editors on top of the footage (a chart, a fact '
           'box, a statistic panel, a headline card)? Ignore subtitles/captions of spoken words, channel watermarks, logos and '
@@ -49,12 +60,23 @@ class Reader:
         self.f = Path(job) / "qc" / "source_panels.json"; self.cfg, self.local = cfg, Path(local)
         try: self.cache = json.loads(self.f.read_text(encoding="utf-8"))
         except Exception: self.cache = {}
-        self.dirty = False
+        self.dirty = False; self.reads = 0
+
+    @staticmethod
+    def _key(text):
+        return " ".join(sorted(tokens(text)[1]))[:80]
+
+    def branding(self, text):
+        """True when this text is the source's own badge / watermark (read BRAND_MIN times or more in this source)."""
+        k = self._key(text)
+        return bool(k) and sum(1 for v in self.cache.values() if v and self._key(v) == k) >= BRAND_MIN
 
     def at(self, s):
         """-> the graphic's text at source second s, or '' (none)."""
         k = f"{s:.1f}"
         if k not in self.cache:
+            if self.reads >= MAX_READS: raise TimeoutError(f"{MAX_READS} reads")
+            self.reads += 1
             from . import media, footage
             from .llm import parse_json
             img = self.f.parent / f"_panel_{k}.jpg"; self.f.parent.mkdir(parents=True, exist_ok=True)
@@ -97,8 +119,10 @@ def plan(reader, s0, need, words, offset, others, total):
     """Walk the source from s0, keeping stretches whose graphics (if any) match the narration they land under, until `need`
     seconds are kept. offset: the beat second the clip starts at. -> (pieces [(a, b)], dropped [(a, b, text)])."""
     pieces, dropped, kept, s = [], [], 0.0, s0
-    stop = min([a for a, _ in others if a > s0 + 0.5] + [total]) - 0.1
+    stop = min([a for a, _ in others if a > s0 + 0.5] + [total, s0 + need + max(6.0, need)]) - 0.1
     cur = None
+    def bad(t, near):
+        return bool(t) and not getattr(reader, "branding", lambda _t: False)(t) and not matches(t, near)
     while kept < need and s < stop:
         n = min(STEP, stop - s)   # whole steps: a dropped stretch never shrinks the reads that follow it
         text = reader.at(s + n / 2)
@@ -106,7 +130,7 @@ def plan(reader, s0, need, words, offset, others, total):
         near = said_near(words, at, at + n)
         # a graphic still animating in reads as anything (2026-12-06: a blurred "CREDIT SPREAD" panel read as "global
         # temperatures"): a mismatch counts only when a second read, a second later, doesn't match either
-        if text and not matches(text, near) and not matches(reader.at(min(s + n, stop) - 0.2) or "", near):
+        if bad(text, near) and bad(reader.at(min(s + n, stop) - 0.2) or "", near):
             dropped.append((round(s, 2), round(s + n, 2), text)); cur = None
         else:
             take = min(n, need - kept)
@@ -122,7 +146,7 @@ def best_plan(reader, s0, need, words, offset, others, total):
     pieces, dropped = plan(reader, s0, need, words, offset, others, total)
     floor = max([e_ for a, e_ in others if a < s0 and e_ <= s0 + 0.5] + [0.0]) + 0.1
     start = s0
-    for _ in range(6):
+    for _ in range(RETRIES):
         short = need - sum(e_ - a for a, e_ in pieces)
         if not dropped or short < 0.5 or start <= floor: break
         start = max(floor, start - short - STEP)
@@ -140,12 +164,14 @@ def check(b, bg, slot, pub, job, cfg, log, done, tail=1.15):
     total = source_visuals._quick_dur(local) or 0
     s0 = cs + float(bg.get("start") or 0); need = slot + tail
     words = b.get("words") or []; offset = float(bg.get("from") or 0)
+    t0 = time.time(); reader = Reader(job, cfg, local)
     try:
-        reader = Reader(job, cfg, local)
         pieces, dropped = best_plan(reader, s0, need, words, offset, others, total)
-        reader.save()
     except Exception as e:
         log(f"  source panels {b.get('id')}: not read ({type(e).__name__}: {str(e)[:100]}); clip kept as it is"); return False
+    finally:
+        reader.save()
+        if reader.reads: log(f"  source panels {b.get('id')}: {reader.reads} read(s) in {time.time() - t0:.0f}s")
     if not dropped: return False
     if sum(e_ - a for a, e_ in pieces) < need - 0.5:
         for a, e_, t in dropped:

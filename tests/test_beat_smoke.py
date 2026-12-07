@@ -8,6 +8,17 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "app"))
 from studio import beat_smoke, charts, source_visuals  # noqa: E402
 
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _pre_legal(monkeypatch):
+    """These pin the pre-2026-12-07 behaviour of other modules; the legal gate (test_legal_gate.py) is tested on its own."""
+    from studio import legal_gate
+    monkeypatch.setattr(legal_gate, "enforce", lambda *a, **k: 0.0)
+    monkeypatch.setattr(legal_gate, "manifest", lambda *a, **k: {})
+
+
 
 def _tl(bg, tall=True, dur=6.0):
     d = {"audio": "voice.wav", "total": dur, "tag": "", "beats": [{"id": "b1", "start": 0.0, "dur": dur, "words": [], "bgs": [bg],

@@ -54,7 +54,13 @@ def walk_names(text=None):
         else:   # owner 2026-12-04 eve: "used judiciously when context calls for it ... if nothing fits, don't force it" -
             names.remove("blender")   # never a fall-through for a beat that doesn't ask for it: a static picture instead
     from .rungs import physics_after_stage
-    return physics_after_stage(names)
+    names = physics_after_stage(names)
+    try:   # owner 2026-12-07: rungs the idle postmortem found failing most of the time move down to just above the floor
+        from . import postmortem
+        names = postmortem.apply(names)
+    except Exception:
+        pass
+    return names
 
 
 def _stock_after():

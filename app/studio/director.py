@@ -389,7 +389,7 @@ def short_fallback(job, plan, cfg, wg, log, stop, dbg=None):
             result = attempt(name)
             attempts.append({"rung": name, "status": result[0], "reason": result[1]})
             return result
-        names = ["source"] + rung_walk.walk_names(vo)
+        names = roadmap.legal_head(rung_walk.walk_names(vo))
         if roadmap.backup(rmb, bid): names.insert(names.index("card") if "card" in names else len(names), "snapshot")
         rung = rung_walk.climb(bid, vo, vo, roadmap.budgeted(rmb, bid, recorded, spent, budget_s), log, stop, names=names,
                                guard=rung_guard.for_job(job))
@@ -672,7 +672,7 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                 if rung:
                     _finish_long(job, visual, bid, rung, log, save, plan); continue
                 planned.add(bid); pending.append((visual, vo, attempt, chain[k:], ctx)); continue
-            names = ["source"] + rung_walk.walk_names(vo)
+            names = roadmap.legal_head(rung_walk.walk_names(vo))
             # owner 2026-12-03: "if none of the rungs fire then don't force it": a still of the source, else an abstract STAGE
             # pattern, before any drawn animation (the drawn floor runs only if both fail; the card stays last)
             tail = names[names.index("static_image") + 1:] if "static_image" in names else names   # a triggered .js rung up front is not the floor

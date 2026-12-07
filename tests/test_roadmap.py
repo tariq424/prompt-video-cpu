@@ -3,6 +3,22 @@ import json, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 from studio import asset_bible, config, roadmap
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _pre_legal(request, monkeypatch):
+    """The chains below are the pre-2026-12-07 order; test_legal_chain_* run with legal_sources on."""
+    if "legal" not in request.node.name:
+        monkeypatch.setattr(roadmap, "_legal", lambda: False)
+
+
+def test_legal_chain_hunts_stock_first_source_only_as_evidence_no_snapshot():
+    c = roadmap.chain("The sailor handed over fleet movements.", src="clip", has_source=True)
+    assert c[:2] == ["stock", "source"] and "snapshot" not in c and c[-1] == "card"
+    plain = roadmap.chain("He sat with his mother.", has_source=True)
+    assert plain[0] == "stock" and "source" not in plain   # no source backup on every beat any more
+    assert roadmap.legal_head(["grok", "stock", "card"]) == ["stock", "source", "grok", "card"]
 
 
 def test_every_chain_ends_with_still_then_card():

@@ -704,9 +704,13 @@ class Studio:
             # owner 2026-12-06: every rung checked before the pipeline starts; a failure stops it with the fix (no silent skips)
             from . import precheck
             bad = precheck.run(cfg, j.dir, log)
-            if bad:
+            stop_rows = [r for r in bad if precheck.fatal(r)]
+            if stop_rows:   # owner 2026-12-07: only a missing script key / full disk pauses; a failed rung is skipped
                 raise debug.Paused({"kind": "precheck", "where": "precheck", "stage": todo[0],
-                                    "label": "Precheck failed: " + "; ".join(f"{r['rung']} - {r['fix']}" for r in bad)[:400]})
+                                    "label": "Precheck failed: " + "; ".join(f"{r['rung']} - {r['fix']}" for r in stop_rows)[:400]})
+            off = precheck.skips(bad)
+            if off:
+                cfg = dict(cfg, **off)
         if s.get("url"):   # owner 2026-12-03: the whole YouTube source, fetched once in the background for local clips
             from . import source_visuals
             source_visuals.start_full_download(j.dir, s["url"], log, cfg)

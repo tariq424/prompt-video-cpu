@@ -5,6 +5,17 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
 from studio import beat_smoke, camera_moves as cm, short_variety  # noqa: E402
 
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _pre_legal(monkeypatch):
+    """These pin the pre-2026-12-07 behaviour of other modules; the legal gate (test_legal_gate.py) is tested on its own."""
+    from studio import legal_gate
+    monkeypatch.setattr(legal_gate, "enforce", lambda *a, **k: 0.0)
+    monkeypatch.setattr(legal_gate, "manifest", lambda *a, **k: {})
+
+
 
 def _img(p, seed=0):
     import numpy as np, cv2

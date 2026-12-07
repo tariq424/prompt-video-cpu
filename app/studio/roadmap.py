@@ -49,6 +49,16 @@ def chain(vo, src=None, ent=None, person=False, has_source=False):
     # drawn scenes and AI stills on EVERY beat (the director cuts it at the cue where the line's point is discussed)
     src_b = ["source"] if has_source else []
     # owner 2026-12-06: Grok right after the Flow batch ("plenty of media ... better than failed stock video")
+    if _legal():
+        # owner 2026-12-07 (legal sources): another creator's clip is never the first choice. Legal stock / public domain is
+        # hunted first; the source moment comes next only as short evidence (legal_gate caps it at 4 s, PIP, muted); else our
+        # own content - the source is no longer a backup on every beat, and its snapshot is left out of the tail
+        evid = ["source"] if (src or person) else []
+        if dyn:
+            names = dyn + ["stock"] + evid + bible + ["flow_batch", "grok"]
+        else:
+            names = ["stock"] + evid + bible + ["flow_batch", "grok"] + plan_b
+        return [n for n in _uniq(names + shared_tail(vo, names)) if n != "snapshot"]
     if src:
         names = ["source"] + bible + dyn + ["flow_batch", "grok"] + plan_b
     elif dyn:
@@ -56,6 +66,21 @@ def chain(vo, src=None, ent=None, person=False, has_source=False):
     else:
         names = (["source"] if person else []) + bible + ["flow_batch", "grok"] + src_b + plan_b
     return _uniq(names + shared_tail(vo, names))
+
+
+def legal_head(walk):
+    """The director's ladder for a beat: the source moment first (as before), or under legal_sources (owner 2026-12-07) legal
+    stock first, then the source only as capped evidence, then the shared ladder."""
+    if not _legal(): return ["source"] + list(walk)
+    return ["stock", "source"] + [n for n in walk if n != "stock"]
+
+
+def _legal():
+    try:
+        from . import config
+        return bool(config.load().get("legal_sources", True))
+    except Exception:
+        return True
 
 
 def shared_tail(vo, head):

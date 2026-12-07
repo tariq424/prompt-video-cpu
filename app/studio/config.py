@@ -211,6 +211,11 @@ DEFAULTS = {
     "source_quotes": True,           # owner 2026-12-04: the source says it (its own sound), then our narration delivers the take
     "source_quotes_max": "auto",     # quotes per explainer (each 8-25 s of whole sentences, own sound); auto = up to one per section boundary
     "commons_on": True,    # owner 2026-12-04: Wikimedia Commons video in the stock search (PD / CC0 / CC BY / BY-SA; credited)
+    "legal_sources": True,   # owner 2026-12-07: other creators' clips only as 2-4 s muted PIP evidence (<= legal_third_party_share of the runtime); no source quotes with their own sound; licenses.json per job (legal_gate.py)
+    "legal_clip_max": 4.0,           # seconds per third-party evidence clip
+    "legal_third_party_share": 0.15, # most of a video's runtime third-party clips may fill (the rest PD / CC / stock / own)
+    "postmortem_on": True,      # owner 2026-12-07: failed rungs are logged; when idle, postmortem.py builds the live RUNG_GUIDELINES.md
+    "postmortem_demote": True,  # rungs failing most of the time in recent jobs move down the ladder (postmortem.apply)
     "dvids_on": False,     # owner 2026-12-04: DVIDS wired, OFF until DVIDS_API_KEY is in the .env and this is switched on
     "physics_react_on": True,   # owner 2026-12-04: real Rapier physics clips, just below STAGE; only for lines with literal physics
     "threejs_on": True,   # owner, 2026-11-21: our own Three.js 3D diorama rung, just before the card in both ladders (60 s cap)
@@ -341,6 +346,9 @@ def load():
             d[k] = _vault_get(k) or os.environ.get("VS_HF_TOKEN", "")
         else:
             d[k] = _vault_get(k) or plain
+    if d.get("legal_sources"):   # owner 2026-12-07: no other creator's clip with its own sound, none longer than the evidence cap
+        d["source_quotes"] = False
+        d["source_clip_secs"] = min(float(d.get("source_clip_secs") or 4), float(d.get("legal_clip_max") or 4))
     return d
 
 def save(upd):

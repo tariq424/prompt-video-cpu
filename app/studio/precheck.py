@@ -13,6 +13,12 @@ FAILED). A failed check is retried once; a sign-in still missing then opens that
 (scripts/media-login.ps1) and the job PAUSES with the exact fix - it never starts and then quietly skips a whole rung.
 Press Continue after fixing: the precheck runs again.
 
+CHANGED owner 2026-12-07 ("there is no justification waiting for 4 hours on grok login ... log it for postmortem after the run
+and investigate, but move on to the next rung, all the way to cards"): a failed RUNG (sign-in, switched-off batch, stock keys)
+no longer pauses the job and opens no window. The rung is switched off for this job only (SKIP flags), logged as
+"precheck <rung>: FAILED - <why>; skipped, next rung" for postmortem.py, and the ladder walks on. Only FATAL rows still pause:
+the script model's key and disk space (the job cannot run at all without them).
+
 Settings: precheck_on (true), precheck_fresh_min (30: a passed sign-in is trusted for this long), precheck_min_free_gb (20).
 """
 import json
@@ -24,6 +30,14 @@ import time
 from pathlib import Path
 
 from . import config
+
+FATAL = ("script_model", "disk")   # rows that still pause the job: nothing can run without them
+SKIP = {   # a failed rung -> the settings switched off for this job only
+    "flow_batch": {"flow_batch_on": False},
+    "grok": {"grok_rung_on": False, "grok_video_on": False},
+    "meta": {"meta_video_on": False, "meta_chain_on": False},
+    "meta_chain": {"meta_chain_on": False},
+}
 
 _SEEN = {}   # site -> (time, state, evidence): a sign-in that passed is not re-opened for every job
 
@@ -112,23 +126,42 @@ def checks(cfg, log, retry=True):
     return rows
 
 
+def fatal(r):
+    return any(str(r.get("rung", "")).startswith(f) for f in FATAL)
+
+
+def skips(bad):
+    """Failed rows -> {setting: False} switching those rungs off for this job (the ladder walks on to the next rung)."""
+    out = {}
+    for r in bad:
+        out.update(SKIP.get(r.get("rung"), {}))
+    return out
+
+
 def run(cfg, job_dir, log):
-    """Check, write build/precheck.json, log the table. -> [failed rows] (empty = go)."""
+    """Check, write build/precheck.json, log the table. -> [failed rows] (empty = go). Only fatal() rows stop the job;
+    the rest are skipped with skips() (owner 2026-12-07: never wait on a sign-in)."""
     if not cfg.get("precheck_on", True): return []
     log("== precheck ==")
     t0 = time.time()
     rows = checks(cfg, log)
     bad = [r for r in rows if r["state"] == "failed"]
     for r in rows:
-        log(f"  precheck {r['rung']}: {r['state'].upper() if r['state'] == 'failed' else r['state']} - {r['why']}")
-    for r in bad:
-        if r.get("site"): open_login(cfg, r["site"], log)
+        if r["state"] != "failed":
+            log(f"  precheck {r['rung']}: {r['state']} - {r['why']}")
+        elif fatal(r):
+            log(f"  precheck {r['rung']}: FAILED - {r['why']}; the job cannot run without it")
+        else:   # postmortem.PAT_PRE reads this line
+            log(f"  precheck {r['rung']}: FAILED - {r['why']}; skipped, next rung")
     try:
         b = Path(job_dir) / "build"; b.mkdir(parents=True, exist_ok=True)
-        (b / "precheck.json").write_text(json.dumps({"at": time.strftime("%Y-%m-%d %H:%M:%S"), "rows": rows}, indent=1),
+        (b / "precheck.json").write_text(json.dumps({"at": time.strftime("%Y-%m-%d %H:%M:%S"), "rows": rows,
+                                                     "skipped": skips([r for r in bad if not fatal(r)])}, indent=1),
                                          encoding="utf-8")
     except OSError:
         pass
+    stop = [r for r in bad if fatal(r)]
     log(f"  precheck: {len(rows) - len(bad)} of {len(rows)} ready in {time.time() - t0:.0f}s"
-        + (f"; {len(bad)} FAILED - the job waits for you" if bad else ""))
+        + (f"; {len(bad) - len(stop)} rung(s) skipped for this job (logged for postmortem)" if len(bad) > len(stop) else "")
+        + (f"; {len(stop)} FATAL - the job waits for you" if stop else ""))
     return bad

@@ -8,6 +8,17 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "app"))
 from studio import beat_smoke, scene_beats, source_panels as sp  # noqa: E402
 
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _pre_legal(monkeypatch):
+    """These pin the pre-2026-12-07 behaviour of other modules; the legal gate (test_legal_gate.py) is tested on its own."""
+    from studio import legal_gate
+    monkeypatch.setattr(legal_gate, "enforce", lambda *a, **k: 0.0)
+    monkeypatch.setattr(legal_gate, "manifest", lambda *a, **k: {})
+
+
 FARM = ("In 1900, about 41% of the US workforce worked in agriculture, and in 1920 about 30% of Americans lived on farms.")
 SHARES = "THE FALL OF AI-RELATED SHARES IN 2026: Chip stocks - More than 40%, Neo-clouds - More than 70%"
 

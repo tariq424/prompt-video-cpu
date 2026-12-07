@@ -808,4 +808,9 @@ if __name__ == "__main__":
                             editing=lambda: (editor_session.state(namespace=_editor_ns()) or {}).get("jid"))
         except Exception as e:
             print(f"Replace published watcher not started: {e}", flush=True)
+        try:   # owner 2026-12-07: failed rungs -> postmortem when idle -> live RUNG_GUIDELINES.md read by the plan
+            from studio import postmortem
+            postmortem.watch()
+        except Exception as e:
+            print(f"Postmortem watcher not started: {e}", flush=True)
     app.run(host="127.0.0.1", port=port, debug=False, threaded=True, use_reloader=reload)

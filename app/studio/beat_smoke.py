@@ -80,6 +80,11 @@ CATALOG = {
                      "Acemoglu ... Alexandr Wang' (the job predates the flow_no_source_people prompt check)", "guard: a Flow picture "
                      "whose prompt named a person of the cast shows a still of the source at its line's moment (lookalike.py); "
                      "backup: the picture stays and the log says so"),
+    "legal-source": ("2026-12-07 owner: 'some of our content is not legally sourced ... avoid other party videos which could put "
+                     "the channel in jeopardy' (India explainer: 34 KAY Rated source shots of 6-8 s)", "guard: another creator's "
+                     "clip plays at most legal_clip_max (4 s) in the portal window, muted and credited, all of them under "
+                     "legal_third_party_share (15%) of the runtime; the rest of its slot gets our own picture of what is said, else a "
+                     "headline card (legal_gate.py); licenses.json archives every shot's source"),
     "source-run": ("2026-12-06 owner, AI reckoning Short: 'duplicate rendering' - every beat was ONE source clip for 10-32 s, "
                    "the same two podcast angles for 3 minutes", "guard: a source shot over 9 s in a Short gets cutaways of what is "
                    "said (Asset Bible, else the explainer's pictures) while the source plays on (short_variety.py); backup: the "
@@ -333,6 +338,11 @@ def guard(data, pub, log=print):
             lookalike.fix(data, pub, job, log, done)
         except Exception as e_:
             log(f"  lookalike check: skipped ({type(e_).__name__}: {str(e_)[:100]})")
+        try:   # owner 2026-12-07: other creators' clips only as 2-4 s evidence, <= 15% of the runtime (legal_gate.py)
+            from . import legal_gate, config as _c
+            legal_gate.enforce(data, pub, job, _c.load(), log, done, probe=lambda s: _probe(pub / s)[2])
+        except Exception as e_:
+            log(f"  legal gate: skipped ({type(e_).__name__}: {str(e_)[:100]})")
     _native_decoder(data, pub, done)
     _cold_open_follows_edits(data, done)
     for b in data.get("beats") or []:
@@ -387,6 +397,12 @@ def guard(data, pub, log=print):
             short_variety.cutaways(data, pub, job, log, done, probe=lambda s: _probe(pub / s)[2])
         except Exception as e_:
             log(f"  short variety: skipped ({type(e_).__name__}: {str(e_)[:100]})")
+    if job is not None:   # owner 2026-12-07: every shot's source and license archived next to the job
+        try:
+            from . import legal_gate
+            legal_gate.manifest(data, pub, job, "short" if tall else "explainer")
+        except Exception as e_:
+            log(f"  license manifest: skipped ({type(e_).__name__}: {str(e_)[:100]})")
     for bid, cid, what in done:
         log(f"  smoke guard {bid}: [{cid}] {what}")
     if done: log(f"  smoke guard: {len(done)} old bug(s) caught and corrected before the render")
