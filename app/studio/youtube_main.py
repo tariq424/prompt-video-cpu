@@ -230,6 +230,10 @@ def process(cfg, job_dir, log=None):
         from . import media
         long_d = dict(_draft(cfg, job, "long", channel, title, media.dur(vids["long"]), job_dir, published), drop=n)
         if "short" in vids:
+            fit = fit_short(job_dir, vids["short"], say)
+            if fit is None: vids.pop("short")
+            else: vids["short"] = fit
+        if "short" in vids:
             short_d = dict(_draft(cfg, job, "short", channel, title, media.dur(vids["short"]), job_dir, published), drop=n)
             ids = _http(cfg, "/publish/pair", data={"long": long_d, "short": short_d})
         else:
@@ -263,7 +267,7 @@ def process(cfg, job_dir, log=None):
     led.setdefault("drops", []).append(dict(n=n, sig=sig, at=time.time(), channel=channel, **rows))
     led.pop("pending_drop", None)
     lp.write_text(json.dumps(led, indent=1), encoding="utf-8")
-    over = _over_shorts_limit(job_dir) if rows.get("short", {}).get("link_error") else 0
+    over = _over_shorts_limit(job_dir, vids.get("short")) if rows.get("short", {}).get("link_error") else 0
     if over:
         say(f"the Short runs {over // 60:.0f}:{over % 60:02.0f}: YouTube files a video over 3:00 as a regular video, which has no "
             "Related video field - its description's 'Full breakdown' link points at the explainer instead")
@@ -285,11 +289,37 @@ def process(cfg, job_dir, log=None):
 SHORTS_MAX = 180   # YouTube: a vertical video over 3:00 is a regular video (no Related video field)
 
 
-def _over_shorts_limit(job_dir):
+def fit_short(job_dir, path, say=print):
+    """owner 2026-12-06 ("If a Short is over 3:00 after the publisher adds its cards, the publisher must either speed up the
+    video slightly, trim a few frames from the B-roll, or skip the intro/outro card"). The drop adds no cards, so the last
+    line of defence is a slight speed-up (at most short.MAX_SPEED, the owner's "not hurried" limit) of a COPY in
+    output/publish/ - the render itself is never changed. Past that the Short is held back (the explainer still drops) and
+    logged: short.build's length guard (short_never_over_3min) re-cuts it. -> the file to upload, or None to hold it."""
+    from . import media
+    from .short import MAX_SPEED
+    src = Path(path); secs = media.dur(src) or 0
+    if secs <= SHORTS_MAX: return src
+    sp = secs / (SHORTS_MAX - 0.5)
+    if sp > MAX_SPEED + 1e-6:
+        say(f"the Short runs {int(secs) // 60}:{int(secs) % 60:02d}: past 3:00 even at {MAX_SPEED:.2f}x - held back from this drop "
+            "(it would land as a regular video); re-cut it under 3:00 and it drops on the next change")
+        return None
+    out = Path(job_dir) / "output" / "publish" / f"{src.stem}_fit.mp4"
+    if not (out.is_file() and out.stat().st_mtime >= src.stat().st_mtime and (media.dur(out) or 999) <= SHORTS_MAX):
+        out.parent.mkdir(parents=True, exist_ok=True); tmp = out.with_suffix(".tmp.mp4")
+        media.ff("-i", src, "-filter_complex", f"[0:v]setpts=PTS/{sp:.5f}[v];[0:a]atempo={sp:.5f}[a]", "-map", "[v]", "-map", "[a]",
+                 "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
+                 "-movflags", "+faststart", tmp)
+        tmp.replace(out)
+    say(f"the Short runs {int(secs) // 60}:{int(secs) % 60:02d}: uploading a {sp:.3f}x copy ({media.dur(out):.1f}s) so it stays a Short")
+    return out
+
+
+def _over_shorts_limit(job_dir, path=None):
     """-> the Short's length in s when it is over 3:00 (no Related video can be set on it), else 0."""
     try:
         from . import media
-        secs = media.dur(dict(outputs(job_dir))["short"])
+        secs = media.dur(path or dict(outputs(job_dir))["short"])
         return secs if secs and secs > SHORTS_MAX + 0.5 else 0
     except Exception:
         return 0
