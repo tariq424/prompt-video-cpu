@@ -330,6 +330,9 @@ def picture_attempt(ctx, img, label, name="flow_batch"):
     return _fire_picture(ctx, name, clip, img2 or img, why)
 
 
+TAGS = {"grok": "GENERATED · GROK"}   # the on-screen tag (and the altered-content disclosure) a rung's picture carries
+
+
 def _fire_picture(ctx, name, clip, img, why):
     from . import rung_guard
     rung_guard.check_live()
@@ -346,7 +349,7 @@ def _fire_picture(ctx, name, clip, img, why):
             payload["subject_ok"] = True
     if not ok:
         return "failed", reason, payload
-    _apply_motion(ctx, clip, str(name).upper())
+    _apply_motion(ctx, clip, TAGS.get(name, str(name).upper()))
     v, job = ctx.get("visual"), ctx.get("job")
     if img and v is not None and job and Path(img).is_file():   # keep the still: the explainer cuts it into camera-move sub-shots
         dest = Path(job) / "stills" / f"{v['id']}_pic{Path(img).suffix or '.jpg'}"
@@ -370,6 +373,7 @@ def _switched_off(name, cfg):
         "hyperframes": ("hyperframes_on", True, "hyperframes is off"),
         "threejs": ("threejs_on", True, "threejs is off"),
         "physics_react": ("physics_react_on", True, "physics_react is off"),
+        "grok": ("grok_rung_on", True, "the Grok rung is off"),
     }
     if name == "video" and not cfg.get("meta_video_on", True) and not cfg.get("flow_on", False):
         return "skipped", "no video provider is on"

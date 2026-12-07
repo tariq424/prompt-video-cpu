@@ -1,6 +1,6 @@
 """Single shared visual rung registry for Shorts, explainers, interviews, and QC repair."""
 SHARED_RUNG_NAMES = (
-    "stock", "meta_chain", "ai_image", "chatgpt_chain", "unreal", "blender", "physics_react", "video",
+    "stock", "grok", "meta_chain", "ai_image", "chatgpt_chain", "unreal", "blender", "physics_react", "video",
     "cloud", "marble", "local_i2v_own_frame", "wangp", "static_image",
     "studio3d", "physics", "motion", "hyperframes", "threejs", "card",
 )

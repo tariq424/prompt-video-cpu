@@ -70,6 +70,20 @@ CATALOG = {
                         "clips' - an old run's video_decoder.json {\"decoder\": \"browser\"} still sent EVERY clip through Chrome's "
                         "seek-per-frame decoder (Html5Video), as the 2026-12-04 Iran explainer jittered", "guard: only the clips listed "
                         "as failed in video_decoder.json keep Chrome decoding; the rest use the frame-exact native decoder"),
+    "quote-cut-off": ("2026-12-06 owner (Cembalest explainer): source quotes were 'very very brief, seem like a few seconds' and "
+                      "cut off 'such that the person could not even complete a sentence'; then 'the sentence did not end with a full stop' "
+                      "(caption periods are guesses)", "quotes: 8-25 s of whole sentences; caption text cleaned (spacing, [sighs]); "
+                      "a sentence END is a Whisper period followed by a real pause (STOP_GAP), a START follows a heard period; "
+                      "refine() sets both edges from Whisper word times on the source audio and ends on the sentence's last "
+                      "word plus a breath; ends_quiet() drops any excerpt whose sound is still speech at the cut"),
+    "short-over-3min": ("2026-12-06 owner: Cembalest Short 3:24, Weinstein Short 3:17 - the speed-up cap was hit, a warning "
+                        "logged, and the Short rendered long (YouTube files it as a regular video, no Related link)",
+                        "short.build: over 3:00 -> built again without breathers, then length_cut drops our opinion beats (latest "
+                        "first), then a middle fact beat; hook, verdict and call to action stay"),
+    "render-timeout": ("2026-12-06 Weinstein job: render pieces timed out (a clip the native compositor rejected mid-render; an "
+                       "image that took over 30 s to load), the first explainer render failed 3 times and restarted (~50 min lost)",
+                       "native-decoder probe of every clip before the render; a longer load timeout; a recovered piece keeps "
+                       "the full piece count"),
     "same-framing": ("2026-12-06 owner: 'how come there are no overhead shots at all ... neither any camera view going around "
                      "people?' - every written shot was the same eye-level framing", "story_facts.shot_prompt: the framing is "
                      "chosen by the line (aerial / overhead / low / close ...) and never repeats the previous beat's; flow_batch "

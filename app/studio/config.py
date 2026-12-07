@@ -56,6 +56,10 @@ DEFAULTS = {
     "grok_video_on": True,            # rung 5b: grok.com Imagine video (owner's account, free) after Meta, before Flow
     "grok_video_max_per_video": 4,    # Grok video clips per output
     "video_seed_required": True,      # owner 2026-12-01: the video rung animates a seed picture (the beat's Flow picture), never text
+    "grok_rung_on": True,             # 2026-12-06 owner: Grok clip (else still) right after the Flow batch, before stock (grok_rung.py)
+    "grok_clips_max": 12,             # Grok clips per explainer; Grok stills after that
+    "grok_clip_timeout": 300,
+    "stock_budget_min": 8,            # 2026-12-06: minutes the stock rung may search per job (and it stops early when it finds little)
     "video_rung_timeout": 180,        # one attempt per beat on one service, then the next rung
     "asset_bible_on": True,           # owner 2026-12-01: pre-production reference pictures of recurring entities (one Flow message)
     "asset_bible_max": 8,
@@ -138,6 +142,7 @@ DEFAULTS = {
     "music_generate": True, "music_generate_per_day": 0,   # a new Gemini track when no library track fits the mood (0 = no daily cap)
     "story_qc_on": True,              # QC: every background shot of the finished video checked against the narration (another country, flag, unrelated)
     "story_qc_max_shots": 40,
+    "short_never_over_3min": True,    # owner 2026-12-06: a built Short over 3:00 loses its breathers, then beats (short.length_cut), until it fits
     "short_fit_3min": False,          # True = drop beats / speed up so a Short stays under 3:00; False = a long Short just runs long
     "story_subject_guard": True,
     "hold_previous_max_secs": 3.5,    # fallback: a beat this short that only got a text card holds the previous beat's picture (0 = off)
@@ -204,7 +209,7 @@ DEFAULTS = {
     "source_people_first": True,     # owner 2026-12-04: a beat about a person shows a real clip of them from the source first
     "source_portal": True,           # owner 2026-12-04: someone else's clip plays in a framed window over its blurred self, credit chip
     "source_quotes": True,           # owner 2026-12-04: the source says it (its own sound), then our narration delivers the take
-    "source_quotes_max": "auto",     # quotes per explainer (each 3-9 s, own sound); auto = up to one per section boundary
+    "source_quotes_max": "auto",     # quotes per explainer (each 8-25 s of whole sentences, own sound); auto = up to one per section boundary
     "commons_on": True,    # owner 2026-12-04: Wikimedia Commons video in the stock search (PD / CC0 / CC BY / BY-SA; credited)
     "dvids_on": False,     # owner 2026-12-04: DVIDS wired, OFF until DVIDS_API_KEY is in the .env and this is switched on
     "physics_react_on": True,   # owner 2026-12-04: real Rapier physics clips, just below STAGE; only for lines with literal physics

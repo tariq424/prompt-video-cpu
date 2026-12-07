@@ -56,7 +56,9 @@ def test_director_stock_rung_calls_fill_with_every_argument_and_gets_the_source(
     from studio import director, footage
     src = inspect.getsource(director.long_assets)
     need = [n for n, p in inspect.signature(footage.fill).parameters.items() if p.default is inspect.Parameter.empty]
-    call = src[src.index("footage.fill("):src.index('state_file=d / "footage.json")') + 30]
+    stock = inspect.getsource(director._stock)   # 2026-12-06: the search moved into _stock (the per-job stock budget)
+    assert "_stock(cfg, job, work, bid, vo, visual, log, stop)" in src
+    call = stock[stock.index("footage.fill("):stock.index('state_file=d / "footage.json")') + 30]
     assert "want_long_side=" in call and "state_file=" in call and len(need) == 10
     assert "fallback=True" not in call            # owner 2026-11-29: no filler clips in the explainer; the rungs below take over
     assert '"src_mp4": render._source_video(job)' in src

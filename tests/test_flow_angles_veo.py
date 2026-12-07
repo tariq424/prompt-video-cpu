@@ -110,5 +110,7 @@ def test_nothing_imports_the_video_factory():
 
 def test_flow_profile_is_this_projects_own():
     from studio import flow_web
-    assert flow_web.profile_dir({}) == ROOT / "profiles" / "flow" and flow_web.cdp_port({}) == 9232
+    from studio import mediaroutes
+    cfg = {"jobs_dir": r"F:ideos_test\jobs"}   # 2026-12-06: the media routes' signed-in Flow profile, not a second empty one
+    assert flow_web.profile_dir(cfg) == mediaroutes.data_dir(cfg) / "profiles" / "flow" and flow_web.cdp_port({}) == 9232
     assert not flow_batch.enabled({"jobs_dir": "x", "flow_profile_dir": str(ROOT / "no_such_profile")})[0]

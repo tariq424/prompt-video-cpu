@@ -53,7 +53,11 @@ def log(msg):
 
 
 def profile_dir(cfg):
-    return Path((cfg or {}).get("flow_profile_dir") or ROOT / "profiles" / "flow")
+    """Video Studio's signed-in Flow profile: the media routes' own (<media_routes data>/profiles/flow, signed in since
+    2026-11-17). 2026-12-06: a second, empty profile here left the Flow batch 'not signed in' and 40 beats fell to stock."""
+    if (cfg or {}).get("flow_profile_dir"): return Path(cfg["flow_profile_dir"])
+    from . import mediaroutes
+    return mediaroutes.data_dir(cfg or {}) / "profiles" / "flow"
 
 
 def cdp_port(cfg):

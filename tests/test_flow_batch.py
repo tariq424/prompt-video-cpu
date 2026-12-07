@@ -106,7 +106,8 @@ def test_the_roadmap_is_followed_assets_first_then_one_flow_batch(tmp_path, monk
     director.long_assets(tmp_path, plan, {}, None, lambda m: None, lambda: False)
     assert calls[0][0] == "a" and calls[0][1][0] == "physics_react" and batched == ["b", "c"]
     rungs = {v["id"]: v["director_rung"] for v in plan["sections"][0]["visuals"]}
-    assert rungs == {"a": "physics_react", "b": "flow_batch", "c": "stock"}   # c: Flow made nothing -> stock (fix39: a plain line is never forced into a drawn scene)
+    # c: Flow made nothing -> the next rung of its plan, now the shared ladder's Grok (fix39: never forced into a drawn scene)
+    assert rungs["a"] == "physics_react" and rungs["b"] == "flow_batch" and rungs["c"] not in ("blender", "threejs", "motion", "card")
     assert (tmp_path / "build" / "roadmap.md").is_file()
 
 

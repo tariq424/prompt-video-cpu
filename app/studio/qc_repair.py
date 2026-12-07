@@ -329,6 +329,19 @@ def _rung_aiimage(ctx):
     return _img_rung(ctx, img, f"AI image ({site}) -> image-to-video")
 
 
+def _rung_grok(ctx):
+    """owner 2026-12-06: Grok (the media routes' signed-in grok profile) - a clip, else a still, upscaled onto the frame over
+    a blurred fill (grok_rung.py). On the shared ladder for Shorts, explainers and repairs alike."""
+    if not ctx["vo"]: return None, None, "no narration for the span"
+    from . import grok_rung
+    seed = ctx.get("seed") if ctx.get("seed_kind") != "character" else None   # same place / object; never an AI face of a person
+    clip, still, why = grok_rung.make(ctx["cfg"], ctx["job"], ctx["key"], grok_rung.shot(ctx["cfg"], ctx["vo"], ctx["log"]),
+                                      ctx["work"] / "grok", ctx["log"], ctx["W"], ctx["H"], seed=seed)
+    if clip: return clip, still, why
+    if still: return _img_rung(ctx, still, why)
+    return None, None, why
+
+
 def _rung_chatgpt(ctx):
     if not ctx["vo"]: return None, None, "no narration for the span"
     desc, prompt = research(ctx["cfg"], ctx["vo"], ctx["log"])
@@ -560,7 +573,7 @@ def _rung_physics_react(ctx):
 
 # One ladder. Order is SHARED_RUNG_NAMES (unreal immediately ahead of blender). Do not keep a second list.
 RUNGS = build_registry({
-    "stock": _rung_stock, "meta_chain": _rung_metachain, "ai_image": _rung_aiimage, "chatgpt_chain": _rung_chatgpt,
+    "stock": _rung_stock, "grok": _rung_grok, "meta_chain": _rung_metachain, "ai_image": _rung_aiimage, "chatgpt_chain": _rung_chatgpt,
     "unreal": _rung_unreal, "blender": _rung_blender, "physics_react": _rung_physics_react, "video": _rung_video, "cloud": _rung_cloud, "marble": _rung_marble,
     "local_i2v_own_frame": _rung_ownframe, "wangp": _rung_wangp, "static_image": _rung_static,
     "studio3d": _rung_studio3d, "physics": _rung_physics, "motion": _rung_motion, "hyperframes": _rung_hyperframes,

@@ -40,8 +40,9 @@ def enabled(cfg):
         except (OSError, ValueError):
             why = ""
         return False, f"the Flow batch switched itself off ({why[:120]})"
-    if not (Path(cfg.get("flow_profile_dir") or ROOT / "profiles" / "flow") / "Default").is_dir():
-        return False, "Video Studio's Flow profile is not signed in yet (python scripts/flow_signin.py)"
+    from . import flow_web
+    if not (flow_web.profile_dir(cfg) / "Default").is_dir():
+        return False, f"Video Studio's Flow profile ({flow_web.profile_dir(cfg)}) has never been signed in (scripts/media-login.ps1 flow)"
     return True, ""
 
 

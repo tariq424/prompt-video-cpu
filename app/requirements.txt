@@ -17,3 +17,4 @@ imageio-ffmpeg
 pypdf
 python-docx
 mcp>=1.20   # Blender rung (studio/routelib/blender_mcp) talks to Blender over MCP
+psutil   # rung_guard stops a runaway rung's processes; tts reads free memory

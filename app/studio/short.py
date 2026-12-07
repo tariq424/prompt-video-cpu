@@ -1302,7 +1302,22 @@ def _credit_source(job, c, bg):
         if cr: bg["side_credit"] = cr
 
 
-def build(job, plan, cfg, log):
+def length_cut(plan, tm):
+    """owner 2026-12-06 ("fix the rule so Shorts never exceed 3:00"): the beat to drop when a built Short is still over 3:00
+    after its breathers are gone and its narration is sped up as far as allowed. Our opinion beats ("Our take:", "Honestly,"
+    - a beat whose take opens its narration) go first, latest first; then the fact beat before the last one. The hook (first
+    beat), the closing verdict (last beat) and the call to action always stay. -> beat id, or None."""
+    body = [x for x in plan["sections"] if not x.get("cta") and x["id"] in tm]
+    if len(body) <= 3: return None
+    mid = body[1:-1]
+    def opinion(x):
+        take = " ".join(str(x.get("take") or "").split()).lower(); vo = " ".join(str(x.get("vo") or "").split()).lower()
+        return bool(take) and vo.startswith(take[:24])
+    ops = [x for x in mid if opinion(x)]
+    return (ops[-1] if ops else mid[-1])["id"]
+
+
+def build(job, plan, cfg, log, _cut=0):
     sd = job / "short"; pub = sd / "public"; (pub / "media" / "stock").mkdir(parents=True, exist_ok=True)
     tm = json.loads((sd / "timings.json").read_text(encoding="utf-8"))
     pick = json.loads((sd / "stock" / "pick.json").read_text(encoding="utf-8"))
@@ -1428,6 +1443,18 @@ def build(job, plan, cfg, log):
         icons = [] if s.get("cta") else _icons(cfg, sd, s["id"], words, gfx, d, log, extra_busy=text_bg)
         beats.append({"id": s["id"], "start": round(t, 3), "dur": round(d, 3), "words": words, "bgs": bgs, "graphics": gfx, "icons": icons})
         parts.append((sd / "voice" / f"{s['id']}.wav", d * speed)); t += d
+    # owner 2026-12-06: a Short NEVER runs past 3:00 (the Cembalest Short reached 3:24, Weinstein's 3:17 - the speed-up cap was
+    # hit, a warning logged, and it rendered long). Over the limit: first no musical breathers, then drop one beat (length_cut)
+    # and build again, until it fits. Catalog: short-over-3min.
+    if t > MAX_SECS and cfg.get("short_never_over_3min", True) and _cut < 12:
+        if cfg.get("breathers", True) and music:
+            log(f"  Short is {t:.0f}s, over 3:00: built again without the musical pauses")
+            return build(job, plan, dict(cfg, breathers=False), log, _cut + 1)
+        drop = length_cut(plan, tm)
+        if drop:
+            log(f"  Short is {t:.0f}s, over 3:00: dropped beat {drop} (\"{next(x['vo'] for x in plan['sections'] if x['id'] == drop)[:60]}...\") and built again")
+            return build(job, dict(plan, sections=[x for x in plan["sections"] if x["id"] != drop]), cfg, log, _cut + 1)
+        log(f"  WARNING: Short is {t:.0f}s and no beat can be dropped (hook, verdict and call to action stay)")
     flt = "".join(f"[{i}:a]apad,atrim=duration={dd:.3f}[a{i}];" for i, (_, dd) in enumerate(parts)) + "".join(f"[a{i}]" for i in range(len(parts))) \
         + f"concat=n={len(parts)}:v=0:a=1" + (f",atempo={speed:.4f}" if abs(speed - 1.0) > 1e-4 else "") + ",loudnorm=I=-14:TP=-1.5[out]"
     args = sum([["-i", p] for p, _ in parts], [])
@@ -1545,9 +1572,12 @@ def _flags_for_browser(path):
     """
     flags = [f"--browser-executable={path}"]
     if "chrome-headless-shell" in Path(path).name.lower():
-        flags += ["--chrome-mode=headless-shell", "--timeout=120000"]
+        flags += ["--chrome-mode=headless-shell"]
     else:
         flags.append("--chrome-mode=chrome-for-testing")
+    # 2026-12-06 Weinstein job (catalog render-timeout): installed Chrome kept Remotion's 30 s default, and with 12 workers a
+    # clip's frame or a picture's load took longer - each such timeout killed a 5-min render piece. 2 min for every browser.
+    flags.append("--timeout=120000")
     return flags
 
 

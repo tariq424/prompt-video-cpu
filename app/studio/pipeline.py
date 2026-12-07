@@ -699,6 +699,14 @@ class Studio:
                 gpu_lock.release()
                 gpu_held = False
 
+        todo = [st for st in stages_for(mode) if st not in j.state.get("done", [])]
+        if todo and todo[0] not in ("short_render", "assemble"):   # a re-render of a finished job needs no rung
+            # owner 2026-12-06: every rung checked before the pipeline starts; a failure stops it with the fix (no silent skips)
+            from . import precheck
+            bad = precheck.run(cfg, j.dir, log)
+            if bad:
+                raise debug.Paused({"kind": "precheck", "where": "precheck", "stage": todo[0],
+                                    "label": "Precheck failed: " + "; ".join(f"{r['rung']} - {r['fix']}" for r in bad)[:400]})
         if s.get("url"):   # owner 2026-12-03: the whole YouTube source, fetched once in the background for local clips
             from . import source_visuals
             source_visuals.start_full_download(j.dir, s["url"], log, cfg)

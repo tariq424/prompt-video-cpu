@@ -260,6 +260,10 @@ def _quotes(job, plan, cfg, log, stop):
     except Exception as e:
         if str(e) == "cancelled" or type(e).__name__ == "Paused": raise
         log(f"Source quotes skipped ({' '.join(str(e).split())[:160]})")
+    finally:   # owner 2026-11-19: no model stays loaded after use (quotes.refine heard the excerpts with Whisper)
+        try:
+            from . import captions; captions.release()
+        except Exception: pass
     return out
 
 
@@ -650,7 +654,8 @@ def _render_chunked(job, cfg, log, stop, rdir, tmp, total, k, cmd, pub=None, cdi
                 text = err + "\n" + "\n".join(r["tail"])
                 if fallback_failed_video(props, pub, text, log): how = "media recovered"
                 elif short.BROWSER_FLAKE in text: how = "browser start flake"
-                elif k_eff > 1: k_eff -= 1; how = f"now {k_eff} at a time"
+                elif k_eff > 1 and (tries[key] >= 2 or "Timeout" not in text):   # 2026-12-06: one load timeout is not overload
+                    k_eff -= 1; how = f"now {k_eff} at a time"
                 else: how = "retrying as is"
                 log(f"  piece {a}-{b} failed ({err[:160]}); {how}; retry {tries[key] + 1} of {SEG_TRIES}")
                 pending.insert(0, key)

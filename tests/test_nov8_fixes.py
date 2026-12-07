@@ -165,7 +165,8 @@ def test_headless_shell_first_installed_chrome_fallback(monkeypatch, tmp_path):
     browser.write_text("", encoding="utf-8")
     monkeypatch.setattr(short, "_installed_chrome_candidates", lambda: [browser])
     flags = short.chrome_browser_args({})
-    assert flags == [f"--browser-executable={browser}", "--chrome-mode=chrome-for-testing"]
+    # 2026-12-06 (render-timeout): every browser also gets the two-minute load timeout
+    assert flags == [f"--browser-executable={browser}", "--chrome-mode=chrome-for-testing", "--timeout=120000"]
     pinned = short.pin_installed_chrome(["npx", "remotion", "render", "--gl=angle", "--browser-executable=/tmp/chrome-headless-shell"], {})
     assert "--gl=angle" in pinned and "--chrome-mode=chrome-for-testing" in pinned
     assert not any("chrome-headless-shell" in a for a in pinned)

@@ -12,6 +12,30 @@ VERSION = 2
 ROLES = {"evidence", "reaction", "context", "fact_check", "joke"}
 
 
+_STOCK = {}   # job -> {"secs", "tries", "hits"}: the stock rung's per-job budget (see the stock rung in run())
+
+
+def _stock(cfg, job, work, bid, vo, visual, log, stop):
+    """One beat's stock search (Pexels / Pixabay) -> (status, why, payload)."""
+    from . import footage
+    d = work / "stock"
+    found = footage.fill(cfg, [{"id": bid, "text": vo, "queries": [visual.get("prompt") or vo],
+                                "subject": visual.get("subject"), "avoid": []}],
+                         "landscape", {bid: 1}, d, log, stop, want_long_side=1920, max_secs=6.0,
+                         state_file=d / "footage.json")   # owner 2026-11-29: no filler clips; a weak
+                                                            # stock clip loses to the rungs below it
+    for clip in found.get(bid, []):
+        src = d / "clips" / f"{clip['id']}.mp4"
+        if media.ok(src):
+            rung_guard.check_live()
+            for field in ("g", "chart", "illustration"):
+                visual.pop(field, None)
+            visual.update(stock=str(src.relative_to(job)).replace("\\", "/"), stock_src="stock")
+            footage.apply_credit(visual, clip)   # CC BY / DVIDS: description credit + on-screen side credit
+            return "fired", "checked stock clip", clip
+    return "failed", "no suitable stock", None
+
+
 def _read(path, default):
     try:
         result = json.loads(path.read_text(encoding="utf-8"))
@@ -295,6 +319,27 @@ def short_fallback(job, plan, cfg, wg, log, stop, dbg=None):
             rmb = {"beats": [{"id": b, "backup": v} for b, v in got_bk.items()]}
             log(f"Short: backups in tow - {len(got_bk)} of {len(spoken)} beat(s) have a still of the source ready before the walk")
         except Exception as e: log(f"  Short backups skipped ({str(e)[:120]})")
+    # owner 2026-12-06 ("also prebake grok media for shorts"): like the explainer, the beats the walk will bring to Grok (no
+    # source evidence allowed, no checked stock clip) get their Grok clip / still made NOW, in story order, each seeded from its
+    # Asset Bible place / object or the previous Grok picture; the walk's grok rung (qc_repair._rung_grok) then finds it
+    # premade in short/director/<beat>/grok and nothing is generated while beats are stitched
+    if cfg.get("grok_rung_on", True) and cfg.get("grok_prebake_short", True):
+        try:
+            from . import asset_bible, grok_rung
+            bible = asset_bible.load(job) or {}
+            g_items = []
+            for s_ in spoken:
+                b = s_["id"]; gw = sd / "director" / b / "grok"
+                if "grok" not in rung_walk.walk_names(s_["vo"]) or (s_.get("director") or {}).get("source_allowed"): continue
+                if any(media.ok(sd / "stock" / "clips" / f"{c['id']}.mp4", 0.3) for c in picks.get(b, [])): continue
+                if grok_rung.premade(gw): continue
+                ent = asset_bible.match(bible, s_["vo"]) if bible else None
+                g_items.append({"id": b, "prompt": grok_rung.shot(cfg, s_["vo"], log), "section": "short", "work": gw,
+                                "seed": str(job / ent["file"]) if ent and ent.get("kind") != "character" and ent.get("file") else None})
+            if g_items: grok_rung.prebake(cfg, job, g_items, log, stop, 1080, 1920, plan_file="grok_plan_short.json")
+        except Exception as e:
+            if str(e) == "cancelled" or type(e).__name__ == "Paused": raise
+            log(f"  Short Grok prebake skipped ({' '.join(str(e).split())[:120]})")
     budget_s, spent = float(cfg.get("beat_budget_min", 8)) * 60, {}
     for section in plan["sections"]:
         if section.get("cta"):
@@ -582,23 +627,36 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                         return "failed", "the pattern did not render", None
                     rung_walk._apply_motion(ctx, clip, "GENERATED · PATTERN")
                     return "fired", "an abstract STAGE pattern", {"clip": str(clip), "_ctx": ctx}
+                if name == "grok":
+                    # owner 2026-12-06: Grok (the media routes' signed-in grok profile) before stock - a clip, else a still,
+                    # upscaled onto the frame over a blurred fill (grok_rung.py)
+                    from . import grok_rung
+                    # premade before the walk (grok_rung.prebake): the beat's file just goes into its slot
+                    clip, still, why = grok_rung.make(cfg, job, bid, "", work / "grok", log, premade_only=True)
+                    if clip:
+                        r = rung_walk._fire_picture(ctx, "grok", clip, still, why)
+                        if r[0] == "fired":
+                            return r
+                        log(f"  {bid}: the Grok clip failed its check ({str(r[1])[:80]})")
+                    if still:
+                        return rung_walk.picture_attempt(ctx, still, why, name="grok")
+                    return ("skipped" if "off" in why or "not set up" in why else "failed"), why, None
                 if name == "stock":
-                    d = work / "stock"
-                    found = footage.fill(cfg, [{"id": bid, "text": vo, "queries": [visual.get("prompt") or vo],
-                                                "subject": visual.get("subject"), "avoid": []}],
-                                         "landscape", {bid: 1}, d, log, stop, want_long_side=1920, max_secs=6.0,
-                                         state_file=d / "footage.json")   # owner 2026-11-29: no filler clips; a weak
-                                                                            # stock clip loses to the rungs below it
-                    for clip in found.get(bid, []):
-                        src = d / "clips" / f"{clip['id']}.mp4"
-                        if media.ok(src):
-                            rung_guard.check_live()
-                            for field in ("g", "chart", "illustration"):
-                                visual.pop(field, None)
-                            visual.update(stock=str(src.relative_to(job)).replace("\\", "/"), stock_src="stock")
-                            footage.apply_credit(visual, clip)   # CC BY / DVIDS: description credit + on-screen side credit
-                            return "fired", "checked stock clip", clip
-                    return "failed", "no suitable stock", None
+                    # 2026-12-06 Weinstein job: stock took 25.5 min for 9 clips (40 beats tried; people banned, too dark,
+                    # blurry). A per-job budget and a hit-rate stop: once it is spent, beats go straight to the rungs below.
+                    sb = _STOCK.setdefault(str(job), {"secs": 0.0, "tries": 0, "hits": 0})
+                    cap = float(cfg.get("stock_budget_min", 8)) * 60
+                    if sb["secs"] >= cap:
+                        return "skipped", f"stock time budget used ({cap / 60:.0f} min this job)", None
+                    if sb["tries"] >= 6 and sb["hits"] < 0.2 * sb["tries"]:
+                        return "skipped", f"stock is finding little for this story ({sb['hits']} of {sb['tries']})", None
+                    sb["tries"] += 1; _t0 = time.time()
+                    try:
+                        got = _stock(cfg, job, work, bid, vo, visual, log, stop)
+                    finally:
+                        sb["secs"] += time.time() - _t0
+                    if got[0] == "fired": sb["hits"] += 1
+                    return got
                 if name == "blender" and cfg.get("blender_on", True):
                     clip, why = template_clip(ctx, name)
                     if clip and media.ok(clip):
@@ -629,7 +687,7 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
             if batch_on:
                 # owner 2026-11-30: the cheap pass first (source, the STAGE rung for figures, stock); the beats still without
                 # a picture go to Flow in ONE batch, then walk the rest of the ladder with their Flow picture first
-                cut = min(names.index(n) for n in ("stock", "meta_chain", "ai_image") if n in names)
+                cut = min(names.index(n) for n in ("grok", "stock", "meta_chain", "ai_image") if n in names)   # Grok: prebaked after Flow
                 rung = rung_walk.climb(bid, vo, vo, attempt, log, stop, names=names[:cut], guard=rung_guard.for_job(job))
                 if not rung:
                     pending.append((visual, vo, attempt, names[cut:], ctx)); continue
@@ -678,6 +736,20 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                     keep_p.append(item)
             pending, scenes = keep_p + [x for x in pending if x[0]["id"] not in flow_ids], keep_s
         flow_pics = flow_batch.run(cfg, job, scenes, log, stop, project=project, first_n=len(labels) + 1 if labels else 1) if scenes else {}
+        # owner 2026-12-06: "plan and create the media upfront and bake it into plan, so that it just plops premade into its
+        # slot at stitch time" - Grok media for every beat Flow did not cover, made now, seeded for coherency (grok_rung.py)
+        from . import grok_rung
+        sec_of = {v["id"]: k for k, sec in enumerate(plan["sections"]) for v in sec.get("visuals", [])}
+        shots = {sc["id"]: sc["prompt"] for sc in scenes}
+        g_items = []
+        for visual, vo, _a, rest, _c in pending:
+            if visual["id"] in flow_pics or "grok" not in rest or visual["id"] not in shots:
+                continue   # Flow covered it, its plan has no Grok, or its line names a real person (no AI picture of them)
+            ent = asset_bible.match(bible, vo)
+            g_items.append({"id": visual["id"], "prompt": shots[visual["id"]], "section": sec_of.get(visual["id"]),
+                            "work": job / "build" / "director" / visual["id"] / "grok",
+                            "seed": str(job / ent["file"]) if ent and ent.get("kind") != "character" and ent.get("file") else None})
+        grok_rung.prebake(cfg, job, g_items, log, stop)
         order = [v["id"] for sec in plan["sections"] for v in sec.get("visuals", [])]
         bible_shown = {}   # beat id -> the bible entity whose still it shows
         for visual, vo, attempt, rest, ctx in pending:

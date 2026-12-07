@@ -18,10 +18,10 @@ shot twice in a row).
 import json
 from pathlib import Path
 
-RUNG = {"source": "source clip", "asset_bible": "Asset Bible picture", "flow_batch": "Flow picture", "physics_react": "Rapier physics",
+RUNG = {"source": "source clip", "asset_bible": "Asset Bible picture", "flow_batch": "Flow picture", "grok": "Grok clip or still", "physics_react": "Rapier physics",
         "blender": "atlas .js scene", "threejs": "three.js scene", "motion": "motion graphics (.js)", "stock": "stock footage",
         "cloud": "cloud still", "static_image": "still picture", "snapshot": "still of the source", "card": "headline card"}
-FLOOR = ("cloud", "static_image", "snapshot", "card")   # "punting to a still image and down to the card"
+FLOOR = ("cloud", "static_image", "snapshot", "card")   # "punting to a still image and down to the card" (now inside shared_tail)
 MIN_HOLD = 2.5
 
 
@@ -48,13 +48,27 @@ def chain(vo, src=None, ent=None, person=False, has_source=False):
     # owner 2026-12-04: "source clip would have sufficed" - the source's own moment for this line comes before stock,
     # drawn scenes and AI stills on EVERY beat (the director cuts it at the cue where the line's point is discussed)
     src_b = ["source"] if has_source else []
+    # owner 2026-12-06: Grok right after the Flow batch ("plenty of media ... better than failed stock video")
     if src:
-        names = ["source"] + bible + dyn + ["flow_batch"] + plan_b + ["stock"]
+        names = ["source"] + bible + dyn + ["flow_batch", "grok"] + plan_b
     elif dyn:
-        names = dyn + (["source"] if person else []) + bible + ["flow_batch"] + src_b + ["stock"]
+        names = dyn + (["source"] if person else []) + bible + ["flow_batch", "grok"] + src_b
     else:
-        names = (["source"] if person else []) + bible + ["flow_batch"] + src_b + plan_b + ["stock"]
-    return _uniq(names + list(FLOOR))
+        names = (["source"] if person else []) + bible + ["flow_batch", "grok"] + src_b + plan_b
+    return _uniq(names + shared_tail(vo, names))
+
+
+def shared_tail(vo, head):
+    """owner 2026-12-06: "explainer beats must use shared ladder. all videos should. otherwise we have fewer options and more
+    failures." After a beat's planned first choices: every picture rung of the SHARED ladder in its own order (Grok, Meta, AI
+    image, ChatGPT, stock, video, cloud, Marble, local image-to-video, still ...), then the source still, then the drawn floor
+    (last resort, owner 2026-12-02), then the card. Was: stock, cloud, still, source still, card - five options."""
+    from . import rung_walk
+    from .rungs import DRAWN_FLOOR
+    walk = [n for n in rung_walk.walk_names(vo) if n not in head]
+    pictures = [n for n in walk if n not in DRAWN_FLOOR and n not in ("illustration", "card")]
+    drawn = [n for n in walk if n in DRAWN_FLOOR and n != "card"]
+    return pictures + ["snapshot"] + drawn + ["card"]
 
 
 def plan(cfg, job, plan_, bible, log=print):

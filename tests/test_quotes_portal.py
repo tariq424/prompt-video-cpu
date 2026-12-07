@@ -49,10 +49,10 @@ def test_candidates_match_the_boundary(tmp_path):
 
 def test_beat_words_follow_their_times():
     ws = quotes.windows(_cl())
-    a, e, text, words = next(w for w in ws if w[2].startswith("I put"))
+    a, e, text, words = next(w for w in ws if w[2].startswith("Forgiveness"))   # 2026-12-06: quotes are 8 s or more
     q = {"before": "s2", "start": a, "end": e, "words": words}
     bw = quotes.beat_words(q, e - a + 0.4)
-    assert [x[0] for x in bw][:3] == ["I", "put", "the"]
+    assert [x[0] for x in bw][:3] == ["Forgiveness", "is", "for"]
     assert abs(bw[0][1] - quotes.PAD_IN) < 0.01 and all(x[1] < x[2] for x in bw)
 
 

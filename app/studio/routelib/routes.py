@@ -159,6 +159,9 @@ POSITIVE_SIGNALS = {
     "grok": [      # signed out, grok.com/imagine sends you to accounts.x.ai or shows only "Sign in"
         ("Imagine prompt box visible", lambda p: _any_visible(p, ["textarea[placeholder*='magine' i]", "textarea", "div[contenteditable='true']"])
             and not _visible(p, "a:has-text('Sign in'), button:has-text('Sign in')", 600)),
+        # 2026-12-06: signed in, the Imagine panel can still be blank for a few seconds while the account sidebar shows
+        ("signed-in sidebar (Library) present", lambda p: _any_visible(p, ["a:has-text('Library')", "button:has-text('Library')"])
+            and not _visible(p, "a:has-text('Sign in'), button:has-text('Sign in')", 600)),
     ],
     "copilot": [   # signed out, copilot.com is a marketing page with "Sign in" and no composer
         ("Copilot composer visible", lambda p: _any_visible(p, ["textarea#userInput", "textarea[placeholder*='Message']", "textarea", "[contenteditable='true']"])),
@@ -1578,9 +1581,21 @@ def r15_grok_image(desc, aspect, image_path, ctx):
     pw, cctx, page, evidence = _grok_open("r15", ctx)
     try:
         before = _img_srcs(page)
+        # owner 2026-12-06: "use a seed image for grok media to preserve coherency if a previous media clip/still exists" -
+        # the earlier picture goes in as the reference, and the prompt asks for a NEW shot of the same subject and look
+        attached = False
+        if image_path and Path(image_path).is_file():
+            try:
+                page.set_input_files("input[type='file']", str(image_path), timeout=5000); page.wait_for_timeout(5000); attached = True
+                _note(ctx, "seed picture attached")
+            except Exception:
+                _note(ctx, "no picture upload on the page; a picture from the prompt alone")
+        text = (("Using the attached picture as the reference, keep the same subject, people, place, colours and photographic look "
+                 "exactly, and make a NEW photograph of it: " + desc + f". photorealistic, {_grok_shape(aspect)}, no text, no logos")
+                if attached else _prompt(desc, f"photorealistic, {_grok_shape(aspect)}, no text, no logos"))
         box = _pick(page, GROK_BOX)
         try:
-            _type_like_human(page, box, _prompt(desc, f"photorealistic, {_grok_shape(aspect)}, no text, no logos"), submit=False)
+            _type_like_human(page, box, text, submit=False)
         except Exception:
             _grok_dump(page, "r15"); _gen_fail(ctx, "grok", evidence, "prompt box not usable")
         _submit(page, GROK_SEND, ctx, evidence, "grok", lambda p: len(_img_srcs(p) - before) > 0 or _moved(p) or not _box_text(box))

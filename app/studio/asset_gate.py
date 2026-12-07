@@ -10,7 +10,8 @@ the clips' decode check, so the flow is unchanged - it only acts on a broken ass
 3. Backups in tow: a still of EVERY clip is made now, before the bundle. Remotion copies the public dir when it bundles, so
    a still made mid-render by the runtime recovery was never served (404) and the piece failed again; now the recovery's
    still is already in the bundle.
-Each fix is a beat_smoke.CATALOG entry (asset-missing, moov-at-end, backup-after-bundle)."""
+4. Clips with a keyframe gap over 2 s or full-range pixels are re-encoded with a keyframe every second (render-timeout).
+Each fix is a beat_smoke.CATALOG entry (asset-missing, moov-at-end, backup-after-bundle, render-timeout)."""
 import shutil
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
@@ -59,6 +60,41 @@ def _faststart(p, log):
             tmp.replace(p); return True
     except Exception as e:
         log(f"  asset gate: could not move the index of {p.name} to the front ({str(e)[:80]})")
+    tmp.unlink(missing_ok=True); return False
+
+
+def _needs_rekey(p, gap=2.0):
+    """2026-12-06 Weinstein job (catalog render-timeout): nine clips, each 1080p with ONE keyframe in 6 s (some full-range
+    yuvj420p), were 'rejected' one by one by the native compositor - every seek decodes from frame 0, and with 12 render
+    workers a frame took over 30 s. -> True when the longest keyframe gap is over `gap` s or the pixels are full range."""
+    try:
+        r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=pix_fmt",
+                            "-show_entries", "format=duration", "-of", "csv=p=0", str(p)], capture_output=True, text=True,
+                           timeout=30).stdout.split()
+        pix = (r[0].strip(",") if r else ""); dur = float(r[-1]) if r else 0.0
+        if pix.startswith("yuvj"): return True
+        if dur <= gap + 0.5: return False
+        k = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-skip_frame", "nokey", "-show_entries",
+                            "frame=pts_time", "-of", "csv=p=0", str(p)], capture_output=True, text=True, timeout=60).stdout
+        ts = sorted(float(x.strip(",")) for x in k.split() if x.strip(","))
+        if not ts: return True
+        return max([b - a for a, b in zip(ts, ts[1:])] + [dur - ts[-1]]) > gap
+    except Exception:
+        return False
+
+
+def _rekey(p, log):
+    """A keyframe every second, limited-range yuv420p, audio kept. Written beside it and swapped in (a hard-linked original
+    in the job's media folder is left as it was)."""
+    tmp = p.with_name("_rk_" + p.name)
+    try:
+        media.ff("-i", p, "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", 17, "-g", 30,
+                 "-keyint_min", 30, "-pix_fmt", "yuv420p", "-color_range", "tv", "-c:a", "copy", "-movflags", "+faststart",
+                 tmp, timeout=600)
+        if tmp.is_file() and tmp.stat().st_size > 10000:
+            tmp.replace(p); return True
+    except Exception as e:
+        log(f"  asset gate: could not re-key {p.name} ({str(e)[:80]})")
     tmp.unlink(missing_ok=True); return False
 
 
@@ -125,13 +161,17 @@ def gate(data, public_dir, log=print, workers=6):
     def prep(src):
         p = (root / src).resolve()
         if not p.is_file() or not p.is_relative_to(root): return src, False, None
-        moved = _moov_at_end(p) and _faststart(p, lambda *_: None)
-        return src, moved, still_of_clip(root, src)   # the backup, made BEFORE the bundle copies the folder
+        rekeyed = _needs_rekey(p) and _rekey(p, lambda *_: None)   # also writes the index at the front
+        moved = not rekeyed and _moov_at_end(p) and _faststart(p, lambda *_: None)
+        return src, (moved, rekeyed), still_of_clip(root, src)   # the backup, made BEFORE the bundle copies the folder
 
     with ThreadPoolExecutor(max_workers=workers) as ex:
         res = list(ex.map(prep, sorted(clips)))
-    moved = [s for s, m, _ in res if m]; stills = {s: st for s, _, st in res if st}
+    moved = [s for s, m, _ in res if m[0]]; rekeyed = [s for s, m, _ in res if m[1]]
+    stills = {s: st for s, _, st in res if st}
     if moved: done.append(("*", "moov-at-end", f"{len(moved)} clip(s): index moved to the front"))
+    if rekeyed: done.append(("*", "render-timeout", f"{len(rekeyed)} clip(s) re-keyed (a keyframe every second) so the native "
+                                                    "decoder seeks fast"))
     for beat in data.get("beats") or []:
         for bg in beat.get("bgs") or []:
             if bg.get("type") == "video" and stills.get(bg.get("src")): bg["backup"] = stills[bg["src"]]
