@@ -76,6 +76,7 @@ MAX_TRAVEL = 0.07            # window-widths a second: the fastest a move's fram
 # NO_SUBJECT_MIN of the frame (about 1.4x), centred.
 MARGIN = 1.18
 NO_SUBJECT_MIN = 0.72
+REPEAT_MOVES = ("orbit-l", "dolly", "crane-down", "orbit-r", "pedestal-up", "hero", "low-angle", "overhead")   # a picture shown again
 SUBJECT_MOVES = ("close", "hold")          # a clear subject / face: stay on it
 SCENE_MOVES = ("wide", "pull", "spin")     # no single subject (landscape, crowd)
 
@@ -611,6 +612,10 @@ def framed_copy(data, root, cfg, log=print, stop=lambda: False, roots=None):
     shots, oshots = _shots(data), _shots(out)
     index = _Index(_job_of(root))
     jobs, k, prev, last_spin = [], 0, None, -1e9
+    # owner 2026-12-06: "If a Short has to show the same picture twice, it must use a different camera move (orbit, dolly,
+    # crane) so it doesn't look like a duplicate" - the moves each picture has had; a picture shown again (not the next angle
+    # of the same shot) gets one it has not had, travelling moves first
+    seen = {}
     originals = {}     # id(new framed shot) -> the shot it replaced, for a render that fails
     drop = []          # sub-shots folded into the path of the picture before them
     last = None        # (beat id, picture src, the job, the output bg) of the last framed still
@@ -629,11 +634,15 @@ def framed_copy(data, root, cfg, log=print, stop=lambda: False, roots=None):
         mw, mh = master_size(img.shape[1], img.shape[0], W, H)
         nd = need(box, mw, mh, W, H)
         move = bg.get("cam")
-        if move not in MOVES or move == prev:
+        again = bool(seen.get(bg.get("src"))) and not (bg.get("cut") and last and last[0] == b["id"] and last[1] == bg.get("src"))
+        had = seen.get(bg.get("src"), set()) if again else set()
+        if move not in MOVES or move == prev or move in had:
             nxt = shots[idx + 1][1] if idx + 1 < len(shots) else None
             c = cue(shot_words(b, bg, dur))
-            move = choose(k, prev, start, last_spin, share, ((nxt or {}).get("cam"),), c[1] if c else None, need=nd)
+            said = [m for m in REPEAT_MOVES if m not in had] if again and (nd is None or nd <= 0.8) else (c[1] if c else None)
+            move = choose(k, prev, start, last_spin, share, ((nxt or {}).get("cam"),) + tuple(had), said, need=nd)
             bg["cam"] = move
+        seen.setdefault(bg.get("src"), set()).add(move)
         if move in ("spin", "overhead"): last_spin = start
         if bg.get("cut") and last and last[0] == b["id"] and last[1] == bg.get("src") and cfg.get("camera_paths", True):
             # the next angle on the same picture: the camera carries on from where it is (one render, no jump)

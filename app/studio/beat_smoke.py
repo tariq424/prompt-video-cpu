@@ -76,6 +76,13 @@ CATALOG = {
                       "a sentence END is a Whisper period followed by a real pause (STOP_GAP), a START follows a heard period; "
                       "refine() sets both edges from Whisper word times on the source audio and ends on the sentence's last "
                       "word plus a breath; ends_quiet() drops any excerpt whose sound is still speech at the cut"),
+    "source-run": ("2026-12-06 owner, AI reckoning Short: 'duplicate rendering' - every beat was ONE source clip for 10-32 s, "
+                   "the same two podcast angles for 3 minutes", "guard: a source shot over 9 s in a Short gets cutaways of what is "
+                   "said (Asset Bible, else the explainer's pictures) while the source plays on (short_variety.py); backup: the "
+                   "source carries on"),
+    "repeat-move": ("2026-12-06 owner: 'If a Short has to show the same picture twice, it must use a different camera move "
+                    "(orbit, dolly, crane)'", "guard: camera_moves.framed_copy gives a picture shown again a move it has not had, "
+                    "travelling moves first; backup: the rotation"),
     "short-over-3min": ("2026-12-06 owner: Cembalest Short 3:24, Weinstein Short 3:17 - the speed-up cap was hit, a warning "
                         "logged, and the Short rendered long (YouTube files it as a regular video, no Related link)",
                         "short.build: over 3:00 -> built again without breathers, then length_cut drops our opinion beats (latest "
@@ -364,6 +371,12 @@ def guard(data, pub, log=print):
         if tall:
             for what, n in _clear_framed(b): done.append((b.get("id"), "card-over-source", f"{what} lifted above the clip ({n}): "
                                                                                        "it sat on a whole-frame source clip's own text"))
+    if tall and job is not None:   # owner 2026-12-06: Shorts get the explainer's variety (source-run)
+        try:
+            from . import short_variety
+            short_variety.cutaways(data, pub, job, log, done, probe=lambda s: _probe(pub / s)[2])
+        except Exception as e_:
+            log(f"  short variety: skipped ({type(e_).__name__}: {str(e_)[:100]})")
     for bid, cid, what in done:
         log(f"  smoke guard {bid}: [{cid}] {what}")
     if done: log(f"  smoke guard: {len(done)} old bug(s) caught and corrected before the render")
