@@ -71,6 +71,8 @@ def _pool(job, pub):
                 out.append({"src": f, "root": job, "type": "image", "tag": "GENERATED · ASSET BIBLE", "kind": "bible",
                             "words": {_stem(w) for x in (e.get("words") or []) + [e.get("name") or ""] for w in _words(str(x).split())}})
     ep = job / "build" / "public"; faced = {}
+    from . import lookalike
+    drawn = lookalike.flagged(job)
     try: ex = json.loads((ep / "teaser.json").read_text(encoding="utf-8"))
     except (OSError, ValueError): ex = {}
     for b in ex.get("beats") or []:
@@ -79,6 +81,7 @@ def _pool(job, pub):
             if bg.get("type") not in ("image", "video") or _source(bg) or bg.get("user") or bg.get("quote") or not bg.get("src"): continue
             if not (ep / bg["src"]).is_file(): continue
             if CARD.search(Path(bg["src"]).name) or "CARD" in str(bg.get("tag") or "").upper(): continue   # the explainer's own title / end card
+            if lookalike._bid(bg["src"]) in drawn: continue   # a Flow picture of a real person (lookalike.py)
             if bg["src"] not in faced: faced[bg["src"]] = _has_face(ep / bg["src"])
             if faced[bg["src"]]: continue
             a = float(bg.get("from") or 0); e_ = float(bgs[i + 1].get("from") or b.get("dur") or 0) if i + 1 < len(bgs) else float(b.get("dur") or 0)
@@ -134,8 +137,11 @@ def cutaways(data, pub, job, log=print, done=None, probe=None):
     done = done if done is not None else []
     if not ((data.get("h") or 1920) > (data.get("w") or 1080)) or pub.parent.name != "short": return 0
     pool = None
+    from . import lookalike
+    drawn = lookalike.flagged(job)
     for b in data.get("beats") or []:   # a cutaway made before the face rule: the beat is cut again from its source shot
-        if any("/xa/" in str(bg.get("src")) and _has_face(pub / bg["src"]) for bg in b.get("bgs") or []):
+        if any("/xa/" in str(bg.get("src")) and (lookalike._bid(bg["src"]) in drawn or _has_face(pub / bg["src"]))
+               for bg in b.get("bgs") or []):
             n = _uncut(b)
             done.append((b.get("id"), "source-run", f"{n} cutaway(s) with a face taken out (real people come from the source)"))
     used = {bg.get("src") for b in data.get("beats") or [] for bg in b.get("bgs") or [] if "/xa/" in str(bg.get("src"))}

@@ -40,8 +40,11 @@ def flagged(job):
 
 
 def _bid(src):
+    """The Flow beat a file was made for: s1_2_pic.jpg, s2_7_shaded_v2.mp4, explainer_s3_1_pic.jpg (a Short's cutaway copy)
+    -> s1_2 / s2_7 / s3_1; a bible picture -> its id."""
     stem = Path(str(src)).stem
-    return re.sub(r"_(pic|still)$", "", stem)
+    m = re.search(r"(?:^|_)(s\d+_\d+)(?=_|$)", stem)
+    return m.group(1) if m else re.sub(r"_(pic|still)$", "", stem)
 
 
 def fix(data, pub, job, log=print, done=None, cfg=None):
@@ -53,7 +56,7 @@ def fix(data, pub, job, log=print, done=None, cfg=None):
     made, n = {}, 0
     for b in data.get("beats") or []:
         for bg in b.get("bgs") or []:
-            if bg.get("type") != "image" or bg.get("user") or str(bg.get("tag") or "").upper().startswith("SOURCE"): continue
+            if bg.get("type") not in ("image", "video") or bg.get("user") or str(bg.get("tag") or "").upper().startswith("SOURCE"): continue
             bid = _bid(bg.get("src"))
             if bid not in bad: continue
             if bid not in made:
@@ -71,7 +74,8 @@ def fix(data, pub, job, log=print, done=None, cfg=None):
                     log(f"  lookalike {bid}: no source still ({type(e).__name__}: {str(e)[:100]})")
             if not made[bid]: continue
             src, t, credit = made[bid]
-            bg.update(src=src, tag=f"SOURCE · {credit[:40]}", timestamp=t); bg.pop("cam", None)
+            bg.update(type="image", src=src, tag=f"SOURCE · {credit[:40]}", timestamp=t)
+            for k in ("cam", "rate", "start", "freezeAt", "punch", "loop", "fit", "aspect"): bg.pop(k, None)   # a clip -> a still
             n += 1
             done.append((b.get("id"), "ai-lookalike", f"Flow picture of {bad[bid][0]} ({bid}) -> a still of the source at {t:.0f}s"))
     if n: log(f"  no AI lookalikes: {n} shot(s) of {len([m for m in made.values() if m])} Flow picture(s) of real people now show the source")
