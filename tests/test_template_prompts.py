@@ -1,0 +1,50 @@
+"""Owner 2026-12-07 eve: the two-step DeepSeek process - the script in ONE chat, then the visual prompts as the last
+message of that chat in the owner's template, put on the plan's visuals (the narration is never sent back)."""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
+from studio import llm as llm_mod, roadmap, template_prompts as tp  # noqa: E402
+
+ANSWER = """## SECTION 1
+Aerial view of Cape Canaveral launch pad at dawn, 16:9, photorealistic
+NARRATION: The rocket stood ready.
+
+Low angle of the Saturn V lifting off in a column of fire, 16:9, photorealistic
+NARRATION: Then it rose.
+
+## SECTION 2
+Close-up of a mission control console glowing in a dark room, 16:9, photorealistic
+NARRATION: Houston listened."""
+
+
+def test_parse_reads_the_template_by_section():
+    got = tp.parse(ANSWER)
+    assert [len(got[1]), len(got[2])] == [2, 1]
+    assert got[1][1][0].startswith("Low angle of the Saturn V") and got[2][0][1] == "Houston listened."
+
+
+def test_the_chat_is_recorded_and_the_follow_up_carries_it(monkeypatch):
+    sent = []
+    def fake_chat(self, system, user, max_tokens, web=False, history=None):
+        sent.append((user, list(history or [])))
+        return ANSWER if user.startswith("Now, based on our entire chat") else '{"ok": 1}'
+    monkeypatch.setattr(llm_mod.LLM, "_chat", fake_chat)
+    llm = llm_mod.LLM({"script_provider": "deepseek", "deepseek_model": "m"}, print)
+    llm.thread = []
+    llm.chat_json("S", "outline please"); llm.chat_json("S", "section 1 please")
+    thread, llm.thread = llm.thread, None
+    llm.chat_json("S", "an edit pass section")   # not part of the script chat
+    assert len(thread) == 4 and thread[0]["content"] == "outline please" and thread[1]["role"] == "assistant"
+    plan = {"sections": [{"vo": "x", "visuals": [{"id": "a"}, {"id": "b"}]}, {"vo": "y", "visuals": [{"id": "c"}]}]}
+    assert tp.fill(llm, "S", plan, thread, print) == 3
+    user, history = sent[-1]
+    assert user.startswith("Now, based on our entire chat, generate the visual prompts for every scene")
+    assert "NARRATION:" in user and "Section 1: 2 scene(s)" in user   # the template is attached, the counts are given
+    assert history == thread   # the same chat: every earlier message is sent with it, the narration is not re-sent
+    assert plan["sections"][1]["visuals"][0]["template_prompt"].startswith("Close-up of a mission control console")
+
+
+def test_flow_comes_before_the_archives_in_the_legal_chain():
+    c = roadmap.chain("He sat with his mother.", has_source=True)
+    assert c.index("flow_batch") < c.index("archive") < c.index("grok")

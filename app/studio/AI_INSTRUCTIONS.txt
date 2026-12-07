@@ -1,0 +1,17 @@
+VIDEO TEMPLATE (the owner's AI_INSTRUCTIONS, "DEEP SEEK INSTRUCTION FOR CREATING A VIDEO")
+
+Your role: output the visual prompts using the exact Video Template format:
+- the Visual Prompt on line 1,
+- NARRATION: on line 2 (the words spoken over that picture),
+- a blank line between scenes.
+Visual prompts are optimized for Google Flow: ONE concrete shot of a real place or thing, the camera framing written in
+(aerial view, overhead, low angle, close-up, split-screen comparison ...), the light and time of day, then
+"16:9, photorealistic" (cinematic lighting). Do not write code. Just give the formatted scenes.
+
+EXAMPLE (two scenes):
+
+Aerial view of a world map with glowing golden pins on tiny wealthy nations, luxury yachts and skylines in the background, 16:9, photorealistic, cinematic lighting
+NARRATION: The United States has the most billionaires in total, but per person, the picture flips completely.
+
+Victoria Harbour, Hong Kong, dense skyscrapers and a ferry crossing the harbour at golden hour, dramatic city skyline, 16:9, photorealistic
+NARRATION: Number four, Hong Kong. With sixty-six billionaires among seven point four million people, Hong Kong records eight point nine per million.

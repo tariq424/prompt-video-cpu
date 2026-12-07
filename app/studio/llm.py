@@ -51,6 +51,9 @@ class LLM:
         self.local = LocalServer(cfg, log) if self.provider == "local" else None
         self.tokens_in = self.tokens_out = 0
         self.trace_dir = None; self.trace_label = ""; self._tn = 0   # set trace_dir: every chat_json prompt is saved there
+        # owner 2026-12-07 eve (two-step DeepSeek): while `thread` is a list, every chat_json exchange that succeeds is kept in
+        # it, so a later follow_up() is the next message in the SAME chat (the API keeps no memory: a chat is its history)
+        self.thread = None
     def trace(self, label): self.trace_label = label; return self
     def _save_prompt(self, system, user):
         if not self.trace_dir: return
@@ -86,12 +89,12 @@ class LLM:
                 except Exception: pass
         return OutOfCredit(msg)
 
-    def chat(self, system, user, max_tokens=4000, web=False):
+    def chat(self, system, user, max_tokens=4000, web=False, history=None):
         d = _dead.get(self.provider)
         if d and time.time() - d[1] < DEAD_SECS:
             raise OutOfCredit(d[0])   # known to be out of credit: no call, no wait
         for attempt in range(4):
-            try: return self._chat(system, user, max_tokens, web)
+            try: return self._chat(system, user, max_tokens, web, history=history)
             except Exception as e:
                 if BILLING.search(str(e)): raise self._out_of_credit(e)   # never retried
 
@@ -100,9 +103,11 @@ class LLM:
                 if attempt == 3 or "invalid_request_error" in str(e): raise
                 self.log(f"  model call failed ({str(e)[:120]}), retrying"); time.sleep(10 * (attempt + 1))
 
-    def _chat(self, system, user, max_tokens, web=False):
+    def _chat(self, system, user, max_tokens, web=False, history=None):
         if web and self.provider == "deepseek": return self._chat_web(system, user, max_tokens)
-        if self.provider == "local":
+        if self.provider == "local":   # the local server takes one turn: the earlier turns go in front of it as text
+            if history:
+                user = "\n\n".join(f"[{m['role'].upper()}]\n{m['content']}" for m in history) + "\n\n[USER]\n" + user
             return self.local.chat(system, user, max_tokens)
         import anthropic
         if self.provider in ("zai", "deepseek"):
@@ -118,7 +123,7 @@ class LLM:
         if self.provider in ("zai", "deepseek"):
             kw["thinking"] = {"type": "disabled"}   # reasoning would eat max_tokens and leave the answer empty
         with c.messages.stream(model=model, max_tokens=max_tokens, system=system,
-                               messages=[{"role": "user", "content": user}], **kw) as st:
+                               messages=list(history or []) + [{"role": "user", "content": user}], **kw) as st:
             m = st.get_final_message()
         try: self.tokens_in += m.usage.input_tokens; self.tokens_out += m.usage.output_tokens
         except Exception: pass
@@ -162,11 +167,19 @@ class LLM:
             try:
                 j = parse_json(t)
                 if check: check(j)
+                if self.thread is not None:   # only the answer that was used joins the chat (a re-ask does not)
+                    self.thread += [{"role": "user", "content": user}, {"role": "assistant", "content": t}]
                 return j
             except Exception as e:
                 self.log(f"  output not usable ({str(e)[:100]}), asking again")
                 msg = user + f"\n\nYour previous answer could not be used ({str(e)[:200]}). Reply with ONLY valid JSON in the required format."
         raise RuntimeError("Model did not return valid JSON after 3 tries")
+
+    def follow_up(self, system, user, max_tokens=8000):
+        """The next message in the recorded chat (self.thread): the model sees every earlier exchange. -> the answer text."""
+        self._save_prompt(system, f"[follow-up after {len(self.thread or []) // 2} exchanges]\n{user}")
+        return self.chat(system, user, max_tokens, history=self.thread or [])
+
 
 def parse_json(t):
     t = re.sub(r"^```(json)?|```$", "", t.strip(), flags=re.M).strip()

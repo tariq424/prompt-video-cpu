@@ -390,6 +390,7 @@ def write_plan(cfg, meta, transcript, minutes, log, stop=None, workdir=None):
             for s in o["sections"]:
                 if not s.get("title") or not s.get("points"): raise ValueError("section missing title/points")
         log("  outline")
+        if cfg.get("two_step_prompts", True): llm.thread = []   # step 1: the outline and sections are ONE chat (template_prompts)
         o = llm.chat_json(SYSTEM, OUTLINE.format(length_line=length_line, budget_rule=budget_rule, title=title, channel=channel,
                 hook_words=int(cfg["wpm"] / 3), close_words=int(cfg["wpm"] / 2.5), nsec_lo=lo,
                 nsec_hi=hi, notes=notes_txt), max_tokens=8000, check=chk)
@@ -444,6 +445,7 @@ def write_plan(cfg, meta, transcript, minutes, log, stop=None, workdir=None):
             cov = j.get("covered") is True and _nw(j["vo"]) < s["words"] * LEN_LO
             if cov: log(f"  section {k}: points fully covered at {_nw(j['vo'])} of {s['words']} words; kept short (no padding)")
             plan["sections"].append({"title": s["title"], "vo": j["vo"], "visuals": vis, **({"covered": True} if cov else {})})
+        thread, llm.thread = llm.thread, None   # the script chat ends here; the edit passes below are calls of their own
         plan = normalize(plan)
         cap = int(words * (SANITY if flex else 1.0))   # the whole script, jokes and takes included, stays under this
         fit_length(llm, plan, secs, words, cfg, log, stop, ceil=None if flex else 1.0)
@@ -460,6 +462,9 @@ def write_plan(cfg, meta, transcript, minutes, log, stop=None, workdir=None):
         plan = fresh_hook(llm, plan, log)   # owner, 2026-11-19: the opening line must not repeat a later one
         plan = ensure_hook(llm, plan, log, cfg)   # owner, 2026-11-20: detect a hook; add one when there is none
         plan = proofread(llm, plan, log)   # owner, 2026-11-20: spell check before the voice records it
+        if thread:   # step 2: the visual prompts are the LAST message of the script chat (the narration is not sent back)
+            from . import template_prompts
+            template_prompts.fill(llm, SYSTEM, plan, thread, log, Path(workdir).parent if workdir else None)
         w = sum(_nw(s["vo"]) for s in plan["sections"])
         tk = f" Tokens in/out: {llm.tokens_in}/{llm.tokens_out}" if llm.tokens_in else ""
         log(f"Script ready: {len(plan['sections'])} sections, {w} words (~{w / cfg['wpm']:.1f} min), "

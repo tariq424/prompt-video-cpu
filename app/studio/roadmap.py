@@ -55,11 +55,13 @@ def chain(vo, src=None, ent=None, person=False, has_source=False):
         # own content - the source is no longer a backup on every beat, and its snapshot is left out of the tail
         # owner 2026-12-07 eve: the planner's public-domain / CC archive picks lead ("archive"); commercial stock is a true last
         # resort, below Unreal and Rapier, in the shared tail like every other video
+        # owner 2026-12-07 eve (two-step DeepSeek): Flow's one batch of template prompts is the primary B-roll; the archive
+        # picks fill the gaps right after it (a beat with no Flow picture tries them before Grok)
         evid = ["source"] if (src or person) else []
         if dyn:
-            names = dyn + ["archive"] + evid + bible + ["flow_batch", "grok"]
+            names = dyn + evid + bible + ["flow_batch", "archive", "grok"]
         else:
-            names = ["archive"] + evid + bible + ["flow_batch", "grok"] + plan_b
+            names = evid + bible + ["flow_batch", "archive", "grok"] + plan_b
         return [n for n in _uniq(names + shared_tail(vo, names)) if n != "snapshot"]
     if src:
         names = ["source"] + bible + dyn + ["flow_batch", "grok"] + plan_b

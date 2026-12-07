@@ -700,7 +700,8 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
             if batch_on:
                 # owner 2026-11-30: the cheap pass first (source, the STAGE rung for figures, stock); the beats still without
                 # a picture go to Flow in ONE batch, then walk the rest of the ladder with their Flow picture first
-                cut = min(names.index(n) for n in ("grok", "stock", "meta_chain", "ai_image") if n in names)   # Grok: prebaked after Flow
+                # owner 2026-12-07 eve: Flow is the primary B-roll; public archives fill gaps after it, like Grok
+                cut = min(names.index(n) for n in ("archive", "grok", "stock", "meta_chain", "ai_image") if n in names)   # Grok: prebaked after Flow
                 rung = rung_walk.climb(bid, vo, vo, attempt, log, stop, names=names[:cut], guard=rung_guard.for_job(job))
                 if not rung:
                     pending.append((visual, vo, attempt, names[cut:], ctx)); continue
@@ -716,7 +717,9 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
         # go into the bible's own Flow project and name its picture as the ingredient (the factory's REF sheets do the same)
         project, labels = asset_bible.flow_refs(job, bible)
         def _scene(v, vo):   # owner 2026-12-06: the written shot names its framing (aerial / overhead / low ...): Veo picks by it
-            shot = story_facts.shot_prompt(cfg, vo, log)
+            # owner 2026-12-07 eve: the prompt written at the end of the script chat (template_prompts.py) is the shot; the
+            # per-beat call that sends the narration back to DeepSeek runs only for a beat without one
+            shot = v.get("template_prompt") or story_facts.shot_prompt(cfg, vo, log)
             return {"id": v["id"], "prompt": asset_bible.with_look(bible, vo, shot or v.get("prompt") or vo), "narration": vo,
                     "refs": asset_bible.refs_for(bible, vo, labels), "angle": story_facts.shot_angle(shot) if shot else None}
         scenes = [_scene(v, vo) for v, vo, _a, rest, _c in pending

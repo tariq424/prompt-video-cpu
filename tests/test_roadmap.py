@@ -13,14 +13,14 @@ def _pre_legal(request, monkeypatch):
         monkeypatch.setattr(roadmap, "_legal", lambda: False)
 
 
-def test_legal_chain_hunts_archives_first_source_only_as_evidence_no_snapshot():
-    # owner 2026-12-07 eve: the planner's public-domain / CC archive picks lead; commercial stock is a true last resort,
-    # below Unreal and Rapier (it was first under legal mode)
+def test_legal_chain_flow_first_then_archives_source_only_as_evidence_no_snapshot():
+    # owner 2026-12-07 eve (two-step DeepSeek): Flow's batch of template prompts is the primary B-roll; the planner's
+    # public-domain / CC archive picks fill the gaps right after it; commercial stock is a true last resort
     c = roadmap.chain("The sailor handed over fleet movements.", src="clip", has_source=True)
-    assert c[:2] == ["archive", "source"] and "snapshot" not in c and c[-1] == "card"
+    assert c[:3] == ["source", "flow_batch", "archive"] and "snapshot" not in c and c[-1] == "card"
     assert c.index("stock") > c.index("unreal") and c.index("stock") > c.index("grok")
     plain = roadmap.chain("He sat with his mother.", has_source=True)
-    assert plain[0] == "archive" and "source" not in plain   # no source backup on every beat any more
+    assert plain[:2] == ["flow_batch", "archive"] and "source" not in plain   # no source backup on every beat any more
     assert roadmap.legal_head(["grok", "unreal", "stock", "card"]) == ["archive", "source", "grok", "unreal", "stock", "card"]
 
 
