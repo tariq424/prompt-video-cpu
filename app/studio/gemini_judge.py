@@ -39,6 +39,9 @@ Watch the WHOLE video. Answer with ONLY a JSON object, no other text:
 {{"issues": [{{"start": "m:ss", "end": "m:ss", "kind": "<one of: {kinds}>", "detail": "<one sentence: what is wrong>"}}]}}
 List each problem once, with the times where it happens. If there are no problems, answer {{"issues": []}}."""
 
+# owner 2026-12-07 eve: a YouTube link instead of a file upload (a short PUBLIC check clip; Gemini cannot open Unlisted)
+LINK = "Watch this YouTube video: {url}\n\n"
+
 
 def _usage_file(cfg):
     return Path(cfg.get("jobs_dir") or r"F:\videos_test\jobs").parent / "gemini_judge_usage.json"
@@ -122,8 +125,9 @@ def to_beats(issues, units):
     return out
 
 
-def ask(cfg, clip, prompt, log, timeout=900):
-    """Upload the clip to Gemini and ask. -> the answer text. Raises on a page problem."""
+def ask(cfg, clip, prompt, log, timeout=900, url=None):
+    """Upload the clip to Gemini (or, with url, give it a public YouTube link: no upload) and ask. -> the answer text.
+    Raises on a page problem."""
     from playwright.sync_api import sync_playwright
     from . import imagegen as ig, gemini_check as gc
     prof = ig.profile_dir(cfg)
@@ -141,10 +145,10 @@ def ask(cfg, clip, prompt, log, timeout=900):
             ig._check(page, "open")
             _new_chat(page)
             gc._temporary(page)
-            gc._upload(page, clip)
+            if not url: gc._upload(page, clip)
             # the upload must finish processing before the question is sent (a long video takes a while)
             t0 = time.time()
-            while time.time() - t0 < 300:
+            while not url and time.time() - t0 < 300:
                 busy = page.locator("[role=progressbar], mat-progress-bar, .uploading, [aria-label*='Uploading' i]")
                 if not busy.count() or not busy.first.is_visible(): break
                 page.wait_for_timeout(2000)
@@ -193,19 +197,29 @@ def _new_answer(page, old, timeout, ig):
     raise RuntimeError(f"no answer from Gemini after {timeout}s")
 
 
-def judge(cfg, job, kind, video, data, units, log):
-    """Gemini watches the finished video. -> report dict (also <video>.judge.json), or None when it could not run."""
-    ok, why = allowed(cfg)
-    if not ok: log(f"  Gemini judge skipped ({why})"); return None
+def judge(cfg, job, kind, video, data, units, log, url=None):
+    """Gemini watches the finished video. -> report dict (also <video>.judge.json), or None when it could not run.
+    url: the same video as a PUBLIC YouTube link - Gemini watches it there, nothing is uploaded, and it does not count
+    against gemini_judge_per_day (owner 2026-12-07 eve: the cap is for uploads)."""
+    if url:
+        if not cfg.get("gemini_judge_on", True): log("  Gemini judge skipped (off in settings)"); return None
+    else:
+        ok, why = allowed(cfg)
+        if not ok: log(f"  Gemini judge skipped ({why})"); return None
     video = Path(video); t0 = time.time()
     try:
-        clip = judge_copy(video, Path(job) / "edit" / "judge" / (video.stem + "_480.mp4"))
         dur = media.dur(video) or 0
         prompt = ASK.format(length=mmss(dur), checks="\n".join(f"- {k}: {v}" for k, v in KINDS.items()),
                             beats=beat_lines(data), kinds=", ".join(KINDS))
-        _count(cfg)
-        log(f"Gemini judge: watching {video.name} ({mmss(dur)}, upload {clip.stat().st_size / 1e6:.0f} MB)")
-        answer = ask(cfg, clip, prompt, log)
+        if url:
+            prompt = LINK.format(url=url) + prompt.replace("I attached a finished video", "It is a finished video", 1)
+            log(f"Gemini judge: watching {url} ({mmss(dur)}, YouTube link - no upload)")
+            answer = ask(cfg, video, prompt, log, url=url)
+        else:
+            clip = judge_copy(video, Path(job) / "edit" / "judge" / (video.stem + "_480.mp4"))
+            _count(cfg)
+            log(f"Gemini judge: watching {video.name} ({mmss(dur)}, upload {clip.stat().st_size / 1e6:.0f} MB)")
+            answer = ask(cfg, clip, prompt, log)
     except Exception as e:
         if str(e) == "cancelled": raise
         log(f"  Gemini judge could not run ({str(e).splitlines()[0][:160]}); the video stays as it is"); return None
