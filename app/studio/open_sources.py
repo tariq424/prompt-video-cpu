@@ -69,7 +69,7 @@ At most {n} items; skip beats with nothing concrete to show. Reply with JSON onl
 {{"items": [{{"beat": "<id>", "kind": "video|photo", "ask": "...", "generic": "...", "person": ""}}]}}"""
 
 
-def asks(cfg, job, beats, log=print, kind="explainer"):
+def asks(cfg, job, beats, log=print, kind="explainer", facts=None):
     """beats: [(id, narration)] -> [{beat, kind, ask, generic, person}] (cached in <build|short>/open_sources_asks.json)."""
     f = Path(job) / _dir(kind) / "open_sources_asks.json"
     if f.is_file():
@@ -77,9 +77,10 @@ def asks(cfg, job, beats, log=print, kind="explainer"):
         except ValueError: pass
     from . import story_facts
     from .llm import LLM
-    try: facts = story_facts.load(cfg, job, lambda *_: None)
-    except Exception: facts = {}
-    ftxt = json.dumps(facts, ensure_ascii=False)[:5000] if facts else "(none recorded: use only what the narration says)"
+    if facts is None:   # the Video Factory passes its own research brief
+        try: facts = story_facts.load(cfg, job, lambda *_: None)
+        except Exception: facts = {}
+    ftxt = (facts if isinstance(facts, str) else json.dumps(facts, ensure_ascii=False))[:5000] if facts else "(none recorded: use only what the narration says)"
     btxt = "\n".join(f"{b}: {str(t)[:260]}" for b, t in beats)[:14000]
     n = int(cfg.get("open_sources_max_asks", 24))
     def chk(j):
@@ -469,7 +470,7 @@ def _dir(kind):
     return "short" if kind == "short" else "build"
 
 
-def collect(cfg, job, beats, log=print, kind="explainer"):
+def collect(cfg, job, beats, log=print, kind="explainer", facts=None, use_gemini=True):
     """PLANNER: asks -> one Gemini batch -> resolved, licence-verified, matching media per beat -> build/open_sources.json.
     beats: [(id, narration)]. -> {beat: [items]}. Never raises."""
     job = Path(job); f = job / _dir(kind) / "open_sources.json"
@@ -478,11 +479,11 @@ def collect(cfg, job, beats, log=print, kind="explainer"):
         except ValueError: pass
     if not cfg.get("open_sources_on", True): return {}
     t0 = time.time()
-    try: items = asks(cfg, job, beats, log, kind)
+    try: items = asks(cfg, job, beats, log, kind, facts)
     except Exception as e:
         log(f"  open sources: no asks ({type(e).__name__}: {str(e)[:120]})"); return {}
     if not items: return {}
-    links = gemini(cfg, items, log)
+    links = gemini(cfg, items, log) if use_gemini else {}
     if not links: links = deepseek(cfg, items, log)
     out, seen, tried = {}, set(), 0
     for i, a in enumerate(items):
