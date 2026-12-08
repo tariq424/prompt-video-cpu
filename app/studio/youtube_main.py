@@ -200,6 +200,19 @@ def _draft(cfg, job, kind, channel, title, length, job_dir=None, published=()):
     return d
 
 
+def _gone(cfg, channel, job, last, say):
+    """owner 2026-12-08: the last drop's videos were deleted from the channel (the India Short went to another job's
+    keep-newest-2 prune) - the same render is then dropped again instead of counting as already up."""
+    ids = {v.get("video_id") for v in last.values() if isinstance(v, dict) and v.get("video_id")}
+    if not ids: return False
+    try: on = _http(cfg, "/api/drops?" + urllib.parse.urlencode({"channel": channel, "job": job}))
+    except Exception: return False
+    live = {r.get("video_id") for r in on if not r.get("deleted")}
+    if ids & live: return False
+    say(f"the last drop ({', '.join(sorted(ids))}) is no longer on the channel; dropping this render again")
+    return True
+
+
 def process(cfg, job_dir, log=None):
     """Drop this job's current videos on the main channel when they changed since the last drop, then keep only the newest
     two drops. -> True when done (or nothing to do), False to retry later."""
@@ -213,7 +226,7 @@ def process(cfg, job_dir, log=None):
     sig = _sig(vids)
     lp, led = _ledger(job_dir)
     drops = led.get("drops") or []
-    if drops and drops[-1].get("sig") == sig:
+    if drops and drops[-1].get("sig") == sig and not _gone(cfg, channel, job, drops[-1], say):
         return _relink(cfg, job_dir, job, channel, drops[-1], say)   # on the channel; its Short's Related link may still be missing
     try:
         published = _http(cfg, "/api/published")
