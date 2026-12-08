@@ -85,6 +85,18 @@ def restart():
     return False, "no restart result after 15 min"
 
 
+def drop_pending(window=1800):
+    """2026-12-08: twice a restart 1-6 s after a job finished killed its background YouTube drop (India Short 12-07, legal
+    guide 12-08). A job that finished in the last `window` s and has no output/youtube_main.json yet is still dropping."""
+    now = time.time(); out = []
+    for d in JOBS.iterdir() if JOBS.is_dir() else []:
+        try: st = json.loads((d / "state.json").read_text(encoding="utf-8"))
+        except Exception: continue
+        if st.get("status") == "finished" and now - float(st.get("finished_at") or 0) < window                 and not (d / "output" / "youtube_main.json").is_file():
+            out.append(d.name)
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--job", required=True); ap.add_argument("--hold", nargs="*", default=[])
@@ -111,6 +123,9 @@ def main():
             except Exception as e: log("status:", e); time.sleep(20); continue
             if cur:
                 time.sleep(15); continue
+            pend = drop_pending()
+            if pend:   # never cut a finished job's YouTube drop (it runs in Studio's background, outside "current")
+                log("waiting for the YouTube drop of", ", ".join(pend)); time.sleep(30); continue
             log("Video Studio idle -> restarting"); tries += 1
             ok, txt = restart(); log("restart:", "OK" if ok else "not done", txt.replace("\n", " | ")[-400:])
             res["restart"] = {"ok": ok, "tries": tries, "out": txt[-600:], "at": time.strftime("%H:%M:%S")}; save()
