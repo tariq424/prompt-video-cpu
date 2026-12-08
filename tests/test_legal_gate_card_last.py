@@ -180,3 +180,31 @@ def test_atlas_stills_fold_sub_shots_of_one_picture_into_one_path(tmp_path, monk
     assert any("folded" in d[2] for d in done)
     assert lg._one_shot_per_picture([img("media/a.jpg", 0.0), img("media/b.jpg", 4.0, cut=True)]) is None
     assert lg._one_shot_per_picture([img("media/a.jpg", 0.0, slot=1), img("media/a.jpg", 4.0, cut=True, slot=2)]) is None
+
+
+def test_atlas_stills_spice_counts_face_free_stills_only(tmp_path, monkeypatch):
+    """Owner 2026-12-08 ("still not seeing any overhead, dolly or orbit"): the third face-free still gets the 3D move even when
+    face pictures sit in between - counting every still lost the turn (India: 6 of 37); a failed plate passes it on."""
+    from studio import stage_rung, camera_moves, short_variety as sv
+    pub = tmp_path / "job" / "public"; (pub / "media").mkdir(parents=True)
+    names = ["f1", "n1", "f2", "n2", "f3", "n3", "n4", "n5", "n6"]
+    for f in names: (pub / "media" / f"{f}.jpg").write_bytes(b"jpg")
+    spiced, tried = [], []
+    def plate(cfg, img, out, W, H, dur, move, log, slot, deep=False):
+        tried.append(Path(img).stem)
+        if Path(img).stem == "n3": return None
+        spiced.append(Path(img).stem); out.parent.mkdir(parents=True, exist_ok=True); out.write_bytes(b"0" * 20000); return out
+    def path(still, segs, out, size=None, rigid=False, **k):
+        out.parent.mkdir(parents=True, exist_ok=True); out.write_bytes(b"0" * 20000); return out
+    monkeypatch.setattr(stage_rung, "render_plate", plate)
+    monkeypatch.setattr(camera_moves, "render_path", path)
+    monkeypatch.setattr(sv, "_has_face", lambda p: Path(p).stem.startswith("f"))
+    data = {"beats": [{"id": "b1", "dur": 9 * 3.0, "bgs": [
+        {"type": "image", "src": f"media/{f}.jpg", "tag": "GENERATED · FLOW", "from": 3.0 * i} for i, f in enumerate(names)]}]}
+    lg.atlas_stills(data, pub, tmp_path / "job", {"still_spice_every": 3}, lambda m: None)
+    assert tried == ["n3", "n4"] and spiced == ["n4"]   # n3 (3rd face-free) failed -> n4 takes the turn; faces never count
+
+
+def test_plate_timeout_grows_with_the_shot():
+    from studio import stage_rung
+    assert stage_rung._plate_timeout({}, 8) == 240 and stage_rung._plate_timeout({}, 40) == 480

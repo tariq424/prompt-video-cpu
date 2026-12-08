@@ -410,6 +410,12 @@ def _depth_file(image, key, log=print):
         return None
 
 
+def _plate_timeout(cfg, duration):
+    """owner 2026-12-08: a fixed 240 s timed out the long one-path stills (India: 3 of 9 plates). ~2.5 s of render a second
+    of shot measured (8 s in 14-24 s), so the limit grows with the shot: atlas_plate_timeout_s at least, 12 s a shot second."""
+    return int(max(float(cfg.get("atlas_plate_timeout_s", 240)), 12 * float(duration or 0)))
+
+
 def render_plate(cfg, image, out_mp4, width=1920, height=1080, duration=6.0, move=None, log=print, slot="beat", deep=False):
     """Owner 2026-12-01: an Asset Bible picture as a flat plane in 3D under an Atlas camera move (dolly, pan, crane, orbit),
     rendered by headless Chrome - not the CPU depth parallax. -> out_mp4 or None. Never raises."""
@@ -446,13 +452,16 @@ def render_plate(cfg, image, out_mp4, width=1920, height=1080, duration=6.0, mov
                        encoding="utf-8")
         r = subprocess.run([node, "tools/render.mjs", "--page", "atlas/player.html", "--w", str(int(width)), "--h", str(int(height)),
                             "--style", slug, "--video", str(out_mp4.resolve()), "--samples", "1"],
-                           cwd=str(KIT), capture_output=True, text=True, timeout=int(cfg.get("atlas_plate_timeout_s", 240)))
+                           cwd=str(KIT), capture_output=True, text=True, timeout=_plate_timeout(cfg, duration))
         if r.returncode != 0 or not out_mp4.exists() or out_mp4.stat().st_size < 10000:
             raise RuntimeError(" ".join(((r.stdout or "") + (r.stderr or "")).split()[-30:])[:240])
         log(f"  {slot}: Atlas plate ({move}{', depth mesh' if dep else ''}) rendered in {time.time() - t0:.0f}s")
         return out_mp4
+    except subprocess.TimeoutExpired as e:   # owner 2026-12-08: the reason, not the start of the command line
+        log(f"  {slot}: Atlas plate failed (timed out after {int(e.timeout)} s for a {float(duration):.0f} s shot)")
+        return None
     except Exception as e:
-        log(f"  {slot}: Atlas plate failed ({' '.join(str(e).split())[:160]})")
+        log(f"  {slot}: Atlas plate failed ({' '.join(str(e).split())[-160:]})")
         return None
     finally:
         for f in (gen, plate, dep[1] if dep else None):

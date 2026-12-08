@@ -199,7 +199,7 @@ def atlas_stills(data, pub, job, cfg, log=print, done=None):
     framed = _framed(cfg, pub, log)
     every = int(cfg.get("still_spice_every", 3) or 0)
     from . import short_variety as sv
-    pub = Path(pub); n, k, last, beats, spice = 0, 0, None, [], 0
+    pub = Path(pub); n, k, last, beats, spice, fk = 0, 0, None, [], 0, 0
     for b in data.get("beats") or []:
         bgs = b.get("bgs") or []
         merged = _one_shot_per_picture(bgs)
@@ -215,9 +215,13 @@ def atlas_stills(data, pub, job, cfg, log=print, done=None):
             try: face = bool(sv._has_face(pub / bg["src"]))
             except Exception: face = False
             nb = dict(bg)
-            if every and not face and k % every == every - 1:
-                nb = atlas(dict(bg), b, e - a)
-                if nb.get("type") == "video": spice += 1
+            # owner 2026-12-08 ("still not seeing any overhead, dolly or orbit"): counted over face-free stills only - counting
+            # every still lost the turn whenever the third one had a face (India: 6 of 37). A failed plate passes its turn on.
+            if every and not face:
+                fk += 1
+                if fk >= every:
+                    nb = atlas(dict(bg), b, e - a)
+                    if nb.get("type") == "video": spice += 1; fk = 0
             if nb.get("type") != "video":
                 pool = FACE_MOVES if face else FACTORY_MOVES
                 subs = max(1, int(-(-(e - a) // SUB_SHOT)))

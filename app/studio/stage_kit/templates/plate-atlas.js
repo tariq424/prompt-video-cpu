@@ -36,7 +36,7 @@
         const gx = 320, gy = Math.max(2, Math.round(gx / IA)); geo = new T.PlaneGeometry(PW, PH, gx, gy);
         const cv = document.createElement('canvas'); cv.width = gx + 1; cv.height = gy + 1;
         const g = cv.getContext('2d'); g.drawImage(dimg, 0, 0, gx + 1, gy + 1);
-        const px = g.getImageData(0, 0, gx + 1, gy + 1).data, pos = geo.attributes.position, RELIEF = PW * 0.11;
+        const px = g.getImageData(0, 0, gx + 1, gy + 1).data, pos = geo.attributes.position, RELIEF = PW * 0.15;
         for (let i = 0; i < pos.count; i++) { const ix = i % (gx + 1), iy = Math.floor(i / (gx + 1));
           pos.setZ(i, (px[(iy * (gx + 1) + ix) * 4] / 255 - 0.5) * RELIEF); }
         pos.needsUpdate = true; geo.computeVertexNormals();
@@ -62,9 +62,11 @@
         } else if (MOVE === 'crane') {                           // rise up the picture, the aim leading the camera a little
           z = dFit * 0.82; const s = slack(z); y = K.lerp(-0.3 * s[1], s[1], u) * 0.9; ty = K.lerp(-0.3 * s[1], s[1], Math.min(1, u * 1.08)) * 0.9; x = 0; tx = 0;   // starts near the middle: a low start cut faces off
         } else if (MOVE === 'overhead') {                        // owner 2026-12-07: from above, tilting down onto the picture (a vertical arc)
-          const a = K.lerp(0.13 * G, 0.015 * G, u), d = dFit * 0.74; y = Math.sin(a) * d; z = Math.cos(a) * d; x = 0; tx = 0; ty = 0;
+          // owner 2026-12-08 ("no overhead, dolly or orbit"): 13 deg read as a zoom - a real arc from high above down to eye level
+          const a = K.lerp(0.26 * G, 0.02, u), d = dFit * K.lerp(0.62, 0.8, u); y = Math.sin(a) * d; z = Math.cos(a) * d; x = 0; tx = 0; ty = K.lerp(-0.06, 0, u) * PH;
         } else {                                                 // orbit: a slow arc, so the plane turns in perspective
-          const a = K.lerp(-0.11 * G, 0.11 * G, u), d = dFit * 0.72; x = Math.sin(a) * d; z = Math.cos(a) * d; tx = 0;
+          // owner 2026-12-08: +-11 deg read as a pan - a wider arc, closer in, so the picture visibly turns in depth
+          const a = K.lerp(-0.2 * G, 0.2 * G, u), d = dFit * 0.66; x = Math.sin(a) * d; z = Math.cos(a) * d; tx = 0;
         }
         // the closest the camera may come: C.maxzoom (from the picture's resolution, stage_rung.render_plate); nearer smears it
         const zmin = dFit / (Number(C.maxzoom) > 1 ? Number(C.maxzoom) : 2.0);
