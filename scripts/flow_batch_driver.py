@@ -53,14 +53,16 @@ def _rematch(rows, got, cfg, tries=2):
     return {}
 
 
-def _wait_stall(page, before, expected, minutes, msg, first_wait=5.0, stall=3.0, video=False):
+def _wait_stall(page, before, expected, minutes, msg, first_wait=5.0, stall=3.0, video=False, said=None):
     """Poll Flow's grid every 20 s until every item is in, or no NEW item has come for `stall` minutes (none at all:
     `first_wait` minutes), or `minutes` in all. Owner 2026-12-03: a batch had 7 of 20 by minute 5 and then nothing."""
     t0, last, changed, steady, approved = time.time(), -1, time.time(), 0, False
     new = []
     while time.time() - t0 < minutes * 60:
         page.wait_for_timeout(20000)
-        fw.check_session(page, msg)            # raises Flagged on a rate / unusual-activity notice
+        why = fw.check_session(page, msg)      # raises Flagged on a rate / unusual-activity notice; -> Flow's refusal words
+        if why and said is not None and not said.get("refusal"):
+            said["refusal"] = why; log(f"  Flow said: \"{why[:300]}\"")
         if video and not approved:
             approved = fw.approve(page)
         new = [t for t in fw.tiles(page) if t["key"] not in before]
@@ -74,10 +76,27 @@ def _wait_stall(page, before, expected, minutes, msg, first_wait=5.0, stall=3.0,
             return new
         if not new and time.time() - t0 >= first_wait * 60:
             return []
+        if not new and said and said.get("refusal") and time.time() - t0 >= 120:   # 2026-12-07: a refusal used to cost the full wait
+            log("  Flow refused and made nothing; not waiting any longer")
+            return []
         if new and (time.time() - changed) / 60 >= stall:
             log(f"  no new item for {stall:g} min - continuing with the {len(new)} Flow made")
             return new
     return new
+
+
+def _evidence(page, out, msg=""):
+    """An empty batch keeps what Flow showed (its Agent chat is gone once the project closes): flow_page.png + flow_page.txt."""
+    try:
+        page.screenshot(path=str(out / "flow_page.png"))
+    except Exception:
+        pass
+    try:
+        txt = "\n\n".join(fr.locator("body").inner_text() for fr in page.frames)
+        (out / "flow_page.txt").write_text(txt.replace(msg, "[our message]") if msg else txt, encoding="utf-8")
+        log(f"  Flow's page saved: {out / 'flow_page.png'}, {out / 'flow_page.txt'}")
+    except Exception:
+        pass
 
 
 def main():
@@ -130,10 +149,16 @@ def main():
         log(f"Flow message: {len(rows)} scene(s) in one Agent message")
         fw.send(page, msg)
         first_wait, stall = float(data.get("first_wait_min") or 5), float(data.get("stall_min") or 3)
-        got = _wait_stall(page, before, len(rows), wait_min, msg, first_wait, stall, video=bool(veo))
+        said = {}
+        got = _wait_stall(page, before, len(rows), wait_min, msg, first_wait, stall, video=bool(veo), said=said)
+        if said.get("refusal"):
+            res["refusal"] = said["refusal"]
         if not got:
-            log(f"Flow: nothing in the first {first_wait:g} min; not waiting the rest of the {wait_min:g} min")
-            res["error"] = f"no picture in the first {first_wait:g} min"
+            res["error"] = (f"Flow refused: {said['refusal'][:240]}" if said.get("refusal")
+                            else f"no picture in the first {first_wait:g} min")
+            if not said.get("refusal"):
+                log(f"Flow: nothing in the first {first_wait:g} min; not waiting the rest of the {wait_min:g} min")
+            _evidence(page, out, msg)
         log(f"Flow: {len(got)} of {len(rows)} item(s) made")
         res["labels"] = [t.get("label", "") for t in got]
         matched = fw.match(todo, got)

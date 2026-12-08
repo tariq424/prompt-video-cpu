@@ -26,7 +26,10 @@ SIGNIN_HOSTS = ("accounts.google.com/signin", "accounts.google.com/servicelogin"
 FLAG_WORDS = ("unusual activity", "suspicious activity", "rate limit", "too many requests",
               "browser extensions that modify the page")
 REFUSAL_WORDS = ("violates", "violation", "content policy", "couldn't generate", "could not generate", "unable to generate",
-                 "wasn't created", "was not created", "try a different prompt")
+                 "wasn't created", "was not created", "try a different prompt", "can't create", "cannot create",
+                 "can't help with", "not able to create", "not able to generate",
+                 "unable to create", "against our policies", "against the policy", "real people", "public figures",
+                 "identifiable people")
 SEND_BUTTONS = ("button[aria-label='Start generation']", "button[aria-label*='Send' i]", "button[aria-label*='Submit' i]",
                 "button:has(i:text('arrow_forward'))", "button[type='submit']")
 

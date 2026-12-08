@@ -211,10 +211,18 @@ def build(cfg, job, plan, log=print, stop=lambda: False):
         return {"done": True, "entities": []}
     log("Asset Bible: " + "; ".join(f"{e['id']} ({len(e['beats'])} beats)" for e in ents))
     sheet = []   # every angle of every entity, ONE Flow message; the main angle keeps the entity's own id
+    # owner 2026-12-07 (India explainer): the people of a true story are real people - named or only by role ("the Wing
+    # Commander") - and never AI lookalikes. Flow got 15 portraits of the accused officers in uniform and made nothing;
+    # characters now come only from the source (stills of them) or a licensed photo (real_people), places/objects from Flow.
+    ai_people = cfg.get("bible_ai_characters", False)
+    skipped = [e["name"] for e in ents if e["kind"] == "character" and not ai_people]
+    if skipped:
+        log("Asset Bible: no AI reference pictures of people (real people, never lookalikes): " + "; ".join(skipped))
     for e in ents:
+        if e["kind"] == "character" and not ai_people: continue
         for k, (a, _) in enumerate(angles_of(cfg, e["kind"])):
             sheet.append({"id": e["id"] if k == 0 else f"{e['id']}__{a}", "prompt": prompt_of(e, a), "narration": e["look"]})
-    pics = flow_batch.run(dict(cfg, flow_batch_min=1), job, sheet, log, stop, sub="asset_bible")
+    pics = flow_batch.run(dict(cfg, flow_batch_min=1), job, sheet, log, stop, sub="asset_bible") if sheet else {}
     for e in ents:
         for k, (a, _) in enumerate(angles_of(cfg, e["kind"])):
             p = pics.get(e["id"] if k == 0 else f"{e['id']}__{a}")
@@ -229,7 +237,7 @@ def build(cfg, job, plan, log=print, stop=lambda: False):
     made = [e for e in ents if e.get("file")]
     log(f"Asset Bible: {len(made)} of {len(ents)} reference picture(s) made in assets/"
         + ("" if made else " (Flow made none; beats make their own pictures)"))
-    bible = {"done": bool(pics), "entities": ents}
+    bible = {"done": bool(pics) or not sheet, "entities": ents}
     (adir / "bible.json").write_text(json.dumps(bible, indent=1, ensure_ascii=False), encoding="utf-8")
     return load(job)
 
@@ -239,8 +247,14 @@ def real_people(cfg, job, ents, log=print):
     else an openly licensed photo (credited); else no picture (their beats use the source clip or other rungs)."""
     if not cfg.get("bible_real_people", True): return
     job = Path(job); adir = job / "assets"
+    ai_people = cfg.get("bible_ai_characters", False)
     for e in ents:
-        if e["kind"] != "character" or not PROPER.match(e.get("name") or ""): continue
+        if e["kind"] != "character": continue
+        if not PROPER.match(e.get("name") or ""):   # known only by role: no photo search by name, and no AI picture of them
+            if not ai_people:
+                e.pop("file", None); e.pop("angles", None)
+                log(f"Asset Bible: {e['name']}: a real person known by role - no reference picture; their beats use the source")
+            continue
         ai = (job / e["file"]) if e.get("file") else None
         photo = None
         try:

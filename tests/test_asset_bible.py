@@ -45,8 +45,8 @@ def test_build_makes_tagged_reference_pictures(tmp_path, monkeypatch):
     monkeypatch.setattr(faces, "who", lambda job, ref, log=print: None)   # not in the (absent) source video
     b = ab.build({}, tmp_path, PLAN, lambda m: None)
     # owner 2026-12-04: every entity from three angles, all in the same ONE Flow message
-    assert asked[0][0] == "asset_bible" and asked[0][1] == ["character_steve_eisman", "character_steve_eisman__profile", "character_steve_eisman__wide",
-                                                            "location_the_data_center", "location_the_data_center__overhead", "location_the_data_center__detail"]
+    # owner 2026-12-07: no AI reference pictures of people at all - only the places and objects go to Flow
+    assert asked[0][0] == "asset_bible" and asked[0][1] == ["location_the_data_center", "location_the_data_center__overhead", "location_the_data_center__detail"]
     # fix39 (owner 2026-12-04): a named real person found nowhere gets NO picture, never the AI lookalike
     assert [e["id"] for e in b["entities"]] == ["location_the_data_center"]
     assert sorted(b["entities"][0]["angles"]) == ["detail", "overhead", "wide"]

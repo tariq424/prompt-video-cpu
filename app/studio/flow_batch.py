@@ -80,7 +80,7 @@ def run(cfg, job, beats, log, stop=lambda: False, sub="flow_batch", project=None
     batch = {"title": Path(job).name, "beats": beats, "context": (cfg.get("story_facts") or "")[:1200],
              "first_wait_min": float(cfg.get("flow_batch_first_wait_min", 5)),
              "stall_min": float(cfg.get("flow_batch_stall_min", 3))}
-    veo = veo_pick(cfg, beats)
+    veo = veo_pick(cfg, beats) if sub != "asset_bible" else []   # owner 2026-12-07: the daily Veo allowance is for scenes, never reference sheets
     if veo:
         batch.update(veo=veo, veo_max=int(cfg.get("flow_batch_veo_max", 2)), veo_daily=int(cfg.get("veo_daily", 3)),
                      jobs_dir=str(cfg.get("jobs_dir") or Path(job).parent))
@@ -118,6 +118,8 @@ def run(cfg, job, beats, log, stop=lambda: False, sub="flow_batch", project=None
         switch_off(cfg, res.get("error") or "rate limit / unusual activity", log)
     elif res.get("error"):
         log(f"Flow batch: {res['error'][:200]}")
+    if res.get("refusal") and "refused" not in str(res.get("error") or ""):   # a partial refusal: some scenes still came back
+        log(f"Flow batch: Flow said: \"{res['refusal'][:240]}\"")
     got = {p.stem: p for p in wd.glob("*.jpg") if p.stem in {b["id"] for b in beats}}
     missing = [b for b in beats if b["id"] not in got]
     extras = [x for x in res.get("extras") or [] if (wd / x.get("file", "")).is_file()]
