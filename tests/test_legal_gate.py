@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "app"))
 from studio import legal_gate, short_variety, source_panels, postmortem  # noqa: E402
 
-CFG = {"legal_sources": True, "legal_clip_max": 4.0, "legal_third_party_share": 0.15}
+CFG = {"legal_sources": True, "legal_clip_max": 4.0, "legal_third_party_share": 0.15, "legal_fill_atlas": False}
 
 
 def _data(n=3, dur=8.0):

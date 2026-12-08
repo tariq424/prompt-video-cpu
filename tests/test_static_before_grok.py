@@ -23,3 +23,12 @@ def test_movement_line_keeps_grok_ahead(monkeypatch):
 def test_no_text_keeps_the_shared_order():
     names = rung_walk.walk_names()
     assert names.index("grok") < names.index("ai_image")
+
+
+def test_narrative_beat_atlas_before_flow_and_pattern_before_card():
+    names = roadmap.chain(PLAIN, src={"start": 1}, has_source=True)
+    assert names.index("blender") < names.index("flow_batch") < names.index("card")
+    assert names.index("source") < names.index("blender")
+    assert names.index("pattern") == names.index("card") - 1
+    walk = rung_walk.atlas_first(roadmap.legal_head(rung_walk.walk_names(PLAIN)), PLAIN)
+    assert walk.index("blender") < walk.index("grok") and "pattern" in walk

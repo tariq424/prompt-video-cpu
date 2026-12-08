@@ -41,6 +41,43 @@ def motion_needed(text):
         return False
 
 
+def narrative(text):
+    """A sentence, not a hard number: no figure the Atlas data looks would draw (atlas_beats.kind)."""
+    if not text: return False
+    try:
+        from . import atlas_beats
+        return not atlas_beats.kind(text)
+    except Exception:
+        return True
+
+
+def atlas_first(names, text):
+    """Owner 2026-12-07 (India Short beat 2, a text card on black): "If a beat is narrative ... the Director must send the
+    DeepSeek Visual Prompt to the Atlas .js engine first ... If Atlas doesn't fit, use the pictures from the Flow batch."
+    A narrative beat's STAGE scene ("blender", the Atlas kit, 10-20 s) goes right after the archive / source evidence and
+    before the Flow picture; an abstract STAGE pattern stands right before the card (the card is the very last resort).
+    Setting: narrative_atlas_first (true)."""
+    names = list(names)
+    try:
+        from . import config
+        on = config.load().get("narrative_atlas_first", True)
+    except Exception:
+        on = True
+    if not on or not text:
+        return names
+    if narrative(text) and not motion_needed(text):   # a movement beat already leads with Rapier / .js / STAGE
+        if "blender" in names: names.remove("blender")
+        if "flow_batch" in names:
+            at = names.index("flow_batch")
+        else:
+            lead = [n for n in ("archive", "source", "asset_bible") if n in names]
+            at = max(names.index(n) for n in lead) + 1 if lead else 0
+        names.insert(at, "blender")
+    if "card" in names and "pattern" not in names:
+        names.insert(names.index("card"), "pattern")
+    return names
+
+
 def static_first(names, text):
     """A beat that needs no movement takes the fast static AI image (Cloudflare FLUX first, ~9 s) before Grok (~75 s a
     still, longer for a clip): Grok only where a moving clip is needed (owner 2026-12-07, India explainer: 19 Grok stills

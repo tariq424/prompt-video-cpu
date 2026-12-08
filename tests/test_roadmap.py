@@ -17,10 +17,11 @@ def test_legal_chain_flow_first_then_archives_source_only_as_evidence_no_snapsho
     # owner 2026-12-07 eve (two-step DeepSeek): Flow's batch of template prompts is the primary B-roll; the planner's
     # public-domain / CC archive picks fill the gaps right after it; commercial stock is a true last resort
     c = roadmap.chain("The sailor handed over fleet movements.", src="clip", has_source=True)
-    assert c[:3] == ["source", "flow_batch", "archive"] and "snapshot" not in c and c[-1] == "card"
+    # owner 2026-12-07: a narrative beat's Atlas scene comes right before the Flow picture
+    assert c[:4] == ["source", "blender", "flow_batch", "archive"] and "snapshot" not in c and c[-1] == "card"
     assert c.index("stock") > c.index("unreal") and c.index("stock") > c.index("grok")
     plain = roadmap.chain("He sat with his mother.", has_source=True)
-    assert plain[:2] == ["flow_batch", "archive"] and "source" not in plain   # no source backup on every beat any more
+    assert plain[:3] == ["blender", "flow_batch", "archive"] and "source" not in plain   # no source backup on every beat any more
     assert roadmap.legal_head(["grok", "unreal", "stock", "card"]) == ["archive", "source", "grok", "unreal", "stock", "card"]
 
 
@@ -35,12 +36,13 @@ def test_dynamic_only_when_called_for_rapier_and_js_first():
     assert roadmap.chain("The flydubai 737 was descending into Dubai.")[0] == "blender"
     quiet = roadmap.chain("He sat with his mother and talked about forgiveness.")
     head = quiet[:quiet.index("snapshot")]   # the drawn floor comes only after every picture rung and the source still
-    assert quiet[0] == "flow_batch" and "threejs" not in head and "motion" not in head and "blender" not in quiet
+    # owner 2026-12-07 (replaces 2026-12-04): a narrative line's Atlas STAGE scene comes first, then the Flow picture
+    assert quiet[:2] == ["blender", "flow_batch"] and "threejs" not in head and "motion" not in head
 
 
 def test_flow_timeout_has_plan_b_atlas_or_rapier_only_when_the_line_calls_for_it():
     c = roadmap.chain("He sat with his mother.")
-    assert "blender" not in c   # owner 2026-12-04: a plain line is never forced into a drawn scene
+    assert c.index("blender") < c.index("flow_batch")   # owner 2026-12-07: narrative beat -> Atlas first (was: never)
     c = roadmap.chain("The building collapsed.")
     assert "physics_react" in c and "blender" in c
 

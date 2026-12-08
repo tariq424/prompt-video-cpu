@@ -25,7 +25,7 @@ def _job(tmp_path, monkeypatch, flow=True):
 
 def test_gap_after_source_gets_the_beats_flow_picture_not_a_card(tmp_path, monkeypatch):
     job, pub, data = _job(tmp_path, monkeypatch)
-    lg.enforce(data, pub, job, {"legal_sources": True, "legal_third_party_share": 0.5}, lambda m: None)
+    lg.enforce(data, pub, job, {"legal_sources": True, "legal_third_party_share": 0.5, "legal_fill_atlas": False}, lambda m: None)
     fills = [bg for bg in data["beats"][0]["bgs"] if bg.get("legal_fill")]
     assert fills and all(bg["type"] != "graphic" for bg in fills)
     assert all("flow_batch_short_b1.jpg" in bg["src"] for bg in fills)
@@ -34,7 +34,7 @@ def test_gap_after_source_gets_the_beats_flow_picture_not_a_card(tmp_path, monke
 
 def test_card_only_when_the_job_has_no_picture_at_all(tmp_path, monkeypatch):
     job, pub, data = _job(tmp_path, monkeypatch, flow=False)
-    lg.enforce(data, pub, job, {"legal_sources": True, "legal_third_party_share": 0.5}, lambda m: None)
+    lg.enforce(data, pub, job, {"legal_sources": True, "legal_third_party_share": 0.5, "legal_fill_atlas": False}, lambda m: None)
     fills = [bg for bg in data["beats"][0]["bgs"] if bg.get("legal_fill")]
     assert fills and all(bg["type"] == "graphic" for bg in fills)
 
@@ -60,3 +60,22 @@ def test_old_card_fill_is_replaced_by_a_guard_rerun(tmp_path, monkeypatch):
 def test_card_fill_is_in_the_bug_catalog():
     from studio import beat_smoke
     assert "card-fill" in beat_smoke.CATALOG
+
+
+def test_fill_becomes_an_atlas_plate_and_a_card_an_abstract_pattern(tmp_path, monkeypatch):
+    from studio import stage_rung
+    def plate(cfg, img, out, W, H, dur, move, log, slot, deep=False):
+        assert deep and (W, H) == (1080, 1920); Path(out).parent.mkdir(parents=True, exist_ok=True); Path(out).write_bytes(b"0" * 20000); return out
+    def pattern(cfg, out, W, H, dur, look, log, slot):
+        Path(out).parent.mkdir(parents=True, exist_ok=True); Path(out).write_bytes(b"0" * 20000); return out
+    monkeypatch.setattr(stage_rung, "render_plate", plate)
+    monkeypatch.setattr(stage_rung, "render_pattern", pattern)
+    cfg = {"legal_sources": True, "legal_third_party_share": 0.5}
+    job, pub, data = _job(tmp_path, monkeypatch)
+    lg.enforce(data, pub, job, cfg, lambda m: None)
+    fills = [bg for bg in data["beats"][0]["bgs"] if bg.get("legal_fill")]
+    assert fills and all(bg["type"] == "video" and "ATLAS" in bg["tag"] and bg["src"].startswith("media/xa/plate_") for bg in fills)
+    job2, pub2, data2 = _job(tmp_path / "two", monkeypatch, flow=False)   # nothing to show: a pattern, never a card
+    lg.enforce(data2, pub2, job2, cfg, lambda m: None)
+    fills2 = [bg for bg in data2["beats"][0]["bgs"] if bg.get("legal_fill")]
+    assert fills2 and all(bg["type"] == "video" and bg["tag"] == "GENERATED · PATTERN" for bg in fills2)

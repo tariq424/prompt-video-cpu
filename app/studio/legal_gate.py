@@ -74,7 +74,40 @@ def _extra_pool(data, job, pub):
     return out
 
 
-def _fill(b, a, n, pool, used, pub, probe):
+def _atlas(cfg, pub, log):
+    """-> fn(cb, b, n) that turns a still fill into an Atlas depth-mesh plate (10-20 s, a flat plane when it shows a face),
+    or, for a card, an abstract STAGE pattern in one of the looks (owner 2026-12-07: "The .js renders ... should be doing
+    the heavy lifting"). The still / card stays when Atlas can't render. Setting: legal_fill_atlas (true)."""
+    if not cfg.get("legal_fill_atlas", True): return None
+    pub = Path(pub); tall = "short" in [x.lower() for x in pub.parts]
+    W, H = (1080, 1920) if tall else (1920, 1080)
+    def go(cb, b, n):
+        from . import stage_rung
+        import hashlib
+        try:
+            if cb.get("type") == "image":
+                img = pub / cb["src"]
+                key = hashlib.sha1(f"{cb['src']}|{b.get('id')}|{cb['from']}|{n:.2f}".encode()).hexdigest()[:10]
+                out = pub / "media" / "xa" / f"plate_{img.stem}_{key}.mp4"
+                clip = stage_rung.render_plate(cfg, img, out, W, H, max(2.0, n + 0.3), None, log, f"{b.get('id')} fill", deep=True)
+                if clip:
+                    return {**cb, "type": "video", "src": str(Path(clip).relative_to(pub)).replace("\\", "/"), "rate": 1.0,
+                            "tag": cb.get("tag", "GENERATED") + " · ATLAS", "still": cb["src"]}
+            elif cb.get("type") == "graphic":
+                key = hashlib.sha1(f"{b.get('id')}|{cb['from']}|{n:.2f}".encode()).hexdigest()[:10]
+                out = pub / "media" / "xa" / f"pattern_{key}.mp4"
+                clip = out if out.is_file() and out.stat().st_size > 10000 else stage_rung.render_pattern(
+                    cfg, out, W, H, max(2.0, n + 0.3), None, log, f"{b.get('id')}_{key}")
+                if clip:
+                    return {"type": "video", "src": str(Path(clip).relative_to(pub)).replace("\\", "/"), "rate": 1.0,
+                            "tag": "GENERATED · PATTERN", "from": cb["from"], "legal_fill": True, "cut": True}
+        except Exception as x:
+            log(f"  legal gate: Atlas fill skipped ({str(x)[:100]})")
+        return cb
+    return go
+
+
+def _fill(b, a, n, pool, used, pub, probe, atlas=None):
     """A picture from the pool for [a, a+n) of beat b, else (only with nothing at all to show) a headline card.
     Order: this beat's own unused picture (its Flow picture first) -> an unused picture matching what is said -> a matching
     one again -> any unused picture -> any picture. A card is the absolute last resort (owner 2026-12-07)."""
@@ -100,10 +133,10 @@ def _fill(b, a, n, pool, used, pub, probe):
                 d = probe(src)
                 if d and (cb.get("start") or 0) + n + 0.5 > d: cb["freezeAt"] = round(max(0.1, d - (cb.get("start") or 0) - 0.12), 2)
     cb["from"] = round(a, 3); cb["legal_fill"] = True
-    return cb
+    return atlas(cb, b, n) if atlas else cb
 
 
-def refill_cards(data, pub, job, log=print, done=None, probe=None, pool=None):
+def refill_cards(data, pub, job, log=print, done=None, probe=None, pool=None, atlas=None):
     """2026-12-07 card-last: a headline card an earlier gate put in (its pool was empty) gives way to a picture now that the
     job's own pictures are pooled. -> how many cards were replaced. Runs inside every guard, so a re-splice repairs old renders."""
     done = done if done is not None else []
@@ -117,13 +150,13 @@ def refill_cards(data, pub, job, log=print, done=None, probe=None, pool=None):
         except Exception: pool = []
         try: pool += _extra_pool(data, job, pub)
         except Exception as x: log(f"  legal gate: own pictures not pooled ({str(x)[:100]})")
-    if not pool: return 0
+    if not pool and not atlas: return 0
     used = {bg.get("src") for b in data.get("beats") or [] for bg in b.get("bgs") or [] if bg.get("legal_fill") and bg.get("src")}
     n, beats = 0, []
     for b, i in cards:
         bgs = b["bgs"]; a = float(bgs[i].get("from") or 0)
         e = float(bgs[i + 1].get("from") or 0) if i + 1 < len(bgs) else float(b.get("dur") or 0)
-        cb = _fill(b, a, max(0.1, e - a), pool, used, pub, probe)
+        cb = _fill(b, a, max(0.1, e - a), pool, used, pub, probe, atlas)
         if cb.get("type") == "graphic": continue
         bgs[i] = cb; n += 1
         if b.get("id") not in beats: beats.append(b.get("id"))
@@ -140,7 +173,8 @@ def enforce(data, pub, job, cfg, log=print, done=None, probe=None):
     from . import source_visuals
     if source_visuals.own(job): return 0.0
     pub, job = Path(pub), Path(job)
-    try: refill_cards(data, pub, job, log, done, probe)
+    atlas = _atlas(cfg, pub, log)
+    try: refill_cards(data, pub, job, log, done, probe, atlas=atlas)
     except Exception as x: log(f"  legal gate: card refill skipped ({str(x)[:100]})")
     cap = float(cfg.get("legal_clip_max") or 4.0)
     runtime = sum(float(b.get("dur") or 0) for b in data.get("beats") or [])
@@ -176,7 +210,7 @@ def enforce(data, pub, job, cfg, log=print, done=None, probe=None):
                 except Exception as x: log(f"  legal gate: own pictures not pooled ({str(x)[:100]})")
             rest = L - keep; k = max(1, math.ceil(rest / FILL_MAX)); step = rest / k
             for j in range(k):   # a new picture every few seconds, each fitting what is said in its own stretch
-                out.append(_fill(b, a + keep + j * step, step, pool, used, pub, probe))
+                out.append(_fill(b, a + keep + j * step, step, pool, used, pub, probe, atlas))
             cut += rest
             changed.append(f"{L:.1f}s source shot -> {keep:.1f}s evidence + {L - keep:.1f}s of our own")
         if changed:

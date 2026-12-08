@@ -279,7 +279,8 @@ def template_clip(ctx, name):
         # written for it), not a static template. The template stays only as the fallback when the kit can't run.
         from . import stage_rung
         sdest = Path(ctx["work"]) / f"stage_{key}.mp4"
-        clip = stage_rung.render(cfg, prompt, ctx.get("section_vo") or prompt, sdest, width, height,
+        # owner 2026-12-07: the DeepSeek visual prompt (written at the end of the script chat) is what Atlas builds
+        clip = stage_rung.render(cfg, ctx.get("stage_prompt") or prompt, ctx.get("section_vo") or prompt, sdest, width, height,
                                  ctx.get("duration", 6.0), ctx["log"], ctx["slot_id"], ctx["work"],
                                  plate=ctx.get("seed"), plate_kind=ctx.get("seed_kind"),
                                  backdrop=ctx.get("backdrop"))   # the beat's Asset Bible pictures
@@ -380,6 +381,7 @@ def short_fallback(job, plan, cfg, wg, log, stop, dbg=None):
         work = sd / "director" / bid; work.mkdir(parents=True, exist_ok=True)
         visual = {"id": "director_" + bid, "type": "motion", "prompt": section.get("still_prompt") or vo}
         ctx = {"cfg": cfg, "job": job, "visual": visual, "prompt": vo, "section_vo": vo,
+               "stage_prompt": section.get("template_prompt"),
                "log": log, "wg": wg, "stop": stop, "slot_id": bid, "work": work,
                "director": True, "width": 1080, "height": 1920, "duration": timings[bid]["dur"],
                "src_mp4": _src_video(job)}   # 2026-11-30: the Meta chain's snapshot (it read a missing none.mp4 and went off)
@@ -456,6 +458,14 @@ def short_fallback(job, plan, cfg, wg, log, stop, dbg=None):
                 if clip and media.ok(clip):
                     rung_walk._apply_motion(ctx, clip, "GENERATED · ATLAS" if why.startswith("STAGE") else "GENERATED · BLENDER")
                     return "fired", why, {"clip": str(clip), "_ctx": ctx}
+            if name == "pattern":   # owner 2026-12-07: an abstract STAGE pattern in the video's look before any text card
+                from . import stage_rung, scene_beats
+                clip = stage_rung.render_pattern(cfg, work / "pattern.mp4", 1080, 1920, max(3.0, float(timings[bid]["dur"] or 6.0)),
+                                                 scene_beats.last_look(sd / "director"), log, bid)
+                if not clip:
+                    return "failed", "the pattern did not render", None
+                rung_walk._apply_motion(ctx, clip, "GENERATED · PATTERN")
+                return "fired", "an abstract STAGE pattern", {"clip": str(clip), "_ctx": ctx}
             return rung_walk.production_attempt(name, ctx)
         def recorded(name):
             result = attempt(name)
@@ -466,6 +476,7 @@ def short_fallback(job, plan, cfg, wg, log, stop, dbg=None):
             names = [n for n in names if n not in ("flow_batch", "archive")]
             at = names.index("source") + 1 if "source" in names else 0
             names[at:at] = ["flow_batch", "archive"]
+        names = rung_walk.atlas_first(names, vo)   # owner 2026-12-07: narrative beat -> Atlas scene first, then Flow; card last
         if roadmap.backup(rmb, bid): names.insert(names.index("card") if "card" in names else len(names), "snapshot")
         rung = rung_walk.climb(bid, vo, vo, roadmap.budgeted(rmb, bid, recorded, spent, budget_s), log, stop, names=names,
                                guard=rung_guard.for_job(job))
@@ -622,6 +633,7 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
             work.mkdir(parents=True, exist_ok=True)
             vo = visual["director"]["vo"]
             ctx = {"cfg": cfg, "job": job, "visual": visual, "prompt": vo, "section_vo": vo,
+                   "stage_prompt": visual.get("template_prompt"),
                    "slot_id": bid, "log": log, "wg": wg, "stop": stop, "work": work, "director": True,
                    "src_mp4": render._source_video(job)}
             ctx["render_unreal"] = lambda c: template_clip(c, "unreal")
@@ -762,6 +774,7 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
             drawn = [n for n in tail if n in ("studio3d", "physics", "motion", "hyperframes", "threejs", "illustration")]
             at = names.index(drawn[0]) if drawn else names.index("card") if "card" in names else len(names)
             names[at:at] = ["snapshot", "pattern"]
+            names = rung_walk.atlas_first(names, vo)
             if ent and ent["kind"] == "character" and loc and "blender" in names and cfg.get("stage_bible_scenes", True)                     and cfg.get("stage_people_cutouts", False):   # the photo-board scene needs the person cut out
                 # owner 2026-12-02: "map his bible picture onto a 3D panel, but build actual 3D server racks behind him": a line
                 # about a bible person in a bible place is a STAGE scene first (photo board, the place behind, 3D objects)
