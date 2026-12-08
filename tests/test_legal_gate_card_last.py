@@ -44,3 +44,19 @@ def test_short_flow_batch_includes_long_source_beats_under_legal_rule():
     i = src.index('sub="flow_batch_short"')
     block = src[src.rindex("fscenes = [", 0, i):i]
     assert 'cfg.get("legal_sources", True)' in block and 'source_allowed")\n' in block.replace("\r", "")
+
+
+def test_old_card_fill_is_replaced_by_a_guard_rerun(tmp_path, monkeypatch):
+    job, pub, data = _job(tmp_path, monkeypatch)
+    data["beats"][0]["bgs"] = [
+        {"type": "video", "src": "media/fb/src.mp4", "tag": "SOURCE · KAY Rated", "rung": "source", "from": 0.0, "fit": "portal"},
+        {"type": "graphic", "g": {"kind": "headline", "text": "naval war plans"}, "tag": "GENERATED · CARD", "from": 4.0, "legal_fill": True}]
+    done = []
+    assert lg.refill_cards(data, pub, job, lambda m: None, done) == 1
+    bg = data["beats"][0]["bgs"][1]
+    assert bg["type"] == "image" and bg["from"] == 4.0 and bg["legal_fill"] and done[0][1] == "card-fill"
+
+
+def test_card_fill_is_in_the_bug_catalog():
+    from studio import beat_smoke
+    assert "card-fill" in beat_smoke.CATALOG

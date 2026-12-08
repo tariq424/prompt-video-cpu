@@ -103,6 +103,36 @@ def _fill(b, a, n, pool, used, pub, probe):
     return cb
 
 
+def refill_cards(data, pub, job, log=print, done=None, probe=None, pool=None):
+    """2026-12-07 card-last: a headline card an earlier gate put in (its pool was empty) gives way to a picture now that the
+    job's own pictures are pooled. -> how many cards were replaced. Runs inside every guard, so a re-splice repairs old renders."""
+    done = done if done is not None else []
+    cards = [(b, i) for b in data.get("beats") or [] for i, bg in enumerate(b.get("bgs") or [])
+             if bg.get("legal_fill") and bg.get("type") == "graphic"]
+    if not cards: return 0
+    pub, job = Path(pub), Path(job)
+    if pool is None:
+        from . import short_variety
+        try: pool = short_variety._pool(job, pub)
+        except Exception: pool = []
+        try: pool += _extra_pool(data, job, pub)
+        except Exception as x: log(f"  legal gate: own pictures not pooled ({str(x)[:100]})")
+    if not pool: return 0
+    used = {bg.get("src") for b in data.get("beats") or [] for bg in b.get("bgs") or [] if bg.get("legal_fill") and bg.get("src")}
+    n, beats = 0, []
+    for b, i in cards:
+        bgs = b["bgs"]; a = float(bgs[i].get("from") or 0)
+        e = float(bgs[i + 1].get("from") or 0) if i + 1 < len(bgs) else float(b.get("dur") or 0)
+        cb = _fill(b, a, max(0.1, e - a), pool, used, pub, probe)
+        if cb.get("type") == "graphic": continue
+        bgs[i] = cb; n += 1
+        if b.get("id") not in beats: beats.append(b.get("id"))
+    for bid in beats:
+        done.append((bid, "card-fill", "text card from the legal gate replaced by this job's own picture"))
+    if n: log(f"  legal gate: {n} text card(s) replaced by the job's own pictures (beats {', '.join(map(str, beats))})")
+    return n
+
+
 def enforce(data, pub, job, cfg, log=print, done=None, probe=None):
     """Cap third-party clips (see the module note). -> seconds of third-party footage taken out."""
     done = done if done is not None else []
@@ -110,6 +140,8 @@ def enforce(data, pub, job, cfg, log=print, done=None, probe=None):
     from . import source_visuals
     if source_visuals.own(job): return 0.0
     pub, job = Path(pub), Path(job)
+    try: refill_cards(data, pub, job, log, done, probe)
+    except Exception as x: log(f"  legal gate: card refill skipped ({str(x)[:100]})")
     cap = float(cfg.get("legal_clip_max") or 4.0)
     runtime = sum(float(b.get("dur") or 0) for b in data.get("beats") or [])
     budget = float(cfg.get("legal_third_party_share") or 0.15) * runtime

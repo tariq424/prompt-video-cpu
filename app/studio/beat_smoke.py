@@ -91,6 +91,11 @@ CATALOG = {
                      "clip plays at most legal_clip_max (4 s) in the portal window, muted and credited, all of them under "
                      "legal_third_party_share (15%) of the runtime; the rest of its slot gets our own picture of what is said, else a "
                      "headline card (legal_gate.py); licenses.json archives every shot's source"),
+    "card-fill": ("2026-12-07 owner, India Short beat 2: 'it just dropped a giant text card on a black screen ... The Card must be "
+                  "the absolute last resort' (11 of 21 beats, 23 of 23 explainer fills were cards: the gate's pool had no Short "
+                  "pictures)", "guard: legal_gate pools the job's Flow pictures and the render's own pictures; a gap takes the "
+                  "beat's own picture, then a matching one, then any picture; an old card fill is replaced (refill_cards); a card "
+                  "only when the job has no picture at all"),
     "source-run": ("2026-12-06 owner, AI reckoning Short: 'duplicate rendering' - every beat was ONE source clip for 10-32 s, "
                    "the same two podcast angles for 3 minutes", "guard: a source shot over 9 s in a Short gets cutaways of what is "
                    "said (Asset Bible, else the explainer's pictures) while the source plays on (short_variety.py); backup: the "
