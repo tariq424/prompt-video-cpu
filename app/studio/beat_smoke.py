@@ -96,6 +96,10 @@ CATALOG = {
                   "pictures)", "guard: legal_gate pools the job's Flow pictures and the render's own pictures; a gap takes the "
                   "beat's own picture, then a matching one, then any picture; an old card fill is replaced (refill_cards); a card "
                   "only when the job has no picture at all"),
+    "atlas-still": ("2026-12-07 owner, India explainer review: 'The Flow pictures are sitting there as static wallpapers'",
+                    "guard: every generated still (Flow, Grok, AI image, bible, gap fill) becomes an Atlas depth-mesh plate with "
+                    "an orbit / crane / overhead move (legal_gate.atlas_stills); a face gets the flat plane; the still stays if "
+                    "Atlas can't render"),
     "source-run": ("2026-12-06 owner, AI reckoning Short: 'duplicate rendering' - every beat was ONE source clip for 10-32 s, "
                    "the same two podcast angles for 3 minutes", "guard: a source shot over 9 s in a Short gets cutaways of what is "
                    "said (Asset Bible, else the explainer's pictures) while the source plays on (short_variety.py); backup: the "
@@ -368,6 +372,11 @@ def guard(data, pub, log=print):
             legal_gate.enforce(data, pub, job, _c.load(), log, done, probe=lambda s: _probe(pub / s)[2])
         except Exception as e_:
             log(f"  legal gate: skipped ({type(e_).__name__}: {str(e_)[:100]})")
+        try:   # owner 2026-12-07: no static wallpapers - every generated still gets an Atlas depth-mesh move (legal_gate.atlas_stills)
+            from . import legal_gate, config as _c
+            legal_gate.atlas_stills(data, pub, job, _c.load(), log, done)
+        except Exception as e_:
+            log(f"  Atlas stills: skipped ({type(e_).__name__}: {str(e_)[:100]})")
     _native_decoder(data, pub, done)
     if job is not None: _cta_badge(data, job, done)
     _cold_open_follows_edits(data, done)

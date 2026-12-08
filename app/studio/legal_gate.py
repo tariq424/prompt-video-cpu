@@ -89,7 +89,10 @@ def _atlas(cfg, pub, log):
                 img = pub / cb["src"]
                 key = hashlib.sha1(f"{cb['src']}|{b.get('id')}|{cb['from']}|{n:.2f}".encode()).hexdigest()[:10]
                 out = pub / "media" / "xa" / f"plate_{img.stem}_{key}.mp4"
-                clip = stage_rung.render_plate(cfg, img, out, W, H, max(2.0, n + 0.3), None, log, f"{b.get('id')} fill", deep=True)
+                # owner 2026-12-07: "orbit, crane, overhead ... exactly like the Video Factory does"
+                move = stage_rung.SHOWCASE_MOVES[int(key, 16) % len(stage_rung.SHOWCASE_MOVES)]
+                clip = out if out.is_file() and out.stat().st_size > 10000 else stage_rung.render_plate(
+                    cfg, img, out, W, H, max(2.0, n + 0.3), move, log, f"{b.get('id')} fill", deep=True)
                 if clip:
                     return {**cb, "type": "video", "src": str(Path(clip).relative_to(pub)).replace("\\", "/"), "rate": 1.0,
                             "tag": cb.get("tag", "GENERATED") + " · ATLAS", "still": cb["src"]}
@@ -134,6 +137,34 @@ def _fill(b, a, n, pool, used, pub, probe, atlas=None):
                 if d and (cb.get("start") or 0) + n + 0.5 > d: cb["freezeAt"] = round(max(0.1, d - (cb.get("start") or 0) - 0.12), 2)
     cb["from"] = round(a, 3); cb["legal_fill"] = True
     return atlas(cb, b, n) if atlas else cb
+
+
+def atlas_stills(data, pub, job, cfg, log=print, done=None):
+    """Owner 2026-12-07 (India explainer review): "The Flow pictures are sitting there as static wallpapers ... apply the
+    Atlas depth-mesh camera moves (orbit, crane, overhead) ... exactly like the Video Factory does." Every generated still
+    in the timeline (Flow, Grok, AI image, Asset Bible, a gap fill) becomes an Atlas depth-mesh plate of its own length - a
+    flat plane when it shows a face; the still stays if Atlas can't render. Never a source shot, a card or the owner's own
+    picture. Setting: atlas_stills (true). -> how many were converted."""
+    done = done if done is not None else []
+    if not cfg.get("atlas_stills", True): return 0
+    atlas = _atlas(dict(cfg, legal_fill_atlas=True), pub, log)
+    pub = Path(pub); n, beats = 0, []
+    for b in data.get("beats") or []:
+        bgs = b.get("bgs") or []
+        for i, bg in enumerate(bgs):
+            if bg.get("type") != "image" or third_party(bg) or bg.get("user") or not bg.get("src"): continue
+            if "CARD" in str(bg.get("tag") or "").upper() or not (pub / bg["src"]).is_file(): continue
+            a = float(bg.get("from") or 0)
+            e = float(bgs[i + 1].get("from") or 0) if i + 1 < len(bgs) else float(b.get("dur") or 0)
+            if e - a < 0.5: continue
+            nb = atlas(dict(bg), b, e - a)
+            if nb.get("type") == "video":
+                bgs[i] = nb; n += 1
+                if b.get("id") not in beats: beats.append(b.get("id"))
+    for bid in beats:
+        done.append((bid, "atlas-still", "generated still given an Atlas depth-mesh camera move"))
+    if n: log(f"  Atlas: {n} generated still(s) given a depth-mesh camera move (orbit / crane / overhead)")
+    return n
 
 
 def refill_cards(data, pub, job, log=print, done=None, probe=None, pool=None, atlas=None):

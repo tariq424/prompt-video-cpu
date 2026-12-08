@@ -54,11 +54,14 @@ def context_block(cfg):
     and draws the story's own things, never a stand-in."""
     facts = (cfg or {}).get("story_facts") or ""
     if not facts:
-        return ("\nCONTEXT: draw only things the narration names, literally; never stand-in props or metaphors "
-                "(beakers, jars, books) for an event.")
+        return ("\nCONTEXT: draw what the line MEANS in its story - the real things it is about - never a figure of speech "
+                "taken literally, a generic object, or stand-in props (beakers, jars, books) for an event.")
+    # owner 2026-12-07: "build a 3D scene based on the context of the script, not just the literal noun" ('crown jewels'
+    # became 'a cinematic shot of a phone')
     return (f"\nCONTEXT (the story's facts; every card, icon and label must fit them): {facts[:900]}\n"
-            "Draw the story's OWN things (its vehicle, places, people, route, timeline), never stand-in props or metaphors "
-            "(beakers, jars, scales, books) for an event, and never a different vehicle than the facts name.")
+            "Draw what the line MEANS in this story: the story's OWN things (its vehicle, weapon, places, people, documents, "
+            "route, timeline) and what is at stake, never the literal noun of a figure of speech, a generic object, stand-in "
+            "props or metaphors (beakers, jars, scales, books) for an event, and never a different vehicle than the facts name.")
 
 
 def pick_style(prompt, cfg=None):
@@ -369,7 +372,8 @@ def render(cfg, prompt, narration, out_mp4, width=1920, height=1080, duration=6.
     return None
 
 
-PLATE_MOVES = ("dolly", "pan", "crane", "orbit", "pull", "close")
+PLATE_MOVES = ("dolly", "pan", "crane", "orbit", "pull", "close", "overhead")
+SHOWCASE_MOVES = ("orbit", "crane", "overhead")   # owner 2026-12-07: the Video Factory's moves for filled gaps and generated stills
 
 
 def _plate_file(image, key):

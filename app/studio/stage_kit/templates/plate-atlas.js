@@ -1,7 +1,7 @@
 /* plate-atlas: one picture (an Asset Bible reference picture) on a flat plane in 3D, filmed by a real camera move.
  * Owner 2026-12-01: "Load the Flow image into Atlas as a flat plane. Use Atlas's standard camera moves (dolly, pan, crane)
  * over it. Do not apply the CPU depth-parallax ... Let the Headless Chrome engine handle the movement."
- * window.STAGE_CONTENT = { src: 'styles/_plates/<key>.jpg', aspect: <picture w/h>, move: 'dolly'|'pan'|'crane'|'orbit',
+ * window.STAGE_CONTENT = { src: 'styles/_plates/<key>.jpg', aspect: <picture w/h>, move: 'dolly'|'pan'|'crane'|'orbit'|'overhead',
  *                          duration, width, height }
  * The camera never shows past the picture's edge: every move is framed inside the plane with an overscan margin.
  */
@@ -10,7 +10,7 @@
   const C = window.STAGE_CONTENT || {};
   const D = Math.max(2, Math.min(20, Number(C.duration) || 6));
   const W = Number(C.width) || 1920, H = Number(C.height) || 1080, A = W / H;
-  const MOVE = ['dolly', 'pan', 'crane', 'orbit', 'pull', 'close'].includes(C.move) ? C.move : 'dolly';
+  const MOVE = ['dolly', 'pan', 'crane', 'orbit', 'pull', 'close', 'overhead'].includes(C.move) ? C.move : 'dolly';
   const IA = Number(C.aspect) > 0 ? Number(C.aspect) : 16 / 9;
   const img = new Image();
   (window.STAGE_PRELOAD = window.STAGE_PRELOAD || []).push(new Promise((ok) => { img.onload = ok; img.onerror = ok; }));
@@ -61,12 +61,14 @@
           z = dFit * 0.82; const s = slack(z); x = K.lerp(-s[0], s[0], u) * 0.9; tx = x;
         } else if (MOVE === 'crane') {                           // rise up the picture, the aim leading the camera a little
           z = dFit * 0.82; const s = slack(z); y = K.lerp(-0.3 * s[1], s[1], u) * 0.9; ty = K.lerp(-0.3 * s[1], s[1], Math.min(1, u * 1.08)) * 0.9; x = 0; tx = 0;   // starts near the middle: a low start cut faces off
+        } else if (MOVE === 'overhead') {                        // owner 2026-12-07: from above, tilting down onto the picture (a vertical arc)
+          const a = K.lerp(0.13 * G, 0.015 * G, u), d = dFit * 0.74; y = Math.sin(a) * d; z = Math.cos(a) * d; x = 0; tx = 0; ty = 0;
         } else {                                                 // orbit: a slow arc, so the plane turns in perspective
           const a = K.lerp(-0.11 * G, 0.11 * G, u), d = dFit * 0.72; x = Math.sin(a) * d; z = Math.cos(a) * d; tx = 0;
         }
         // the closest the camera may come: C.maxzoom (from the picture's resolution, stage_rung.render_plate); nearer smears it
         const zmin = dFit / (Number(C.maxzoom) > 1 ? Number(C.maxzoom) : 2.0);
-        if (MOVE !== 'orbit' && z < zmin) { z = zmin; const s = slack(z), cl = (v, m) => Math.max(-m, Math.min(m, v)); x = cl(x, s[0]); y = cl(y, s[1]); tx = cl(tx, s[0]); ty = cl(ty, s[1]); }
+        if (MOVE !== 'orbit' && MOVE !== 'overhead' && z < zmin) { z = zmin; const s = slack(z), cl = (v, m) => Math.max(-m, Math.min(m, v)); x = cl(x, s[0]); y = cl(y, s[1]); tx = cl(tx, s[0]); ty = cl(ty, s[1]); }
         K.look(camera, [x, y, z], [tx, ty, 0], FOV);
         K.focus(camera, [tx, ty, 0], 0);
       };

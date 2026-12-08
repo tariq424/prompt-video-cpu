@@ -79,3 +79,40 @@ def test_fill_becomes_an_atlas_plate_and_a_card_an_abstract_pattern(tmp_path, mo
     lg.enforce(data2, pub2, job2, cfg, lambda m: None)
     fills2 = [bg for bg in data2["beats"][0]["bgs"] if bg.get("legal_fill")]
     assert fills2 and all(bg["type"] == "video" and bg["tag"] == "GENERATED · PATTERN" for bg in fills2)
+
+
+def test_atlas_stills_gives_generated_stills_a_camera_move(tmp_path, monkeypatch):
+    """Owner 2026-12-07: Flow pictures sat as static wallpapers; every generated still gets an orbit / crane / overhead."""
+    from studio import stage_rung
+    pub = tmp_path / "job" / "public"; (pub / "media").mkdir(parents=True)
+    for f in ("a.jpg", "b.jpg", "c.jpg"):
+        (pub / "media" / f).write_bytes(b"jpg")
+    moves = []
+    def plate(cfg, img, out, W, H, dur, move, log, slot, deep=False):
+        moves.append(move); out.parent.mkdir(parents=True, exist_ok=True); out.write_bytes(b"0" * 20000); return out
+    monkeypatch.setattr(stage_rung, "render_plate", plate)
+    data = {"beats": [{"id": "b1", "dur": 6.0, "bgs": [
+        {"type": "image", "src": "media/a.jpg", "tag": "GENERATED · FLOW", "from": 0.0},
+        {"type": "image", "src": "media/b.jpg", "tag": "HEADLINE CARD", "from": 2.0},
+        {"type": "image", "src": "media/c.jpg", "tag": "MY FOOTAGE", "user": True, "from": 4.0}]}]}
+    done = []
+    n = lg.atlas_stills(data, pub, tmp_path / "job", {}, lambda m: None, done)
+    bgs = data["beats"][0]["bgs"]
+    assert n == 1 and bgs[0]["type"] == "video" and bgs[0]["still"] == "media/a.jpg" and "ATLAS" in bgs[0]["tag"]
+    assert bgs[1]["type"] == "image" and bgs[2]["type"] == "image"     # never a card or the owner's own picture
+    assert moves[0] in stage_rung.SHOWCASE_MOVES and done == [("b1", "atlas-still", "generated still given an Atlas depth-mesh camera move")]
+    assert lg.atlas_stills(data, pub, tmp_path / "job", {"atlas_stills": False}, lambda m: None) == 0
+
+
+def test_showcase_moves_include_overhead():
+    from studio import stage_rung
+    assert set(stage_rung.SHOWCASE_MOVES) == {"orbit", "crane", "overhead"} and "overhead" in stage_rung.PLATE_MOVES
+    js = (Path(__file__).resolve().parents[1] / "app" / "studio" / "stage_kit" / "templates" / "plate-atlas.js").read_text(encoding="utf-8")
+    assert "MOVE === 'overhead'" in js
+
+
+def test_prompts_ask_for_the_storys_meaning_not_the_literal_noun():
+    """Owner 2026-12-07: 'crown jewels' became 'a cinematic shot of a phone'."""
+    from studio import stage_rung, template_prompts
+    assert "crown jewels" in template_prompts.END_OF_CHAT and "MEANS" in template_prompts.END_OF_CHAT
+    assert "MEANS" in stage_rung.context_block({}) and "MEANS" in stage_rung.context_block({"story_facts": "naval secrets"})

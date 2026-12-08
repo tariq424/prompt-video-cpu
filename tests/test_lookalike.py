@@ -31,7 +31,10 @@ def test_only_prompts_naming_the_cast_are_flagged(tmp_path):
     assert set(lookalike.flagged(job)) == {"s0_4"}
 
 
-def test_a_flow_picture_of_a_real_person_becomes_a_source_still(tmp_path):
+def test_a_flow_picture_of_a_real_person_becomes_a_source_still(tmp_path, monkeypatch):
+    from studio import config
+    _load = config.load
+    monkeypatch.setattr(config, "load", lambda *a, **k: dict(_load(*a, **k), legal_sources=False))   # the legal gate has its own tests
     job, pub, data = _job(tmp_path)
     done = beat_smoke.guard(data, pub, log=lambda m: None)
     a, b, c = data["beats"][0]["bgs"]

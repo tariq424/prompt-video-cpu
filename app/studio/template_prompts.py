@@ -18,6 +18,12 @@ Start each section with a line "## SECTION <number>", then its scenes in the ord
 template's exact format. Never show a real, named person's face (show the place, the object, the document or the scene
 instead); no on-screen text, logos or watermarks.
 
+Every visual prompt shows what its line MEANS in THIS story - its specific subject, place and stakes - never the literal
+noun or a figure of speech, and never a generic stock shot. If the narration calls something "the crown jewels", show the
+story's own treasure (the classified plans, the weapon, the vault it sits in), not jewels; if it mentions a phone, show who
+is on it, where, and what is at stake on the screen, not "a cinematic shot of a phone". Name the story's own things (the
+named weapon, base, lab, city, document) from our chat, and give each scene its own camera framing.
+
 ATTACHED TEMPLATE:
 {template}"""
 

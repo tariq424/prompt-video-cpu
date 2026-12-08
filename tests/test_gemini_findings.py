@@ -47,7 +47,10 @@ def test_slots_of_one_clip_start_at_different_moments(tmp_path):
     assert len(set(starts)) == 4 and starts[0] == 0
 
 
-def test_a_short_source_clip_is_recut_as_long_as_its_slot_and_a_recovered_still_goes_back_to_its_clip(tmp_path):
+def test_a_short_source_clip_is_recut_as_long_as_its_slot_and_a_recovered_still_goes_back_to_its_clip(tmp_path, monkeypatch):
+    from studio import config
+    _load = config.load
+    monkeypatch.setattr(config, "load", lambda *a, **k: dict(_load(*a, **k), legal_sources=False))   # the legal gate has its own tests
     job, pub = _job(tmp_path)
     (job / "src").mkdir(); _clip(job / "src" / "source_video.mp4", 60)
     ex = job / "short" / "source_excerpts"
