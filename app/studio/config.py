@@ -127,6 +127,7 @@ DEFAULTS = {
     "remotion_headless_shell": True,  # render in Remotion's headless Chrome (2x faster, Nov 8); the installed Chrome is the fallback
     "visual_review_default": "never",  # jobs that don't say: never pause for unsure beats, decide on my own (auto | every | never)
     "pause_on_questions": False,     # skip review by default; True = pause only when the fact-check raised questions
+    "stock_on_demand": True,          # owner 2026-12-07: every job searches stock only when the rung walk asks and nothing else filled the slot
     "long_broll": True,               # long videos: use real stock footage first, AI stills/motion only where nothing fits
     "voice_ref_wav": str(ROOT / "assets" / "voice_ref_baritone.wav"),
     "voice_ref_text": "Every few months, someone announces that artificial intelligence is about to change everything. Some say it will end work as we know it. Others say it is mostly hype. Stanford economist Chad Jones has spent years building models to answer a simpler question.",

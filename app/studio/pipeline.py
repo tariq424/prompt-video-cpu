@@ -891,7 +891,7 @@ class Studio:
                         from . import director
                         director.long_assets(j.dir, plan, cfg, wg, log, stop, save=j.save_plan)
                         j.save_plan(plan)
-                    elif not cfg.get("long_broll", True):
+                    elif not cfg.get("long_broll", True) or cfg.get("stock_on_demand", True):   # owner 2026-12-07: no up-front stock search for any job; stock is a walk rung only
                         from . import source_visuals
                         source_visuals.apply_long(j.dir, plan, cfg, log); j.save_plan(plan)
                     elif cfg.get("long_broll", True):
