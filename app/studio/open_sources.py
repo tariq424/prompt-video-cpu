@@ -432,6 +432,15 @@ def resolve(url, hops=MAX_HOPS):
             return _loc(url)
         if h == "archive.org" and "/details/" in path:
             return _archive_org(url)
+        if h.endswith("dvidshub.net") and re.search(r"/(image|video)/\d+", path):   # owner 2026-12-08: its page's own PD mark + credit
+            from . import dvids
+            d = dvids.page(url)
+            if not d or not d["pd"]: return []
+            x = _item(d["kind"], d["video"] if d["kind"] == "video" and d["video"] else d["preview"], url, d["title"],
+                      d["photographer"] or (f"courtesy of {d['courtesy']}" if d["courtesy"] else d["unit"] or "DVIDS"),
+                      "pd", "Public domain (DVIDS)", "DVIDS", w=d["w"], h=d["h"])
+            x["dvids"] = True; x["credit"] = d["credit"]
+            return [x]
         if _federal(url):
             if path.lower().endswith(VIDEO_EXT + PHOTO_EXT):
                 k = "video" if path.lower().endswith(VIDEO_EXT) else "photo"
@@ -521,6 +530,11 @@ def _tow(out, d, log):
         k = 0
         for x in items:
             if k >= TOW or x["kind"] != "photo" or x.get("license") not in ("pd", "cc0"): continue
+            if x.get("dvids"):   # full size through the signed-in DVIDS profile, else its preview; credited + disclaimer
+                from . import dvids, config as _c
+                got, _ = dvids.fetch(_c.load(), x["page"], d, log, job=d.parent.parent)
+                if got: x["local"] = str(got); k += 1; n += 1
+                continue
             p = d / (hashlib.sha1(x["file"].encode()).hexdigest()[:16] + ".jpg")
             if not p.is_file():
                 r = _get(x["file"], timeout=60)

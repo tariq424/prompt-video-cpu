@@ -143,7 +143,7 @@ def _fill(b, a, n, pool, used, pub, probe, atlas=None):
 # angle, crane, hero push", <= 14 s each; the Visitor's approved framed moves). Rigid: the whole picture moves, nothing bends.
 FACTORY_MOVES = ("wide", "dolly", "pan-lr", "push", "tilt-down", "low-angle", "pull", "spin", "crane-down", "pan-rl", "hero", "close")
 FACE_MOVES = ("push", "close", "hold", "dolly")        # a face: stay on it, no spin, no keystone
-SUB_SHOT = 14.0                                        # the factory's longest sub-shot
+SUB_SHOT = 7.0   # owner 2026-12-08 "more spice": a new move every ~7 s, one continuous path (was 14)                                        # the factory's longest sub-shot
 
 
 def _framed(cfg, pub, log):
@@ -168,6 +168,23 @@ def _framed(cfg, pub, log):
     return go
 
 
+def _one_shot_per_picture(bgs):
+    """owner 2026-12-08 ("every image seems like a disjointed pop up ... no smooth transition"): the cutter (cutting.split)
+    chops a still into 4 s pieces ("cut"), and each piece got its own move - the same picture restarted its move every 4 s
+    and dissolved into itself. The pieces of one picture fold back into ONE shot; render_path then moves through several
+    moves as one continuous camera path (each move starts where the last ended). The slot keeps its first bg, so the
+    editor's slot frames do not change. -> (new bgs, pieces folded) or None."""
+    out, folded = [], 0
+    for bg in bgs:
+        prev = out[-1] if out else None
+        if (prev is not None and bg.get("cut") and bg.get("type") == "image" == prev.get("type") and bg.get("src")
+                and bg.get("src") == prev.get("src") and bg.get("slot", prev.get("slot")) == prev.get("slot")
+                and not bg.get("user") and not third_party(bg)):
+            folded += 1; continue
+        out.append(bg)
+    return (out, folded) if folded else None
+
+
 def atlas_stills(data, pub, job, cfg, log=print, done=None):
     """Owner 2026-12-07 (India explainer review): "The Flow pictures are sitting there as static wallpapers" ... "borrow from
     the factory ... static images sometimes need more spice". Every generated still in the timeline (Flow, Grok, AI image,
@@ -185,6 +202,10 @@ def atlas_stills(data, pub, job, cfg, log=print, done=None):
     pub = Path(pub); n, k, last, beats, spice = 0, 0, None, [], 0
     for b in data.get("beats") or []:
         bgs = b.get("bgs") or []
+        merged = _one_shot_per_picture(bgs)
+        if merged: b["bgs"] = bgs = merged[0]; folded = merged[1]
+        else: folded = 0
+        if folded: done.append((b.get("id"), "atlas-still", f"{folded} sub-shot(s) of the same picture folded into one camera path"))
         for i, bg in enumerate(bgs):
             if bg.get("type") != "image" or third_party(bg) or bg.get("user") or not bg.get("src"): continue
             if "CARD" in str(bg.get("tag") or "").upper() or not (pub / bg["src"]).is_file(): continue

@@ -1219,6 +1219,26 @@ def rebuild_once(vsrc, ranges, total, out, kf_times):
     if n != total: raise RuntimeError(f"rebuilt video has {n} frames, expected {total}; the original is unchanged")
 
 
+def _trim_overlaps(ranges, ed, log):
+    """owner 2026-12-08 (India explainer re-splice crash): a slot re-rendered up to the end of the shot its dissolve runs into
+    can reach into the next edited slot (close slots: 19 pairs in one batch). Every segment comes from the SAME timeline, so
+    the shared frames are identical: a later segment loses the frames the one before it already covers (head trimmed, one
+    quick re-encode), and one wholly covered is dropped. -> ranges that don't overlap."""
+    out, end = [], -1
+    for a, e, seg, keep in sorted(ranges, key=lambda r: r[0]):
+        if e <= end:
+            log(f"  frames {a}-{e} already covered by the segment before; dropped"); continue
+        if a < end:
+            k = end - a; cut = Path(seg).with_name(Path(seg).stem + "_t.mp4")
+            media.ff("-i", seg, "-an", "-vf", f"trim=start_frame={k},setpts=PTS-STARTPTS", *ENC_S, "-frames:v", e - end,
+                     "-force_key_frames", "0", "-forced-idr", 1, cut)
+            if _nframes(cut) != e - end: raise RuntimeError(f"trimmed {_nframes(cut)} frames, expected {e - end}")
+            a, seg = end, cut
+        out.append((a, e, seg, keep)); end = e
+    if len(out) != len(ranges): log(f"  {len(ranges) - len(out)} segment(s) wholly inside a neighbour")
+    return out
+
+
 def _splice_many(job, k, outp, ranges, log):
     """Several beats' frames swapped in ONE pass over the file (apply_many): ranges = [(a, e, seg, keep_old)], frame ranges that
     don't overlap. One copy of the video track, one cut at every boundary, one join, one remux - instead of all of that per beat.
@@ -1398,6 +1418,7 @@ def apply_many(job, edits, cfg, log, label="batch"):
             ranges.append((a, e, seg, hd / f"old_{n}.mp4"))
             man[seg.name] = key; man_p.write_text(json.dumps(man), encoding="utf-8")
             log(f"  {bid}: rendered {e - a} frames in {time.time() - tr:.0f}s")
+        ranges = _trim_overlaps(ranges, ed, log)
         _splice_many(job, k, outp, ranges, log)
     except Exception:
         shutil.rmtree(hd, ignore_errors=True)
@@ -1419,6 +1440,7 @@ def apply_many(job, edits, cfg, log, label="batch"):
         j.save_plan(plan)
     _stamp_keyframes(job, k)
     for _, _, seg, _ in ranges: Path(seg).unlink(missing_ok=True)
+    for q in ed.glob("segnew_*.mp4"): q.unlink(missing_ok=True)   # a trimmed segment's untrimmed original
     (ed / "segs.json").unlink(missing_ok=True)
     post = _vstats(outp)
     ver = {"frames_same": pre["frames"] == post["frames"], "decode_ok": post["decode_errors"] == 0,

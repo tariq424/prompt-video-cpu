@@ -140,6 +140,18 @@ def premade(work):
     return None
 
 
+def planned_why(job, bid):
+    """What the planning-stage prebake recorded for this beat (build/grok_plan*.json): the exact failure, or that it never ran."""
+    for name in ("grok_plan.json", "grok_plan_short.json"):
+        try:
+            rec = json.loads((Path(job) / "build" / name).read_text(encoding="utf-8")).get(str(bid))
+        except Exception:
+            rec = None
+        if rec:
+            return f"at planning: {rec.get('why') or 'no reason recorded'}"
+    return "the planning-stage Grok prebake did not cover it (not planned for Grok, or the prebake did not run)"
+
+
 def make(cfg, job, bid, prompt, work, log, W=W, H=H, seed=None, premade_only=False):
     """-> (clip or None, still or None, why). A failed or locked-out Grok returns (None, None, why): the next rung."""
     aspect = "9:16" if H > W else "16:9"
@@ -149,7 +161,7 @@ def make(cfg, job, bid, prompt, work, log, W=W, H=H, seed=None, premade_only=Fal
     got = premade(work)
     if got: return got
     if premade_only:
-        return None, None, "no premade Grok media for this beat"
+        return None, None, "no premade Grok media for this beat - " + planned_why(job, bid)
     from . import mediaroutes
     if not mediaroutes.available(cfg):
         return None, None, "no media-route profiles (grok is not set up)"
@@ -163,7 +175,7 @@ def make(cfg, job, bid, prompt, work, log, W=W, H=H, seed=None, premade_only=Fal
         if mediaroutes.run(cfg, "r15", prompt, aspect, raw, log, image=seed, timeout=300) and raw.is_file() and raw.stat().st_size > 5000:
             shutil.copy(raw, ref)
         else:
-            why.append("no seeded Grok still")
+            why.append("no seeded Grok still" + (f" ({mediaroutes.last_fail['r15']})" if mediaroutes.last_fail.get("r15") else ""))
     if want_clip:
         raw = work / "grok_raw.mp4"
         r = mediaroutes.run(cfg, "r16", prompt, aspect, raw, log, image=ref if ref.is_file() else None,
@@ -176,7 +188,7 @@ def make(cfg, job, bid, prompt, work, log, W=W, H=H, seed=None, premade_only=Fal
             except Exception: pass
             log(f"  {bid}: grok clip{' (seeded)' if seed else ''} in {time.time() - t0:.0f}s ({clips_made(job)} of {cap} this video)")
             return fit_mp4, (fit_jpg if fit_jpg.is_file() else None), "Grok clip" + (" (seeded)" if seed else "")
-        why.append("no Grok clip")
+        why.append("no Grok clip" + (f" ({mediaroutes.last_fail['r16']})" if mediaroutes.last_fail.get("r16") else ""))
     if ref.is_file() and _finish(cfg, ref, fit_jpg, work, log, W, H, job):   # the seeded still, even when its clip failed
         return None, fit_jpg, "Grok still (seeded)" + (f" ({why[0]})" if why else "")
     if "r15" not in mediaroutes._down:
@@ -185,7 +197,9 @@ def make(cfg, job, bid, prompt, work, log, W=W, H=H, seed=None, premade_only=Fal
             shutil.copy(raw, ref)
             if _finish(cfg, raw, fit_jpg, work, log, W, H, job):
                 return None, fit_jpg, "Grok still" + (f" ({why[0]})" if why else "")
-        why.append("no Grok still")
+        why.append("no Grok still" + (f" ({mediaroutes.last_fail['r15']})" if mediaroutes.last_fail.get("r15") else ""))
+    elif "r15" in mediaroutes._down:
+        why.append(f"Grok down ({mediaroutes._down['r15']})")
     return None, None, "; ".join(why) or "Grok is down for this job"
 
 
@@ -203,9 +217,16 @@ def prebake(cfg, job, items, log, stop=lambda: False, W=W, H=H, plan_file="grok_
     for it in items:
         if stop(): break
         if time.time() - t0 > budget:
-            log(f"Grok prebake: {budget / 60:.0f} min used; the other beats take the next rungs"); break
+            log(f"Grok prebake: {budget / 60:.0f} min used; the other beats take the next rungs")
+            for rest in items[items.index(it):]:
+                plan.setdefault(rest["id"], {"why": f"not tried at planning: the {budget / 60:.0f}-min Grok time budget ran out"})
+            break
         if "r15" in mediaroutes._down and "r16" in mediaroutes._down:
-            log(f"Grok prebake: Grok is down ({mediaroutes._down.get('r16', '')[:80]}); the other beats take the next rungs"); break
+            down = mediaroutes._down.get("r15") or mediaroutes._down.get("r16", "")
+            log(f"Grok prebake: Grok is down ({down[:160]}); the other beats take the next rungs")
+            for rest in items[items.index(it):]:   # owner 2026-12-08: every beat says WHY it has no Grok media
+                plan.setdefault(rest["id"], {"why": f"not tried at planning ({time.strftime('%H:%M')}): Grok was down - {down[:200]}"})
+            break
         seed = it.get("seed") or last.get(it.get("section"))
         t1 = time.time()
         clip, still, why = make(cfg, job, it["id"], it["prompt"], it["work"], log, W, H, seed=seed)

@@ -110,7 +110,7 @@ def test_atlas_stills_gives_generated_stills_a_camera_move(tmp_path, monkeypatch
     assert bgs[1]["type"] == "image" and bgs[2]["type"] == "image"     # never a card or the owner's own picture
     assert "CAMERA" in bgs[0]["tag"] and bgs[0]["still"] == "media/a.jpg"
     assert "ATLAS" in bgs[4]["tag"] and plates[0] in stage_rung.SHOWCASE_MOVES         # the third still: depth-mesh spice
-    assert len(paths[-1]) == 2 and paths[-1][0] != paths[-1][1]                         # 28 s still -> two different sub-shots
+    assert len(paths[-1]) == 4 and len(set(paths[-1])) > 1                              # 28 s still -> four ~7 s moves, one path
     flat = [m for p in paths for m in p]
     assert all(x != y for x, y in zip(flat, flat[1:]))                                   # never the same move twice in a row
     assert done == [("b1", "atlas-still", "generated still given the factory's camera move")]
@@ -152,3 +152,31 @@ def test_prompts_ask_for_the_storys_meaning_not_the_literal_noun():
     assert "crown jewels" in template_prompts.END_OF_CHAT and "MEANS" in template_prompts.END_OF_CHAT
     assert "25-60 words" in template_prompts.END_OF_CHAT and "overhead" in template_prompts.END_OF_CHAT
     assert "MEANS" in stage_rung.context_block({}) and "MEANS" in stage_rung.context_block({"story_facts": "naval secrets"})
+
+
+def test_atlas_stills_fold_sub_shots_of_one_picture_into_one_path(tmp_path, monkeypatch):
+    """Owner 2026-12-08: "every image seems like a disjointed pop up ... no smooth transition". The cutter's 4 s pieces of
+    one picture fold back into one shot with one continuous camera path; another picture, a slot change or a source shot
+    is never folded in, and the slot keeps its first bg (the editor's slot frames do not move)."""
+    from studio import camera_moves, short_variety as sv
+    pub = tmp_path / "job" / "public"; (pub / "media").mkdir(parents=True)
+    for f in ("a.jpg", "b.jpg"):
+        (pub / "media" / f).write_bytes(b"jpg")
+    paths = []
+    def path(still, segs, out, size=None, rigid=False, **k):
+        paths.append((Path(still).name, [d for _, d in segs])); out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(b"0" * 20000); return out
+    monkeypatch.setattr(camera_moves, "render_path", path)
+    monkeypatch.setattr(sv, "_has_face", lambda p: False)
+    img = lambda src, t, **k: dict({"type": "image", "src": src, "tag": "GENERATED · FLOW", "from": t}, **k)
+    data = {"beats": [{"id": "b1", "dur": 20.0, "bgs": [
+        img("media/a.jpg", 0.0), img("media/a.jpg", 4.0, cut=True), img("media/a.jpg", 8.0, cut=True),
+        img("media/b.jpg", 12.0), img("media/b.jpg", 16.0, cut=True)]}]}
+    done = []
+    lg.atlas_stills(data, pub, tmp_path / "job", {"still_spice_every": 0}, lambda m: None, done)
+    bgs = data["beats"][0]["bgs"]
+    assert [bg["from"] for bg in bgs] == [0.0, 12.0] and all(bg["type"] == "video" for bg in bgs)
+    assert paths[0][0] == "a.jpg" and abs(sum(paths[0][1]) - 12.0) < 0.5 and len(paths[0][1]) == 2   # 12 s: 2 moves, 1 path
+    assert any("folded" in d[2] for d in done)
+    assert lg._one_shot_per_picture([img("media/a.jpg", 0.0), img("media/b.jpg", 4.0, cut=True)]) is None
+    assert lg._one_shot_per_picture([img("media/a.jpg", 0.0, slot=1), img("media/a.jpg", 4.0, cut=True, slot=2)]) is None

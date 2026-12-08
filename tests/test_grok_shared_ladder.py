@@ -79,7 +79,7 @@ def test_prebake_seeds_from_the_previous_picture_of_the_section_and_the_walk_onl
     calls.clear()
     clip, _, why = grok_rung.make({}, tmp_path, "b", "", tmp_path / "b", print, premade_only=True)
     assert clip and calls == [] and "premade" in why
-    assert grok_rung.make({}, tmp_path, "z", "", tmp_path / "z", print, premade_only=True)[2] == "no premade Grok media for this beat"
+    assert grok_rung.make({}, tmp_path, "z", "", tmp_path / "z", print, premade_only=True)[2].startswith("no premade Grok media for this beat - ")
 
 
 def test_upscale_skips_when_already_big_enough_or_no_esrgan(tmp_path):

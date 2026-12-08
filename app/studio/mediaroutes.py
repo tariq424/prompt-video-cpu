@@ -24,6 +24,22 @@ def routes_dir(cfg):   # where a route leaves its own output files (r13_meta_cha
     return data_dir(cfg)
 
 
+_unknown = {}     # route -> pages whose sign-in state could not be read
+last_fail = {}    # route -> "<kind>: <note>" of its last failure (shown in the UI with the rung's result)
+
+
+def kind_of(note):
+    """A failure note -> what kind of failure it is, in the owner's words: timeout, login issue, refusal, page error."""
+    n = str(note).lower()
+    if "within" in n and "s" in n and ("no answer" in n or "timed out" in n or "timeout" in n): return "timeout"
+    if "state unknown" in n: return "page did not load (sign-in state unknown)"
+    if any(k in n for k in ("login", "sign-in", "signed out", "sign in", "verify you are human", "captcha")): return "login issue"
+    if any(k in n for k in ("refus", "moderat", "content policy", "not allowed", "violat", "can't help", "cannot help", "blocked")):
+        return "refusal"
+    if "timeout" in n or "timed out" in n: return "timeout"
+    return "error"
+
+
 def available(cfg, route=None):
     return (APP / "studio" / "routelib" / "run_route.py").is_file() and (data_dir(cfg) / "profiles").is_dir() \
         and not (route and route in _down)
@@ -54,6 +70,7 @@ def run(cfg, route, desc, aspect, out, log, image=None, timeout=None):
             proc.kill()
         try: proc.communicate(timeout=30)
         except Exception: pass
+        last_fail[route] = f"timeout: no answer within {limit} s"
         log(f"  {route}: no answer within {limit} s (stopped); next rung"); return None
     p = subprocess.CompletedProcess(cmd, proc.returncode, out_s, err_s)
     line = next((l for l in reversed((p.stdout or "").splitlines()) if l.startswith("{")), "")
@@ -63,8 +80,17 @@ def run(cfg, route, desc, aspect, out, log, image=None, timeout=None):
         log(f"  {route}: done in {time.time() - t0:.0f}s" + (f" ({res['note'][:160]})" if res.get("note") else ""))
         return {"output": Path(res["output"]), "note": res.get("note", "")}
     note = str(res.get("note") or "")
-    if any(k in note.lower() for k in ("login wall", "sign-in needed", "not installed", "no token", "signed out", "verify you are human")):
-        _down[route] = note[:160]   # needs a person: don't retry it for every beat
+    low = note.lower()
+    # owner 2026-12-08 ("if Grok fails, print the exact reason ... a timeout, a login issue, or a refusal"): "no login wall
+    # and no signed-in evidence" used to match "login wall" and shut Grok off for a whole video after ONE slow page. A page
+    # whose sign-in state can't be read now gets a second chance; a real sign-in wall still stops the route at once.
+    unknown = "state unknown" in low
+    if unknown:
+        _unknown[route] = _unknown.get(route, 0) + 1
+    if (unknown and _unknown[route] >= 2) or (not unknown and any(k in low for k in (
+            "login wall:", "login wall present", "sign-in needed", "not installed", "no token", "signed out", "verify you are human"))):
+        _down[route] = f"{kind_of(note)}: {note[:160]}"   # needs a person: don't retry it for every beat
+    last_fail[route] = f"{kind_of(note)}: {note[:200]}"
     log(f"  {route}: {res.get('status', 'failed')} ({note[:200]}); next rung")
     return None
 
