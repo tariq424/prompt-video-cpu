@@ -22,7 +22,12 @@ Every visual prompt shows what its line MEANS in THIS story - its specific subje
 noun or a figure of speech, and never a generic stock shot. If the narration calls something "the crown jewels", show the
 story's own treasure (the classified plans, the weapon, the vault it sits in), not jewels; if it mentions a phone, show who
 is on it, where, and what is at stake on the screen, not "a cinematic shot of a phone". Name the story's own things (the
-named weapon, base, lab, city, document) from our chat, and give each scene its own camera framing.
+named weapon, base, lab, city, document) from our chat.
+
+Write each visual prompt like the owner's video factory: ONE shot, 25-60 words. START with the named place or subject, then
+the concrete things in frame, the light, the camera angle and the mood. Vary the camera from scene to scene, never the same
+twice in a row: establishing wide, aerial / top-down overhead, low angle looking up, close detail, over-the-shoulder,
+telephoto across the scene, high angle looking down.
 
 ATTACHED TEMPLATE:
 {template}"""

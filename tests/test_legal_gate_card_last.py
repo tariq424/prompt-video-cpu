@@ -82,26 +82,61 @@ def test_fill_becomes_an_atlas_plate_and_a_card_an_abstract_pattern(tmp_path, mo
 
 
 def test_atlas_stills_gives_generated_stills_a_camera_move(tmp_path, monkeypatch):
-    """Owner 2026-12-07: Flow pictures sat as static wallpapers; every generated still gets an orbit / crane / overhead."""
-    from studio import stage_rung
+    """Owner 2026-12-07: Flow pictures sat as static wallpapers - every generated still gets the Flow factory's rigid camera
+    move (a long one cut into <= 14 s sub-shots), and every third one without a face an Atlas depth-mesh move as spice."""
+    from studio import stage_rung, camera_moves, short_variety as sv
     pub = tmp_path / "job" / "public"; (pub / "media").mkdir(parents=True)
-    for f in ("a.jpg", "b.jpg", "c.jpg"):
+    for f in ("a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg", "f.jpg"):
         (pub / "media" / f).write_bytes(b"jpg")
-    moves = []
+    plates, paths = [], []
     def plate(cfg, img, out, W, H, dur, move, log, slot, deep=False):
-        moves.append(move); out.parent.mkdir(parents=True, exist_ok=True); out.write_bytes(b"0" * 20000); return out
+        plates.append(move); out.parent.mkdir(parents=True, exist_ok=True); out.write_bytes(b"0" * 20000); return out
+    def path(still, segs, out, size=None, rigid=False, **k):
+        assert rigid; paths.append([m for m, _ in segs]); out.parent.mkdir(parents=True, exist_ok=True); out.write_bytes(b"0" * 20000); return out
     monkeypatch.setattr(stage_rung, "render_plate", plate)
-    data = {"beats": [{"id": "b1", "dur": 6.0, "bgs": [
+    monkeypatch.setattr(camera_moves, "render_path", path)
+    monkeypatch.setattr(sv, "_has_face", lambda p: False)
+    data = {"beats": [{"id": "b1", "dur": 40.0, "bgs": [
         {"type": "image", "src": "media/a.jpg", "tag": "GENERATED · FLOW", "from": 0.0},
         {"type": "image", "src": "media/b.jpg", "tag": "HEADLINE CARD", "from": 2.0},
-        {"type": "image", "src": "media/c.jpg", "tag": "MY FOOTAGE", "user": True, "from": 4.0}]}]}
+        {"type": "image", "src": "media/c.jpg", "tag": "MY FOOTAGE", "user": True, "from": 4.0},
+        {"type": "image", "src": "media/d.jpg", "tag": "GENERATED · FLOW", "from": 6.0},
+        {"type": "image", "src": "media/e.jpg", "tag": "GENERATED · FLOW", "from": 9.0},
+        {"type": "image", "src": "media/f.jpg", "tag": "GENERATED · FLOW", "from": 12.0}]}]}
     done = []
     n = lg.atlas_stills(data, pub, tmp_path / "job", {}, lambda m: None, done)
     bgs = data["beats"][0]["bgs"]
-    assert n == 1 and bgs[0]["type"] == "video" and bgs[0]["still"] == "media/a.jpg" and "ATLAS" in bgs[0]["tag"]
+    assert n == 4 and all(bgs[i]["type"] == "video" for i in (0, 3, 4, 5))
     assert bgs[1]["type"] == "image" and bgs[2]["type"] == "image"     # never a card or the owner's own picture
-    assert moves[0] in stage_rung.SHOWCASE_MOVES and done == [("b1", "atlas-still", "generated still given an Atlas depth-mesh camera move")]
+    assert "CAMERA" in bgs[0]["tag"] and bgs[0]["still"] == "media/a.jpg"
+    assert "ATLAS" in bgs[4]["tag"] and plates[0] in stage_rung.SHOWCASE_MOVES         # the third still: depth-mesh spice
+    assert len(paths[-1]) == 2 and paths[-1][0] != paths[-1][1]                         # 28 s still -> two different sub-shots
+    flat = [m for p in paths for m in p]
+    assert all(x != y for x, y in zip(flat, flat[1:]))                                   # never the same move twice in a row
+    assert done == [("b1", "atlas-still", "generated still given the factory's camera move")]
     assert lg.atlas_stills(data, pub, tmp_path / "job", {"atlas_stills": False}, lambda m: None) == 0
+
+
+def test_a_face_gets_only_gentle_moves(tmp_path, monkeypatch):
+    from studio import camera_moves, short_variety as sv
+    pub = tmp_path / "public"; (pub / "media").mkdir(parents=True); (pub / "media" / "a.jpg").write_bytes(b"jpg")
+    got = []
+    def path(still, segs, out, size=None, rigid=False, **k):
+        got.extend(m for m, _ in segs); out.parent.mkdir(parents=True, exist_ok=True); out.write_bytes(b"0" * 20000); return out
+    monkeypatch.setattr(camera_moves, "render_path", path)
+    monkeypatch.setattr(sv, "_has_face", lambda p: True)
+    data = {"beats": [{"id": "b1", "dur": 30.0, "bgs": [{"type": "image", "src": "media/a.jpg", "tag": "GENERATED", "from": 0.0}]}]}
+    lg.atlas_stills(data, pub, tmp_path, {}, lambda m: None)
+    assert got and all(m in lg.FACE_MOVES for m in got)
+
+
+def test_rigid_render_has_no_depth_warp(tmp_path, monkeypatch):
+    import numpy as np
+    from studio import camera_moves
+    monkeypatch.setattr(camera_moves, "_depth_of", lambda *a: (_ for _ in ()).throw(AssertionError("depth used")))
+    img = (np.random.default_rng(0).random((180, 320, 3)) * 255).astype("uint8")
+    out = camera_moves.render_path(img, [("dolly", 1.0), ("spin", 1.0)], tmp_path / "x.mp4", size=(320, 180), rigid=True)
+    assert out.is_file() and out.stat().st_size > 1000
 
 
 def test_showcase_moves_include_overhead():
@@ -115,4 +150,5 @@ def test_prompts_ask_for_the_storys_meaning_not_the_literal_noun():
     """Owner 2026-12-07: 'crown jewels' became 'a cinematic shot of a phone'."""
     from studio import stage_rung, template_prompts
     assert "crown jewels" in template_prompts.END_OF_CHAT and "MEANS" in template_prompts.END_OF_CHAT
+    assert "25-60 words" in template_prompts.END_OF_CHAT and "overhead" in template_prompts.END_OF_CHAT
     assert "MEANS" in stage_rung.context_block({}) and "MEANS" in stage_rung.context_block({"story_facts": "naval secrets"})

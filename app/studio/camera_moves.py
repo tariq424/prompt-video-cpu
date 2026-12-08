@@ -274,7 +274,7 @@ def _state(move, which, mw, mh, W, H, focus, box):
     return [win[0], win[1], win[2], win[3], keystone(move, float(which)), t[0], t[1], t[2]]
 
 
-def render_path(still, segs, out_mp4, focus=None, size=(1920, 1080), fps=FPS, box=None):
+def render_path(still, segs, out_mp4, focus=None, size=(1920, 1080), fps=FPS, box=None, rigid=False):
     """Render a still as ONE continuous camera path through several moves -> out_mp4. segs = [(move, seconds), ...].
     owner 2026-12-01 ("when you are rendering a picture from different angles there is a noticeable jerk"): the sub-shots of one
     picture used to be separate renders, so the camera jumped from the end of one move to the start of the next on the same
@@ -289,7 +289,9 @@ def render_path(still, segs, out_mp4, focus=None, size=(1920, 1080), fps=FPS, bo
     whole = MOVES.get(segs[0][0], MOVES["push"])[2] == "whole"
     m = _whole_canvas(img, W, H) if whole else _master(img, W, H)
     mh, mw = m.shape[:2]
-    dep = None if whole else _depth_of(m, (img.shape, img.tobytes()[::4099]))
+    # rigid (owner 2026-12-07, "borrow from the factory"): the Flow factory's Visitor look - the whole picture moves as one,
+    # no depth warp, so nothing bends
+    dep = None if whole or rigid else _depth_of(m, (img.shape, img.tobytes()[::4099]))
     fx, fy = focus or DEFAULT_FOCUS
     if box: fx, fy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
     if dep is not None:

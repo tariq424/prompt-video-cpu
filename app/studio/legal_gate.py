@@ -139,16 +139,50 @@ def _fill(b, a, n, pool, used, pub, probe, atlas=None):
     return atlas(cb, b, n) if atlas else cb
 
 
+# The Flow factory's still shots (Video_Factory_Spec: "establishing wide, dolly-in, tracking pan, telephoto zoom, top view, low
+# angle, crane, hero push", <= 14 s each; the Visitor's approved framed moves). Rigid: the whole picture moves, nothing bends.
+FACTORY_MOVES = ("wide", "dolly", "pan-lr", "push", "tilt-down", "low-angle", "pull", "spin", "crane-down", "pan-rl", "hero", "close")
+FACE_MOVES = ("push", "close", "hold", "dolly")        # a face: stay on it, no spin, no keystone
+SUB_SHOT = 14.0                                        # the factory's longest sub-shot
+
+
+def _framed(cfg, pub, log):
+    """-> fn(cb, b, n, moves) that renders a still as the factory's rigid framed move(s) (CPU, a few seconds), or None."""
+    pub = Path(pub); tall = "short" in [x.lower() for x in pub.parts]
+    size = (1080, 1920) if tall else (1920, 1080)
+    def go(cb, b, n, moves):
+        from . import camera_moves
+        import hashlib
+        try:
+            img = pub / cb["src"]; secs = max(2.0, n + 0.3)
+            segs = [(m, secs / len(moves)) for m in moves]
+            key = hashlib.sha1(f"{cb['src']}|{b.get('id')}|{cb.get('from')}|{n:.2f}|{','.join(moves)}".encode()).hexdigest()[:10]
+            out = pub / "media" / "xa" / f"framed_{img.stem}_{key}.mp4"
+            clip = out if out.is_file() and out.stat().st_size > 10000 else camera_moves.render_path(img, segs, out, size=size, rigid=True)
+            if clip:
+                return {**cb, "type": "video", "src": str(Path(clip).relative_to(pub)).replace("\\", "/"), "rate": 1.0,
+                        "tag": cb.get("tag", "GENERATED") + " · CAMERA", "still": cb["src"], "moves": list(moves)}
+        except Exception as x:
+            log(f"  camera move skipped for {cb.get('src')} ({str(x)[:100]})")
+        return cb
+    return go
+
+
 def atlas_stills(data, pub, job, cfg, log=print, done=None):
-    """Owner 2026-12-07 (India explainer review): "The Flow pictures are sitting there as static wallpapers ... apply the
-    Atlas depth-mesh camera moves (orbit, crane, overhead) ... exactly like the Video Factory does." Every generated still
-    in the timeline (Flow, Grok, AI image, Asset Bible, a gap fill) becomes an Atlas depth-mesh plate of its own length - a
-    flat plane when it shows a face; the still stays if Atlas can't render. Never a source shot, a card or the owner's own
-    picture. Setting: atlas_stills (true). -> how many were converted."""
+    """Owner 2026-12-07 (India explainer review): "The Flow pictures are sitting there as static wallpapers" ... "borrow from
+    the factory ... static images sometimes need more spice". Every generated still in the timeline (Flow, Grok, AI image,
+    Asset Bible, a gap fill) gets the Flow factory's camera work: a rigid framed move from its shot list (a new move every
+    time, never the same twice in a row; a long still is cut into <= 14 s sub-shots, each its own move), and every
+    still_spice_every-th one without a face an Atlas depth-mesh orbit / crane / overhead instead. Never a source shot, a card
+    or the owner's own picture; the still stays if nothing renders. Settings: atlas_stills (true), still_spice_every (3).
+    -> how many were converted."""
     done = done if done is not None else []
     if not cfg.get("atlas_stills", True): return 0
     atlas = _atlas(dict(cfg, legal_fill_atlas=True), pub, log)
-    pub = Path(pub); n, beats = 0, []
+    framed = _framed(cfg, pub, log)
+    every = int(cfg.get("still_spice_every", 3) or 0)
+    from . import short_variety as sv
+    pub = Path(pub); n, k, last, beats, spice = 0, 0, None, [], 0
     for b in data.get("beats") or []:
         bgs = b.get("bgs") or []
         for i, bg in enumerate(bgs):
@@ -157,13 +191,29 @@ def atlas_stills(data, pub, job, cfg, log=print, done=None):
             a = float(bg.get("from") or 0)
             e = float(bgs[i + 1].get("from") or 0) if i + 1 < len(bgs) else float(b.get("dur") or 0)
             if e - a < 0.5: continue
-            nb = atlas(dict(bg), b, e - a)
+            try: face = bool(sv._has_face(pub / bg["src"]))
+            except Exception: face = False
+            nb = dict(bg)
+            if every and not face and k % every == every - 1:
+                nb = atlas(dict(bg), b, e - a)
+                if nb.get("type") == "video": spice += 1
+            if nb.get("type") != "video":
+                pool = FACE_MOVES if face else FACTORY_MOVES
+                subs = max(1, int(-(-(e - a) // SUB_SHOT)))
+                moves = []
+                for j in range(subs):
+                    m = pool[(k + j * 5) % len(pool)]
+                    if m == (moves[-1] if moves else last): m = pool[(k + j * 5 + 1) % len(pool)]
+                    moves.append(m)
+                nb = framed(dict(bg), b, e - a, moves)
+                if nb.get("type") == "video": last = moves[-1]
+            k += 1
             if nb.get("type") == "video":
                 bgs[i] = nb; n += 1
                 if b.get("id") not in beats: beats.append(b.get("id"))
     for bid in beats:
-        done.append((bid, "atlas-still", "generated still given an Atlas depth-mesh camera move"))
-    if n: log(f"  Atlas: {n} generated still(s) given a depth-mesh camera move (orbit / crane / overhead)")
+        done.append((bid, "atlas-still", "generated still given the factory's camera move"))
+    if n: log(f"  Camera: {n} generated still(s) moved like the Flow factory ({spice} of them Atlas depth-mesh spice)")
     return n
 
 
