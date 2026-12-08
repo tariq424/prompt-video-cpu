@@ -192,6 +192,9 @@ def _draft(cfg, job, kind, channel, title, length, job_dir=None, published=()):
         d["thumbnail"] = _http(cfg, "/api/thumbnail", form=dict(job=job, channel=channel, kind=kind, seconds=f"{at:.2f}"))["thumbnail"]
     if job_dir:   # owner 2026-12-08: DVIDS media used -> its credits + the DoW disclaimer, once
         from . import dvids
+        from . import open_fill
+        blk = open_fill.description_block(job_dir)
+        if blk and blk not in (d.get("description") or ""): d["description"] = ((d.get("description") or "").rstrip() + chr(10) * 2 + blk).strip()
         d["description"] = dvids.add_to_description(d.get("description") or "", job_dir)
     d.update(visibility=str(cfg.get("youtube_main_visibility") or "Unlisted"), channel=channel)   # owner, 2026-11-20: Unlisted (was Private), so end screens and Related links work
     return d

@@ -1515,6 +1515,8 @@ def build(job, plan, cfg, log, _cut=0):
         cutting.split(data, float(cfg.get("shot_secs_short", 2.5)), lambda src: media.dur(pub / src) or 0, log)
     from .render_media import sanitize_timeline
     sanitize_timeline(data, pub, log)
+    if cfg.get("open_fill_on", True):   # owner 2026-12-08: round 2 - public-domain / CC media spliced in between the shots
+        from . import open_fill; open_fill.fill(cfg, job, data, pub, "short", log)
     try:   # owner 2026-12-05: every beat checked against the catalog of bugs already fixed (beat_smoke.CATALOG)
         from . import beat_smoke; beat_smoke.guard(data, pub, log)
     except Exception as e: log(f"  smoke guard skipped ({str(e)[:120]})")

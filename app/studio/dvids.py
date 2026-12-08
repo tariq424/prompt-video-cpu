@@ -173,13 +173,14 @@ def fetch(cfg, url, out_dir, log=print, job=None):
     if not got:
         return None, d
     if job: record(job, d)
-    log(f"  DVIDS {d['id']}: {'preview' if d.get('preview_only') else 'full size'} saved - {d['credit'][:140]}")
+    log(f"  DVIDS {d['id']}: {'already saved' if have else 'preview' if d.get('preview_only') else 'full size'} - {d['credit'][:140]}")
     return got, d
 
 
 def record(job, d):
     """<job>/dvids_credits.json += this item (the description's credits + disclaimer read it)."""
     f = Path(job) / "dvids_credits.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
     try: rows = json.loads(f.read_text(encoding="utf-8"))
     except (OSError, ValueError): rows = []
     if not any(r.get("id") == d["id"] for r in rows):

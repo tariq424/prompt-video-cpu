@@ -376,6 +376,8 @@ def build(job, plan, cfg, log, stop=lambda: False):
         if cfg.get("source_face_punch", True): cutting.face_punches(data, pub, log)
     from .render_media import sanitize_timeline
     sanitize_timeline(data, pub, log, stop)
+    if cfg.get("open_fill_on", True):   # owner 2026-12-08: round 2 - public-domain / CC media spliced in between the shots
+        from . import open_fill; open_fill.fill(cfg, job, data, pub, "explainer", log)
     try:   # owner 2026-12-05: every beat checked against the catalog of bugs already fixed (beat_smoke.CATALOG)
         from . import beat_smoke; beat_smoke.guard(data, pub, log)
     except Exception as e: log(f"  smoke guard skipped ({str(e)[:120]})")

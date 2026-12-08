@@ -216,6 +216,8 @@ DEFAULTS = {
     "legal_clip_max": 4.0,           # seconds per third-party evidence clip
     "legal_third_party_share": 0.15, # most of a video's runtime third-party clips may fill (the rest PD / CC / stock / own)
     "gphotos_backup": False,       # owner 2026-12-07: "please don't back up to google photos ever" (cloud_backup.py; was on since 2026-11-09)
+    "open_fill_on": True,          # owner 2026-12-08: round 2 - after the walk, one ask (the owner's Gemini sentence) per video; licence-checked PD / CC media spliced IN BETWEEN the shots (open_fill.py)
+    "open_fill_max": 16,           # scenes asked about per video (two per beat at most)
     "open_sources_on": True,       # owner 2026-12-07: the plan asks Gemini (else DeepSeek web search) for PD / CC media per beat; licence checked at the source; the rungs use them first (open_sources.py)
     "open_sources_per_day": 10,    # Gemini asks a day (one per video)
     "open_sources_max_asks": 24,   # targeted asks per video

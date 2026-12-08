@@ -1,0 +1,237 @@
+"""Round 2: the dynamic open-media gap fill (owner 2026-12-08).
+
+"I tested this by asking Gemini: 'Find an image or video for this scene which is open source from public license free media,
+like NOAA or other websites or YouTube Creative License.' ... Round 2 (The Dynamic Gap Fill): after the first round, do a
+second pass. Use a search prompt exactly like the Gemini one above ... Do not hardcode specific sites ... Line these extra
+assets up to be spliced in between the already created assets. If they download successfully, add them in. If they fail, log
+the error and move on. No harm, no foul."
+
+After the walk has filled every beat (round 1: plan, prompts, Flow batch, rungs) and before the timeline is rendered:
+  1. scenes   the longest still / generated shots of the video (>= MIN_SPAN s; at most open_fill_max, two per beat), each with
+              the words spoken over it
+  2. ask      ONE Gemini message (open_sources.gemini; DeepSeek web search if Gemini can't) carrying the owner's own
+              sentence for every scene - no site list
+  3. verify   every link goes through open_sources.resolve: the licence is read on the source's own page (Commons, NASA,
+              LoC, Internet Archive, US federal hosts, DVIDS's own PUBLIC DOMAIN mark, YouTube's CC-BY field); a picture must
+              share a real word with its scene (open_sources.matches)
+  4. download photos >= 900 px wide; videos as the raw file (YouTube CC: its first 30 s via yt-dlp), FFmpeg -> H.264, no
+              sound, <= 1080p; DVIDS through dvids.fetch (signed-in profile, else its preview). Never played in a browser.
+  5. splice   the asset goes IN BETWEEN the existing shots: the chosen shot is split at its middle, the new asset plays for
+              up to INSERT_MAX s, then the original picture comes back ("cut" sub-shots of the same slot, so the editor's
+              slots do not change). Credits: an on-screen side credit, <job>/open_fill_credits.json for the description.
+Every failure is one log line and the scene keeps what round 1 gave it. Cached in <build|short>/open_fill.json, so a
+re-render or a splice never asks again. Settings: open_fill_on (true), open_fill_max (16).
+"""
+import json
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ASK = ("Find an image or video for this scene which is open source from public license free media, like NOAA or other "
+       "websites or YouTube Creative License.")
+MIN_SPAN = 6.0      # only shots this long are split (the new asset and the original both keep >= 3 s)
+INSERT_MAX = 5.0    # seconds the new asset plays before the original shot returns
+LICENCES = ("pd", "cc0", "by", "by-sa")
+
+
+def _scene_words(b, a, e):
+    return " ".join(str(w[0]) for w in b.get("words") or [] if a - 0.3 <= float(w[1]) <= e + 0.3).strip()
+
+
+def _eligible(bg):
+    from .legal_gate import third_party
+    tag = str(bg.get("tag") or "").upper()
+    return (bg.get("type") in ("image", "video") and bg.get("src") and not bg.get("user") and not third_party(bg)
+            and not bg.get("open_fill") and "CARD" not in tag and not bg.get("cut"))
+
+
+def scenes(data, n_max=16):
+    """-> [{beat, i, a, e, text}] the longest eligible shots (a shot = a bg plus the "cut" pieces that follow it)."""
+    out = []
+    for b in data.get("beats") or []:
+        if b.get("id") in ("end", "cold_open") or not b.get("words"): continue
+        bgs = b.get("bgs") or []
+        for i, bg in enumerate(bgs):
+            if not _eligible(bg): continue
+            j = i + 1
+            while j < len(bgs) and bgs[j].get("cut") and bgs[j].get("src") == bg.get("src"): j += 1
+            a = float(bg.get("from") or 0); e = float(bgs[j].get("from") or 0) if j < len(bgs) else float(b.get("dur") or 0)
+            text = _scene_words(b, a, e)
+            if e - a >= MIN_SPAN and len(text.split()) >= 6:
+                out.append({"beat": b["id"], "i": i, "a": a, "e": e, "text": text[:300]})
+    out.sort(key=lambda s: s["e"] - s["a"], reverse=True)
+    keep, per = [], {}
+    for s in out:
+        if per.get(s["beat"], 0) >= 2: continue
+        per[s["beat"]] = per.get(s["beat"], 0) + 1; keep.append(s)
+        if len(keep) >= n_max: break
+    return keep
+
+
+def _ff(*a, timeout=900):
+    from . import media
+    return media.ff(*a, timeout=timeout)
+
+
+def _video_ok(p):
+    try:
+        out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "format=duration",
+                              "-of", "csv=p=0", str(p)], capture_output=True, text=True, timeout=60).stdout.strip()
+        return float(out or 0)
+    except Exception:
+        return 0.0
+
+
+def download(cfg, x, d, log, job=None, tall=False):
+    """A verified item -> local file (H.264 MP4 or a JPG) or None. Never raises; every failure is logged."""
+    import hashlib, io
+    from . import open_sources as osrc
+    d.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha1(x["file"].encode()).hexdigest()[:16]
+    try:
+        if x.get("dvids"):
+            from . import dvids
+            got, _ = dvids.fetch(cfg, x["page"], d, log, job=job)
+            if got and got.suffix.lower() in (".mp4",) and _video_ok(got) > 1: return got
+            if got and got.suffix.lower() in (".jpg", ".jpeg", ".png"): return got
+            return None
+        if x["kind"] == "photo":
+            from PIL import Image
+            p = d / f"of_{key}.jpg"
+            if not p.is_file():
+                r = osrc._get(x["file"], timeout=90)
+                if not r: log(f"    download failed: {x['file'][:90]}"); return None
+                im = Image.open(io.BytesIO(r.content)).convert("RGB")
+                if im.width < 900: log(f"    too small ({im.width} px): {x['file'][:80]}"); return None
+                im.save(p, "JPEG", quality=92)
+            return p
+        raw, out = d / f"of_{key}_raw.mp4", d / f"of_{key}.mp4"
+        if out.is_file() and _video_ok(out) > 1: return out
+        if str(x.get("src", "")).startswith("YouTube"):
+            subprocess.run([sys.executable, "-m", "yt_dlp", "--quiet", "--no-warnings", "--no-playlist", "-f",
+                            "bv*[height<=1080][ext=mp4]/bv*[height<=1080]/b[height<=1080]", "--download-sections", "*0-30",
+                            "--remux-video", "mp4", "-o", str(raw), x["file"]], capture_output=True, timeout=600)
+        else:
+            import requests
+            with requests.get(x["file"], headers=osrc.UA, timeout=60, stream=True) as r:
+                if r.status_code != 200: log(f"    download failed (HTTP {r.status_code}): {x['file'][:90]}"); return None
+                n = 0
+                with open(raw, "wb") as f:
+                    for chunk in r.iter_content(1 << 20):
+                        n += len(chunk); f.write(chunk)
+                        if n > 400 << 20: break   # 400 MB is plenty for a few seconds
+        if not raw.is_file() or raw.stat().st_size < 10000: log(f"    video did not download: {x['file'][:90]}"); return None
+        scale = "scale=-2:'min(1920,ih)'" if tall else "scale='min(1920,iw)':-2"
+        _ff("-i", raw, "-t", 30, "-an", "-c:v", "libx264", "-preset", "fast", "-crf", 18, "-pix_fmt", "yuv420p", "-vf", scale,
+            "-movflags", "+faststart", out)
+        raw.unlink(missing_ok=True)
+        return out if _video_ok(out) > 1 else None
+    except Exception as e:
+        log(f"    {x.get('src', '?')} item failed: {type(e).__name__}: {str(e)[:120]}")
+        return None
+
+
+def _credit(x):
+    return x.get("credit") or (f"\"{x.get('title', '')[:80]}\" by {x.get('author', 'unknown')}, {x.get('license_name', '')}, "
+                               f"via {x.get('src', '')} - {x.get('page', '')}")
+
+
+def _record_credit(job, x):
+    f = Path(job) / "open_fill_credits.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    try: rows = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError): rows = []
+    c = _credit(x)
+    if c not in rows:
+        rows.append(c); f.write_text(json.dumps(rows, indent=1, ensure_ascii=False), encoding="utf-8")
+
+
+def description_block(job):
+    try: rows = json.loads((Path(job) / "open_fill_credits.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError): return ""
+    return ("Public-domain / Creative-Commons media:\n" + "\n".join(rows)) if rows else ""
+
+
+def splice_in(b, i, a, e, bg_new):
+    """Put bg_new in the middle of the shot that starts at bgs[i] ([a, e)): it plays for <= INSERT_MAX s, then the shot that
+    was running there comes back. All pieces are "cut" sub-shots of the slot, so slot numbering does not move."""
+    bgs = b["bgs"]
+    mid = round(a + (e - a) / 2 - min(INSERT_MAX, (e - a) / 2) / 2, 3)
+    end = round(min(e - 1.5, mid + INSERT_MAX), 3)
+    # the piece of the shot running at `end` (the original, or one of its cut pieces)
+    run = max((k for k in range(i, len(bgs)) if float(bgs[k].get("from") or 0) <= end and (k == i or bgs[k].get("cut"))), default=i)
+    back = dict(bgs[run], **{"from": end, "cut": True}); back.pop("cam", None)
+    nb = dict(bg_new, **{"from": mid, "cut": True})
+    if "slot" in bgs[i]: nb["slot"] = back["slot"] = bgs[i]["slot"]
+    # drop the cut pieces that start inside [mid, end): they are covered by the new asset
+    keep = [x for k, x in enumerate(bgs) if not (k > i and x.get("cut") and mid <= float(x.get("from") or 0) < end)]
+    pos = next((k for k, x in enumerate(keep) if float(x.get("from") or 0) > mid), len(keep))
+    keep[pos:pos] = [nb] + ([back] if end < e - 0.5 else [])
+    b["bgs"] = keep
+    return nb
+
+
+def fill(cfg, job, data, pub, kind="explainer", log=print, gemini=None, resolve=None):
+    """Round 2 on a filled timeline (in place). -> number of assets spliced in. Never raises."""
+    try:
+        return _fill(cfg, Path(job), data, Path(pub), kind, log, gemini, resolve)
+    except Exception as e:
+        log(f"  round 2 (open media): skipped - {type(e).__name__}: {str(e)[:160]}"); return 0
+
+
+def _fill(cfg, job, data, pub, kind, log, gemini, resolve):
+    from . import open_sources as osrc
+    if not cfg.get("open_fill_on", True): return 0
+    tall = kind == "short" or float(data.get("h") or 0) > float(data.get("w") or 1)
+    cache_f = pub.parent / "open_fill.json"
+    try: cache = json.loads(cache_f.read_text(encoding="utf-8"))
+    except (OSError, ValueError): cache = None
+    sc = scenes(data, int(cfg.get("open_fill_max", 16) or 16))
+    if not sc and cache is None: return 0
+    t0 = time.time()
+    if cache is None:   # ask once per video, then keep the answer
+        items = [{"ask": f"{ASK} Scene: {s['text']}", "generic": "", "beat": s["beat"]} for s in sc]
+        log(f"Round 2 (open media): asking for {len(items)} scene(s) in one message")
+        links = (gemini or osrc.gemini)(cfg, items, log)
+        if not links:
+            links = osrc.deepseek(cfg, items, log) if gemini is None else {}
+        res = resolve or osrc.resolve
+        cache = {}
+        for n, s in enumerate(sc):
+            key = f"{s['beat']}@{s['a']:.2f}"; got = None; why = "no links for this scene"
+            for u in (links.get(n) or [])[:5]:
+                try: cands = res(u)
+                except Exception as e_: cands = []; why = f"{u[:80]}: {type(e_).__name__}"
+                cands = [x for x in cands if x.get("license") in LICENCES and osrc.matches(x, {"ask": s["text"]})]
+                if not cands: why = f"no licence-checked, matching media at {u[:90]}"; continue
+                for x in cands[:3]:
+                    f = download(cfg, x, pub / "media" / "of", log, job=job, tall=tall)
+                    if f: got = dict(x, local=str(f)); break
+                    why = f"download failed for {x.get('file', '')[:90]}"
+                if got: break
+            cache[key] = {"item": got} if got else {"error": why}
+            if not got: log(f"  round 2 {s['beat']} ({s['a']:.0f}-{s['e']:.0f} s): {why} - keeps its round-1 shot")
+        cache_f.parent.mkdir(parents=True, exist_ok=True)
+        cache_f.write_text(json.dumps(cache, indent=1, ensure_ascii=False), encoding="utf-8")
+    n = 0
+    beats = {b["id"]: b for b in data.get("beats") or []}
+    for s in sorted(sc, key=lambda s: (s["beat"], -s["a"])):   # later shots first: earlier indexes stay valid
+        rec = cache.get(f"{s['beat']}@{s['a']:.2f}") or {}
+        x = rec.get("item")
+        if not x or not Path(x.get("local", "")).is_file(): continue
+        f = Path(x["local"])
+        try: rel = f.relative_to(pub).as_posix()
+        except ValueError: continue
+        is_vid = f.suffix.lower() == ".mp4"
+        bg = {"type": "video" if is_vid else "image", "src": rel, "open_fill": True,
+              "tag": f"ARCHIVE · {x.get('src', 'open media')} · {x.get('license_name') or 'public domain'}"[:80],
+              "side_credit": f"{x.get('author', '')[:40]} · {x.get('src', '')} · {x.get('license_name', '')}".strip(" ·")}
+        if is_vid: bg["rate"] = 1.0
+        splice_in(beats[s["beat"]], s["i"], s["a"], s["e"], bg)
+        _record_credit(job, x); n += 1
+    if n or sc:
+        log(f"  round 2 (open media): {n} public-domain / CC asset(s) spliced in between the shots"
+            f" ({len(sc) - n} scene(s) kept their round-1 shot) in {time.time() - t0:.0f}s")
+    return n
