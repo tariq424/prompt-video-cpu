@@ -53,35 +53,33 @@ def _text(t):
     return re.sub(r"(\s*\|\s*)+", " | ", re.sub(r"\s+", " ", html.unescape(t)))
 
 
+NOT_PD = re.compile(r"©|\(c\)\s*\d{4}|copyright|all rights reserved|used with permission|not public domain|restricted (?:use|release)", re.I)
+
+
 def page(url, timeout=30):
-    """-> {id, kind, title, pd, photographer, courtesy, unit, preview, video, w, h, credit, page} or None (no page)."""
+    """-> {id, kind, title, pd, photographer, courtesy, unit, preview, video, w, h, credit, page} or None.
+    owner 2026-12-08 ("for dvids use the API"): everything comes from the official API record - the website (behind
+    CloudFront's bot blocker) is never opened. DVIDS media is public domain unless its record says otherwise, so an item whose
+    description or credit mentions a copyright, "all rights reserved" or "used with permission" is not used."""
     m = URL_RE.search(url or "")
     if not m: return None
     kind, vid = m.group(1).lower(), m.group(2)
-    try:
-        r = requests.get(url, headers=BROWSER_UA, timeout=timeout)
-    except requests.RequestException:
-        return None
-    if r.status_code != 200: return None
-    t = r.text; txt = _text(t)
-    meta = lambda p: html.unescape((re.search(rf"<meta[^>]+(?:property|name)=[\"']{p}[\"'][^>]+content=[\"']([^\"']*)", t, re.I) or [None, ""])[1])
-    title = meta("og:title") or html.unescape((re.search(r"<title[^>]*>(.*?)</title>", t, re.I | re.S) or [None, ""])[1]).strip()
-    title = re.sub(r"^DVIDS\s*-\s*(Images|Video)\s*-\s*", "", title).strip()
-    by = re.search(r"(?:Photo|Video)\s+by\s*:?\s*\|?\s*([A-Z][^|]{2,80}?)\s*\|", txt)
-    courtesy = re.search(r"\((?:Photo|Video|Image)\s+courtesy\s+of\s+([^)]{2,80})\)", txt, re.I) \
-        or re.search(r"courtesy\s+(?:photo|video)\s+(?:by|of|from)\s+([^.|]{2,80})", txt, re.I)
-    unit = re.search(r"href=[\"']/unit/[^\"']+[\"'][^>]*>\s*([^<]{2,120})</a>", t, re.I)
-    res = re.search(r"Resolution:\s*\|\s*(\d+)x(\d+)", txt)
-    d = {"id": vid, "kind": "video" if kind == "video" else "photo", "title": title[:160], "page": url,
-         "pd": "PUBLIC DOMAIN" in txt.upper(),
-         "photographer": by.group(1).strip() if by else "", "courtesy": courtesy.group(1).strip() if courtesy else "",
-         "courtesy_photo": "Courtesy Photo" in txt or "Courtesy Video" in txt,
-         "unit": html.unescape(unit.group(1)).strip() if unit and unit.group(1).strip().lower() != "units" else "",
-         "preview": meta("og:image"), "video": meta("og:video") or meta("og:video:url"),
-         "w": int(res.group(1)) if res else 0, "h": int(res.group(2)) if res else 0}
-    if not d["unit"]:   # the first real unit link (the site menu's "Units" link is not one)
-        for u in re.findall(r"href=[\"']/unit/([^\"'/]+)[\"'][^>]*>\s*([^<]{2,120})</a>", t, re.I):
-            if u[1].strip().lower() != "units": d["unit"] = html.unescape(u[1]).strip(); break
+    d = {"id": vid, "kind": "video" if kind == "video" else "photo", "page": url}
+    rec = api_asset(d, timeout)
+    if not rec: return None
+    desc = re.sub(r"\s+", " ", str(rec.get("description") or ""))
+    cr = rec.get("credit")
+    names = ", ".join(" ".join(str(c.get(k) or "") for k in ("rank", "name")).strip() for c in cr if isinstance(c, dict)) if isinstance(cr, list) else ""
+    court = re.search(r"\((?:Photo|Video|Image)\s+courtesy\s+of\s+([^)]{2,80})\)", desc, re.I)         or re.search(r"courtesy\s+(?:photo|video)\s+(?:by|of|from)\s+([^.|)]{2,80})", desc, re.I)
+    dim = rec.get("dimensions") or {}
+    files = [f for f in rec.get("files") or [] if str(f.get("type", "")).endswith("mp4") and f.get("src")]
+    d.update({"title": str(rec.get("title") or "")[:160], "page": rec.get("url") or url, "api": rec,
+              "pd": not NOT_PD.search(desc + " " + (cr if isinstance(cr, str) else names)),
+              "photographer": names[:80], "courtesy": court.group(1).strip() if court else "",
+              "courtesy_photo": str(cr).strip().lower() == "courtesy",
+              "unit": str(rec.get("unit_name") or ""),
+              "preview": rec.get("thumbnail") or rec.get("image") or "", "video": files[0]["src"] if files else "",
+              "w": int(dim.get("width") or 0), "h": int(dim.get("height") or 0)})
     d["credit"] = credit(d)
     return d
 
@@ -134,7 +132,7 @@ def _api_file(rec, kind, tall=False):
 
 def _api_fetch(d, out, log):
     """-> Path of the full-size file through the API, or None."""
-    rec = api_asset(d)
+    rec = d.get("api") or api_asset(d)
     if not rec:
         log(f"  DVIDS {d['id']}: {'no API key (DVIDS_API_KEY in .env)' if not _api_key() else 'API lookup failed'}"); return None
     if not d.get("unit") and rec.get("unit_name"): d["unit"] = rec["unit_name"]
@@ -210,13 +208,13 @@ def fetch(cfg, url, out_dir, log=print, job=None):
     """A DVIDS page -> (local file, info) or (None, info/None). Failures are logged and return None: the caller moves on."""
     d = page(url)
     if not d:
-        log(f"  DVIDS: page did not load ({url})"); return None, None
+        log(f"  DVIDS: no API record ({'no DVIDS_API_KEY in .env' if not _api_key() else url})"); return None, None
     if not d["pd"]:
-        log(f"  DVIDS {d['id']}: not marked public domain on its own page - not used"); return None, d
+        log(f"  DVIDS {d['id']}: its API record notes a copyright / permission - not used"); return None, d
     out_dir = Path(out_dir); out_dir.mkdir(parents=True, exist_ok=True)
     stem = out_dir / f"dvids_{d['id']}"
     have = next((p for p in out_dir.glob(f"dvids_{d['id']}.*") if p.stat().st_size > 10000), None)
-    got = have or _api_fetch(d, stem, log) or (_signed_in_fetch(cfg, d, stem.with_suffix(".bin"), log) if cfg.get("dvids_browser") else None)
+    got = have or _api_fetch(d, stem, log)   # owner 2026-12-08: the API only - never a browser on dvidshub.net
     if not got:   # the public preview: the 1000 px still, or the page's own video file
         src = d["video"] if d["kind"] == "video" and d["video"] else d["preview"]
         try:

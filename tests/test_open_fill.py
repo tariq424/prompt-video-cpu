@@ -48,3 +48,17 @@ def test_round_two_splices_in_between_and_logs_failures(tmp_path, monkeypatch):
 def test_round_two_off_and_never_raises(tmp_path):
     assert of.fill({"open_fill_on": False}, tmp_path, _tl(), tmp_path, "explainer", print) == 0
     assert of.fill({}, tmp_path, None, tmp_path, "explainer", print) == 0
+
+
+def test_dvids_page_comes_from_the_api_only(monkeypatch):
+    """Owner 2026-12-08 ("for dvids use the API"): no request to dvidshub.net; a copyright note in the record = not used."""
+    import requests
+    from studio import dvids
+    monkeypatch.setattr(requests, "get", lambda *a, **k: (_ for _ in ()).throw(AssertionError("website fetched")))
+    rec = {"title": "Launch", "url": "https://www.dvidshub.net/image/1/x", "unit_name": "SLD 45", "credit": [{"rank": "SrA", "name": "A B"}],
+           "image": "https://x/1.jpg", "dimensions": {"width": "3000", "height": "2000"}, "description": "A launch."}
+    monkeypatch.setattr(dvids, "api_asset", lambda d, timeout=30: rec)
+    d = dvids.page("https://www.dvidshub.net/image/1/x")
+    assert d["pd"] and d["w"] == 3000 and "Photo by SrA A B, SLD 45" in d["credit"]
+    rec["description"] = "A launch. (c) 2025 Acme, used with permission."
+    assert dvids.page("https://www.dvidshub.net/image/1/x")["pd"] is False
