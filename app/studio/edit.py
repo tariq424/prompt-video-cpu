@@ -1406,18 +1406,31 @@ def apply_many(job, edits, cfg, log, label="batch"):
         try: man = json.loads(man_p.read_text(encoding="utf-8"))
         except Exception: man = {}
         ph = hashlib.sha1(json.dumps(props, sort_keys=True, default=str).encode()).hexdigest()
-        for n, (bid, (a, e)) in enumerate(sorted(got.items(), key=lambda x: x[1][0])):
+        # owner 2026-12-08 ("3 hours is too much"): one Remotion process left the PC idle (CPU ~25 %, GPU ~4 %, 3.2 frames/s),
+        # so slots render batch_parallel at a time, each with fewer workers and a smaller frame cache so RAM stays safe
+        par = max(1, int(cfg.get("batch_parallel", 2)))
+        rcfg = dict(cfg, short_concurrency=cfg.get("batch_workers_each", 3), render_frame_cache_gb=cfg.get("batch_cache_gb_each", 1)) if par > 1 else cfg
+        lock, done = threading.Lock(), {}
+
+        def one(n, bid, a, e):
             raw, seg = ed / f"segraw_{n}.mp4", ed / f"segnew_{n}.mp4"
             tr = time.time(); key = f"{ph}:{bid}:{a}:{e}"
             if man.get(seg.name) == key and seg.exists() and _nframes(seg) == e - a:
-                ranges.append((a, e, seg, hd / f"old_{n}.mp4")); log(f"  {bid}: reused the {e - a} frames already rendered"); continue
-            _render(job, "Teaser", props, raw, cfg, log, frames=(a, e - 1), scale=1.0, audio=False)
+                log(f"  {bid}: reused the {e - a} frames already rendered"); return n, (a, e, seg, hd / f"old_{n}.mp4")
+            _render(job, "Teaser", props, raw, rcfg, log, frames=(a, e - 1), scale=1.0, audio=False)
             media.ff("-i", raw, "-an", *ENC_S, "-frames:v", e - a, "-force_key_frames", "0", "-forced-idr", 1, seg)
             raw.unlink(missing_ok=True)
             if _nframes(seg) != e - a: raise RuntimeError(f"rendered {_nframes(seg)} frames for {bid}, expected {e - a}")
-            ranges.append((a, e, seg, hd / f"old_{n}.mp4"))
-            man[seg.name] = key; man_p.write_text(json.dumps(man), encoding="utf-8")
+            with lock:
+                man[seg.name] = key; man_p.write_text(json.dumps(man), encoding="utf-8")
             log(f"  {bid}: rendered {e - a} frames in {time.time() - tr:.0f}s")
+            return n, (a, e, seg, hd / f"old_{n}.mp4")
+
+        jobs_ = [(n, bid, a, e) for n, (bid, (a, e)) in enumerate(sorted(got.items(), key=lambda x: x[1][0]))]
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=par) as pool:
+            for n, r in pool.map(lambda j_: one(*j_), jobs_): done[n] = r
+        ranges += [done[n] for n in sorted(done)]
         ranges = _trim_overlaps(ranges, ed, log)
         _splice_many(job, k, outp, ranges, log)
     except Exception:
