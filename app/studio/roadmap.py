@@ -62,14 +62,16 @@ def chain(vo, src=None, ent=None, person=False, has_source=False):
             names = dyn + evid + bible + ["flow_batch", "archive", "grok"]
         else:
             names = evid + bible + ["flow_batch", "archive", "grok"] + plan_b
-        return [n for n in _uniq(names + shared_tail(vo, names)) if n != "snapshot"]
+        from .rung_walk import static_first
+        return [n for n in static_first(_uniq(names + shared_tail(vo, names)), vo) if n != "snapshot"]
     if src:
         names = ["source"] + bible + dyn + ["flow_batch", "grok"] + plan_b
     elif dyn:
         names = dyn + (["source"] if person else []) + bible + ["flow_batch", "grok"] + src_b
     else:
         names = (["source"] if person else []) + bible + ["flow_batch", "grok"] + src_b + plan_b
-    return _uniq(names + shared_tail(vo, names))
+    from .rung_walk import static_first
+    return static_first(_uniq(names + shared_tail(vo, names)), vo)
 
 
 def legal_head(walk):

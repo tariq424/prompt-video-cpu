@@ -358,6 +358,7 @@ def short_fallback(job, plan, cfg, wg, log, stop, dbg=None):
             for s_ in spoken:
                 b = s_["id"]; gw = sd / "director" / b / "grok"
                 if "grok" not in rung_walk.walk_names(s_["vo"]) or (s_.get("director") or {}).get("source_allowed"): continue
+                if not rung_walk.motion_needed(s_["vo"]): continue   # owner 2026-12-07: static AI image first; Grok only for movement
                 if any(media.ok(sd / "stock" / "clips" / f"{c['id']}.mp4", 0.3) for c in picks.get(b, [])): continue
                 if grok_rung.premade(gw) or b in flow_pics: continue
                 ent = asset_bible.match(bible, s_["vo"]) if bible else None
@@ -830,6 +831,8 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
         for visual, vo, _a, rest, _c in pending:
             if visual["id"] in flow_pics or "grok" not in rest or visual["id"] not in shots:
                 continue   # Flow covered it, its plan has no Grok, or its line names a real person (no AI picture of them)
+            if "ai_image" in rest and rest.index("ai_image") < rest.index("grok"):
+                continue   # owner 2026-12-07: no movement needed - the fast static AI image comes first, Grok only if it fails
             ent = asset_bible.match(bible, vo)
             g_items.append({"id": visual["id"], "prompt": shots[visual["id"]], "section": sec_of.get(visual["id"]),
                             "work": job / "build" / "director" / visual["id"] / "grok",

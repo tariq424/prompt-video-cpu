@@ -30,6 +30,27 @@ def fmt(slot_id, name, status, why):
     return f"  {slot_id}: {name}: {status}: {why}"
 
 
+def motion_needed(text):
+    """owner 2026-12-07 ("Grok should only be used if a moving clip is absolutely necessary"): the line calls for movement -
+    a physical action, figures that build, a physics trigger (the same tests that put .js / Rapier first)."""
+    if not text: return False
+    try:
+        from . import atlas_beats, physics_react
+        return bool(atlas_beats.kind(text) or atlas_beats.action(text) or physics_react.triggered(text))
+    except Exception:
+        return False
+
+
+def static_first(names, text):
+    """A beat that needs no movement takes the fast static AI image (Cloudflare FLUX first, ~9 s) before Grok (~75 s a
+    still, longer for a clip): Grok only where a moving clip is needed (owner 2026-12-07, India explainer: 19 Grok stills
+    in 23.7 min)."""
+    names = list(names)
+    if "grok" in names and "ai_image" in names and names.index("ai_image") > names.index("grok") and not motion_needed(text):
+        names.remove("ai_image"); names.insert(names.index("grok"), "ai_image")
+    return names
+
+
 def walk_names(text=None):
     """Shared rungs, with illustration logged once, immediately before the card.
     Owner 2026-11-30: a beat about figures (statistics, a ranking, a table, a series) is rendered out of band: the Blender
@@ -58,6 +79,7 @@ def walk_names(text=None):
             names.remove("blender")   # never a fall-through for a beat that doesn't ask for it: a static picture instead
     from .rungs import physics_after_stage
     names = physics_after_stage(names)
+    if text: names = static_first(names, text)
     try:   # owner 2026-12-07: rungs the idle postmortem found failing most of the time move down to just above the floor
         from . import postmortem
         names = postmortem.apply(names)
