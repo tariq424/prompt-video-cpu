@@ -334,6 +334,14 @@ def short_fallback(job, plan, cfg, wg, log, stop, dbg=None):
     flow_pics = {}
     fscenes = [{"id": s_["id"], "prompt": s_["template_prompt"], "narration": s_["vo"]} for s_ in spoken
                if s_.get("template_prompt") and not (s_.get("director") or {}).get("source_allowed")]
+    if cfg.get("legal_sources", True):
+        # owner 2026-12-07 (India Short beat 2): the legal gate keeps only legal_clip_max s of a source shot, and the rest of
+        # the beat became a text card. A source beat longer than that gets its Flow picture too (after the others), so the
+        # gate has the beat's own picture for the rest; the card stays the very last resort.
+        lim = float(cfg.get("legal_clip_max") or 4.0) + 1.5
+        fscenes += [{"id": s_["id"], "prompt": s_["template_prompt"], "narration": s_["vo"]} for s_ in spoken
+                    if s_.get("template_prompt") and (s_.get("director") or {}).get("source_allowed")
+                    and len(s_["vo"].split()) / 2.5 > lim]
     if fscenes:
         try:
             from . import flow_batch

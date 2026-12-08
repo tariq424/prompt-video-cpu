@@ -1,0 +1,46 @@
+"""India Short 2026-12-07, beat 2: the legal gate cut the source shot to 4 s and filled the other 12 s with text cards - the
+Short had no explainer, so the fill pool was empty. The card is the absolute last resort (owner)."""
+import json, sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
+from studio import legal_gate as lg, short_variety as sv, lookalike, source_visuals
+
+
+def _job(tmp_path, monkeypatch, flow=True):
+    job = tmp_path / "job"; pub = job / "short" / "public"; (pub / "media" / "fb").mkdir(parents=True)
+    (pub / "media" / "fb" / "src.mp4").write_bytes(b"0" * 100)
+    if flow:
+        d = job / "build" / "flow_batch_short"; d.mkdir(parents=True)
+        (d / "b1.jpg").write_bytes(b"jpg")
+        (d / "batch.json").write_text(json.dumps({"beats": [{"id": "b1", "prompt": "a naval base at dusk", "narration": "naval war plans"}]}), encoding="utf-8")
+    monkeypatch.setattr(sv, "_has_face", lambda p: False)
+    monkeypatch.setattr(sv, "_pool", lambda job, pub: [])          # no explainer in this job
+    monkeypatch.setattr(lookalike, "flagged", lambda job: set())
+    monkeypatch.setattr(source_visuals, "own", lambda job: False)
+    words = [[w, 1.0 + i] for i, w in enumerate("three insiders handed over missile data naval war plans to a stranger".split())]
+    data = {"beats": [{"id": "b1", "dur": 16.0, "words": words,
+                       "bgs": [{"type": "video", "src": "media/fb/src.mp4", "tag": "SOURCE · KAY Rated", "rung": "source", "from": 0.0}]}]}
+    return job, pub, data
+
+
+def test_gap_after_source_gets_the_beats_flow_picture_not_a_card(tmp_path, monkeypatch):
+    job, pub, data = _job(tmp_path, monkeypatch)
+    lg.enforce(data, pub, job, {"legal_sources": True, "legal_third_party_share": 0.5}, lambda m: None)
+    fills = [bg for bg in data["beats"][0]["bgs"] if bg.get("legal_fill")]
+    assert fills and all(bg["type"] != "graphic" for bg in fills)
+    assert all("flow_batch_short_b1.jpg" in bg["src"] for bg in fills)
+    assert (pub / fills[0]["src"]).is_file()
+
+
+def test_card_only_when_the_job_has_no_picture_at_all(tmp_path, monkeypatch):
+    job, pub, data = _job(tmp_path, monkeypatch, flow=False)
+    lg.enforce(data, pub, job, {"legal_sources": True, "legal_third_party_share": 0.5}, lambda m: None)
+    fills = [bg for bg in data["beats"][0]["bgs"] if bg.get("legal_fill")]
+    assert fills and all(bg["type"] == "graphic" for bg in fills)
+
+
+def test_short_flow_batch_includes_long_source_beats_under_legal_rule():
+    src = (Path(__file__).resolve().parents[1] / "app" / "studio" / "director.py").read_text(encoding="utf-8")
+    i = src.index('sub="flow_batch_short"')
+    block = src[src.rindex("fscenes = [", 0, i):i]
+    assert 'cfg.get("legal_sources", True)' in block and 'source_allowed")\n' in block.replace("\r", "")

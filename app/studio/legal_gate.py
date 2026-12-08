@@ -42,14 +42,52 @@ def _headline(b, a, e):
     return {"type": "graphic", "g": {"kind": "headline", "text": text, "kicker": "", "sub": ""}, "tag": "GENERATED · CARD"}
 
 
+def _extra_pool(data, job, pub):
+    """2026-12-07 (India Short, owner: "the Card must be the absolute last resort"): the explainer-only pool left a Short
+    with nothing, so every gap became a card. Also offered: this job's Google Flow pictures (each tied to its beat) and the
+    render's own non-source pictures - never a source shot, a card, a person's face or a Flow drawing of a real person."""
+    from . import short_variety as sv, lookalike
+    out, job, pub = [], Path(job), Path(pub)
+    try: drawn = lookalike.flagged(job)
+    except Exception: drawn = set()
+    for sub in ("flow_batch_short", "flow_batch"):
+        d = job / "build" / sub
+        try: told = {x["id"]: x for x in json.loads((d / "batch.json").read_text(encoding="utf-8")).get("beats") or []}
+        except (OSError, ValueError, AttributeError): told = {}
+        for f in sorted(d.glob("*.jpg")) if d.is_dir() else []:
+            if f.stem not in told or f.stem in drawn or sv._has_face(f): continue
+            t = told[f.stem]
+            out.append({"src": f.name, "root": d, "type": "image", "tag": "GENERATED · FLOW", "kind": sub, "beat": f.stem,
+                        "words": {sv._stem(w) for w in sv._words(f"{t.get('narration') or ''} {t.get('prompt') or ''}".split())}})
+    for b in data.get("beats") or []:
+        bgs = b.get("bgs") or []
+        for i, bg in enumerate(bgs):
+            if bg.get("type") not in ("image", "video") or third_party(bg) or bg.get("legal_fill") or bg.get("user") or not bg.get("src"):
+                continue
+            if sv.CARD.search(Path(bg["src"]).name) or "CARD" in str(bg.get("tag") or "").upper() or not (pub / bg["src"]).is_file():
+                continue
+            a = float(bg.get("from") or 0)
+            e = float(bgs[i + 1].get("from") or 0) if i + 1 < len(bgs) else float(b.get("dur") or 0)
+            out.append({"src": bg["src"], "root": pub, "type": bg["type"], "tag": bg.get("tag") or "GENERATED", "kind": "own",
+                        "beat": b.get("id"), "start": bg.get("start"),
+                        "words": {sv._stem(w) for w in sv._words([w[0] for w in _said(b, a, e)])}})
+    return out
+
+
 def _fill(b, a, n, pool, used, pub, probe):
-    """A picture from the pool for [a, a+n) of beat b (best word match, unused first), else a headline card."""
+    """A picture from the pool for [a, a+n) of beat b, else (only with nothing at all to show) a headline card.
+    Order: this beat's own unused picture (its Flow picture first) -> an unused picture matching what is said -> a matching
+    one again -> any unused picture -> any picture. A card is the absolute last resort (owner 2026-12-07)."""
     from . import short_variety as sv
     said = {sv._stem(w) for w in sv._words([w[0] for w in _said(b, a, a + n)])}
+    fresh = lambda it: sv._dest(it, pub) not in used
+    def score(it): return (it.get("beat") == b.get("id"), it["type"] == "image", len(it["words"] & said), it["kind"] == "bible")
     fits = [it for it in pool if it["words"] & said]
-    fresh = [it for it in fits if sv._dest(it, pub) not in used]
-    def score(it): return (it["type"] == "image", len(it["words"] & said), it["kind"] == "bible")
-    best = max(fresh or fits, key=score) if (fresh or fits) else None
+    mine = [it for it in pool if it.get("beat") is not None and it.get("beat") == b.get("id")]
+    best = None
+    for group in ([it for it in mine if fresh(it)], [it for it in fits if fresh(it)], fits, [it for it in pool if fresh(it)], mine, pool):
+        if group:
+            best = max(group, key=score); break
     if best is None:
         cb = _headline(b, a, a + n)
     else:
@@ -102,6 +140,8 @@ def enforce(data, pub, job, cfg, log=print, done=None, probe=None):
                 from . import short_variety
                 try: pool = short_variety._pool(job, pub)
                 except Exception: pool = []
+                try: pool += _extra_pool(data, job, pub)
+                except Exception as x: log(f"  legal gate: own pictures not pooled ({str(x)[:100]})")
             rest = L - keep; k = max(1, math.ceil(rest / FILL_MAX)); step = rest / k
             for j in range(k):   # a new picture every few seconds, each fitting what is said in its own stretch
                 out.append(_fill(b, a + keep + j * step, step, pool, used, pub, probe))
@@ -110,6 +150,8 @@ def enforce(data, pub, job, cfg, log=print, done=None, probe=None):
         if changed:
             b["bgs"] = out
             done.append((b.get("id"), "legal-source", "; ".join(changed)))
+    cards = sum(1 for b in data.get("beats") or [] for bg in b.get("bgs") or [] if bg.get("legal_fill") and bg.get("type") == "graphic")
+    if cards: log(f"  legal gate: {cards} stretch(es) got a headline card - nothing else in this job to show there")
     if cut: log(f"  legal gate: {cut:.0f}s of another creator's footage replaced (clips <= {cap:g}s, "
                 f"<= {100 * float(cfg.get('legal_third_party_share') or 0.15):.0f}% of the runtime)")
     return cut
