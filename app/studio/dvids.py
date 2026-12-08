@@ -3,8 +3,10 @@ to launch a Chrome profile so I can log into DVIDS and close the window. You wil
 
   page(url)        the DVIDS page itself is the licence source: its own "PUBLIC DOMAIN" mark (else the item is dropped), the
                    title, the photographer ("Photo by ...") or "Courtesy Photo" with whom it is courtesy of, and the unit
-  fetch(cfg, ...)  the full-size file through the signed-in profile (<media_routes>/profiles/dvids, /download/image|video/<id>);
-                   no profile / not signed in / refused: the page's public preview (1000 px still; a video's own og:video).
+  fetch(cfg, ...)  the full-size file through the official DVIDS API (DVIDS_API_KEY in .env: /asset -> the original image, or
+                   the largest MP4 <= 1080p). The site's own /download link is behind CloudFront bot protection (403 for an
+                   automated browser), so the signed-in-profile route runs only with dvids_browser=true. No key / API down:
+                   the page's public preview (1000 px still; a video's own og:video).
                    Never played in a browser: the raw file is saved and FFmpeg makes it H.264 when it is not.
   credit + DISCLAIMER  every DVIDS item used is recorded in <job>/dvids_credits.json; youtube_main appends its credits and the
                    DoW disclaimer to the description.
@@ -94,6 +96,65 @@ def credit(d):
     return f"\"{d.get('title', '')[:100]}\" - {', '.join(who) or 'DVIDS'} - via DVIDS {d.get('page', '')} (public domain)"
 
 
+API = "https://api.dvidshub.net"
+
+
+def _api_key():
+    """The owner's DVIDS public key (project .env DVIDS_API_KEY); never logged."""
+    try:
+        from .footage import _keys
+        return _keys().get("DVIDS_API_KEY") or ""
+    except Exception:
+        return ""
+
+
+def api_asset(d, timeout=30):
+    """The official DVIDS API record of a page's asset -> dict or None (owner 2026-12-08: the site's download link sits
+    behind CloudFront bot protection; the API is the sanctioned way to the full-size file)."""
+    k = _api_key()
+    if not k: return None
+    try:
+        r = requests.get(f"{API}/asset", params={"id": f"{'video' if d['kind'] == 'video' else 'image'}:{d['id']}", "api_key": k},
+                         timeout=timeout)
+        return (r.json() or {}).get("results") if r.status_code == 200 else None
+    except (requests.RequestException, ValueError):
+        return None
+
+
+def _api_file(rec, kind, tall=False):
+    """The full-size image URL, or the largest MP4 no bigger than 1080p (else the smallest one)."""
+    if kind != "video":
+        return rec.get("image")
+    files = [f for f in rec.get("files") or [] if str(f.get("type", "")).endswith("mp4") and f.get("src")]
+    if not files: return None
+    ok = [f for f in files if int(f.get("height") or 0) <= (1920 if tall else 1080)]
+    return (max(ok, key=lambda f: int(f.get("height") or 0) * 10 ** 6 + int(f.get("size") or 0)) if ok
+            else min(files, key=lambda f: int(f.get("height") or 0)))["src"]
+
+
+def _api_fetch(d, out, log):
+    """-> Path of the full-size file through the API, or None."""
+    rec = api_asset(d)
+    if not rec:
+        log(f"  DVIDS {d['id']}: {'no API key (DVIDS_API_KEY in .env)' if not _api_key() else 'API lookup failed'}"); return None
+    if not d.get("unit") and rec.get("unit_name"): d["unit"] = rec["unit_name"]
+    cr = rec.get("credit")
+    if isinstance(cr, list) and cr and not d.get("photographer"):
+        d["photographer"] = ", ".join(" ".join(str(c.get(k) or "") for k in ("rank", "name")).strip() for c in cr if isinstance(c, dict))[:80]
+    d["credit"] = credit(d)
+    url = _api_file(rec, d["kind"])
+    if not url: log(f"  DVIDS {d['id']}: the API lists no file"); return None
+    tgt = out.with_suffix(".mp4" if d["kind"] == "video" else (Path(url.split("?")[0]).suffix.lower() or ".jpg"))
+    try:
+        with requests.get(url, headers=BROWSER_UA, timeout=120, stream=True) as r:
+            if r.status_code != 200: log(f"  DVIDS {d['id']}: file download HTTP {r.status_code}"); return None
+            with open(tgt, "wb") as f:
+                for chunk in r.iter_content(1 << 20): f.write(chunk)
+    except requests.RequestException as e:
+        log(f"  DVIDS {d['id']}: file download failed ({type(e).__name__})"); return None
+    return tgt if tgt.stat().st_size > 10000 else None
+
+
 def _signed_in_fetch(cfg, d, out, log, timeout=180):
     """The full-size file through the signed-in profile -> Path or None. Headless; the download, never a player."""
     prof = profile_dir(cfg)
@@ -137,8 +198,9 @@ def _h264(src, out):
                                 "-of", "csv=p=0", str(src)], capture_output=True, text=True, timeout=60).stdout.strip()
     except Exception:
         codec = ""
-    if codec.startswith("h264,yuv420p") and src.suffix.lower() == ".mp4":
-        return src
+    if codec.startswith("h264,yuv420p") and src.suffix.lower() == ".mp4":   # already H.264: only the sound comes off
+        media.ff("-i", src, "-an", "-c:v", "copy", "-movflags", "+faststart", out, timeout=600)
+        return out if out.is_file() and out.stat().st_size > 10000 else src
     media.ff("-i", src, "-an", "-c:v", "libx264", "-preset", "fast", "-crf", 18, "-pix_fmt", "yuv420p",
              "-vf", "scale='min(1920,iw)':-2", "-movflags", "+faststart", out, timeout=1800)
     return out if out.is_file() and out.stat().st_size > 10000 else None
@@ -154,7 +216,7 @@ def fetch(cfg, url, out_dir, log=print, job=None):
     out_dir = Path(out_dir); out_dir.mkdir(parents=True, exist_ok=True)
     stem = out_dir / f"dvids_{d['id']}"
     have = next((p for p in out_dir.glob(f"dvids_{d['id']}.*") if p.stat().st_size > 10000), None)
-    got = have or _signed_in_fetch(cfg, d, stem.with_suffix(".bin"), log)
+    got = have or _api_fetch(d, stem, log) or (_signed_in_fetch(cfg, d, stem.with_suffix(".bin"), log) if cfg.get("dvids_browser") else None)
     if not got:   # the public preview: the 1000 px still, or the page's own video file
         src = d["video"] if d["kind"] == "video" and d["video"] else d["preview"]
         try:
