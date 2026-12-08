@@ -376,6 +376,36 @@ def short_fallback(job, plan, cfg, wg, log, stop, dbg=None):
                "src_mp4": _src_video(job)}   # 2026-11-30: the Meta chain's snapshot (it read a missing none.mp4 and went off)
         ctx["render_unreal"] = lambda c: template_clip(c, "unreal")
         selected, attempts = {}, []
+        def _short_stock_now(name, section=section, bid=bid, vo=vo, selected=selected):
+            """This beat's stock (or, for "archive", only the planner's public-domain / CC clips), searched now that the walk
+            reached it - nothing was searched before the walk. Same per-job time budget and hit-rate stop as the explainer."""
+            from . import footage, open_sources
+            archive = name == "archive"
+            if archive and not open_sources.stock_candidates(job, bid):
+                return "skipped", "no planned archive clip for this beat", None
+            if not archive:
+                sb = _STOCK.setdefault(str(job), {"secs": 0.0, "tries": 0, "hits": 0})
+                cap = float(cfg.get("stock_budget_min", 8)) * 60
+                if sb["secs"] >= cap:
+                    return "skipped", f"stock time budget used ({cap / 60:.0f} min this job)", None
+                if sb["tries"] >= 6 and sb["hits"] < 0.2 * sb["tries"]:
+                    return "skipped", f"stock is finding little for this story ({sb['hits']} of {sb['tries']})", None
+                sb["tries"] += 1
+            t0 = time.time()
+            try:
+                need = max(1, min(3, int(float(timings[bid]["dur"]) / 6.0 + 0.999)))
+                slot = {"id": bid, "text": vo, "queries": [q for q in (section.get("queries") or []) if isinstance(q, str)][:3] or [vo[:80]],
+                        "subject": section.get("subject"), "avoid": section.get("avoid") or [], "archive_only": archive}
+                found = footage.fill(cfg, [slot], "portrait", {bid: need}, sd / "stock", log, stop, want_long_side=2560,
+                                     max_secs=10.0, state_file=sd / "stock" / f"ondemand_{name}_{bid}.json", fallback=True)
+            finally:
+                if not archive: _STOCK[str(job)]["secs"] += time.time() - t0
+            got = [c for c in found.get(bid, []) if media.ok(sd / "stock" / "clips" / f"{c['id']}.mp4", 0.3)]
+            if not got:
+                return "failed", f"no suitable {'archive' if archive else 'stock'} clip (searched on demand)", None
+            if not archive: _STOCK[str(job)]["hits"] += 1
+            selected["stock"] = got
+            return "fired", f"{len(got)} checked {'archive' if archive else 'stock'} clip(s), searched on demand", None
         def attempt(name):
             if name == "snapshot":   # the beat's backup, made before the walk
                 bk = roadmap.backup(rmb, bid)
@@ -410,6 +440,8 @@ def short_fallback(job, plan, cfg, wg, log, stop, dbg=None):
                 if valid:
                     selected["stock"] = valid
                     return "fired", f"{len(valid)} checked stock clips", None
+                if cfg.get("short_stock_on_demand", True):   # owner 2026-12-07 eve: searched only now, when the walk asks
+                    return _short_stock_now(name)
             if name == "blender" and cfg.get("blender_on", True):
                 clip, why = template_clip(ctx, name)
                 if clip and media.ok(clip):

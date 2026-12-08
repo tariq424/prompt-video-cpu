@@ -493,8 +493,14 @@ def do_stock(job, plan, cfg, log, stop):
     from . import clips
     if clips.enabled(cfg):
         own = clips.for_short(job, plan, cfg, log, stop)   # your footage first: covered beats aren't searched
+    # owner 2026-12-07 eve: no stock search before the rung walk - the India test spent 22 min searching 19 slots up front and
+    # used none of it (source, Flow and STAGE covered every beat). A spoken beat is searched only when its walk reaches the
+    # stock rung (director: on demand); only the end card's background is fetched here (it is not walked).
+    on_demand = cfg.get("short_stock_on_demand", True)
+    if on_demand: log("Stock footage: on demand - spoken beats are searched only if their rung walk reaches stock")
     for s in plan["sections"]:
         if s["id"] in own: continue
+        if on_demand and not s.get("cta"): continue
         if s.get("cta"):
             # neutral: no city or landmark (a London skyline closed a Cyprus story); the clip check rejects any recognisable place
             slots.append({"id": s["id"], "text": "calm, neutral background for the closing end card", "queries": ["night sky stars timelapse", "soft clouds sky timelapse", "abstract bokeh lights"], "cta": True})
