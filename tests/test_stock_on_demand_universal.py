@@ -19,3 +19,13 @@ def test_long_broll_upfront_search_is_guarded():
     assert 'cfg.get("stock_on_demand", True)' in branch
     # the guarded elif comes before the long_broll elif, so with the default the up-front search never runs
     assert branch.index("stock_on_demand") < branch.rindex('elif cfg.get("long_broll", True)')
+
+
+def test_own_footage_still_first():
+    """'This is my own video' is not affected: own clips are taken before (and instead of) any stock."""
+    p = (ROOT / "pipeline.py").read_text(encoding="utf-8")
+    b = p[p.index('elif st == "broll"'):p.index("footage.long_broll(")]
+    assert b.index('cfg.get("own_source")') < b.index("stock_on_demand")   # own video -> director walk, own clips first
+    s = (ROOT / "short.py").read_text(encoding="utf-8")
+    assert s.index("clips.for_short(") < s.index('on_demand = cfg.get("short_stock_on_demand"')
+    assert 'if s["id"] in own: continue' in s
