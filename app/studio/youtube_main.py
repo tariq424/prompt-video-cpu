@@ -228,13 +228,18 @@ def process(cfg, job_dir, log=None):
     title = str(s.get("title") or "").strip()
     try:
         from . import media
-        long_d = dict(_draft(cfg, job, "long", channel, title, media.dur(vids["long"]), job_dir, published), drop=n)
+        long_d = dict(_draft(cfg, job, "long", channel, title, media.dur(vids["long"]), job_dir, published), drop=n) if "long" in vids else None
         if "short" in vids:
             fit = fit_short(job_dir, vids["short"], say)
             if fit is None: vids.pop("short")
             else: vids["short"] = fit
         if "short" in vids:
             short_d = dict(_draft(cfg, job, "short", channel, title, media.dur(vids["short"]), job_dir, published), drop=n)
+        if long_d is None:   # a Short-only job (2026-12-07: this crashed with KeyError 'long' and retried forever)
+            if "short" not in vids:
+                return True   # the Short was refused by fit_short and there is no explainer: nothing to drop
+            ids = {"short_task": _publish(cfg, short_d)}
+        elif "short" in vids:
             ids = _http(cfg, "/publish/pair", data={"long": long_d, "short": short_d})
         else:
             ids = {"long_task": _publish(cfg, long_d)}
@@ -243,7 +248,7 @@ def process(cfg, job_dir, log=None):
         busy = "in progress" in msg or "shared Chrome profile" in msg
         say(("publisher busy" if busy else f"not dropped ({msg})") + f"; retrying in {RETRY // 60} min")
         return False
-    say(f"drop {n}: uploading {long_d.get('visibility')} to {channel}: " + ", ".join(sorted(k.replace('_task', '') for k in ids)))
+    say(f"drop {n}: uploading {(long_d or short_d).get('visibility')} to {channel}: " + ", ".join(sorted(k.replace('_task', '') for k in ids)))
     last = ids.get("short_task") or ids.get("long_task")
     deadline = time.time() + 3 * 3600
     while time.time() < deadline:
