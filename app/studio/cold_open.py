@@ -63,13 +63,32 @@ def shots(job, plan, cfg, W, H, log):
             if media.dur(p) >= each * 0.6: out.append((p, each))
             continue
         mv = MOVES[(k + rnd.randrange(4)) % len(MOVES)]
-        clip = stage_rung.render_plate(cfg, p, d / f"{bid}_{mv}.mp4", W, H, each + 0.6, mv, log, f"cold_{bid}", deep=True)
+        if cfg.get("plate_stills", False):
+            clip = stage_rung.render_plate(cfg, p, d / f"{bid}_{mv}.mp4", W, H, each + 0.6, mv, log, f"cold_{bid}", deep=True)
+        else:   # owner 2026-12-08: a still gets the factory's rigid move, never a depth mesh
+            clip = _rigid(p, d / f"{bid}_{mv}_rigid.mp4", W, H, each + 0.6, k)
         if clip: out.append((Path(clip), each))
     if len(out) < 2:
         log("Cold open: its shots did not render; the video starts with its title"); return []
     log(f"Cold open: {len(out)} shot(s), {sum(s for _, s in out):.0f}s, music only (" +
         ", ".join(Path(c).stem for c, _ in out) + ")")
     return out
+
+
+RIGID = ("dolly", "pan-lr", "crane-down", "pull", "pan-rl", "push")
+
+
+def _rigid(p, out, W, H, secs, k):
+    """The Flow factory's rigid move on a still (whole picture, no depth). -> out or None."""
+    try:
+        import cv2
+        from . import camera_moves
+        if Path(out).is_file() and Path(out).stat().st_size > 10000: return out
+        img = cv2.imread(str(p))
+        if img is None: return None
+        return camera_moves.render_path(img, [(RIGID[k % len(RIGID)], secs)], Path(out), size=(W, H), rigid=True)
+    except Exception:
+        return None
 
 
 def silence(out, secs):

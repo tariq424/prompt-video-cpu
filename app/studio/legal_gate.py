@@ -197,7 +197,7 @@ def atlas_stills(data, pub, job, cfg, log=print, done=None):
     if not cfg.get("atlas_stills", True): return 0
     atlas = _atlas(dict(cfg, legal_fill_atlas=True), pub, log)
     framed = _framed(cfg, pub, log)
-    every = int(cfg.get("still_spice_every", 3) or 0)
+    every = int(cfg.get("still_spice_every", 3) or 0) if cfg.get("plate_stills", False) else 0   # owner 2026-12-08: rigid only
     from . import short_variety as sv
     pub = Path(pub); n, k, last, beats, spice, fk = 0, 0, None, [], 0, 0
     for b in data.get("beats") or []:

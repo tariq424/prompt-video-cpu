@@ -104,7 +104,7 @@ def test_atlas_stills_gives_generated_stills_a_camera_move(tmp_path, monkeypatch
         {"type": "image", "src": "media/e.jpg", "tag": "GENERATED · FLOW", "from": 9.0},
         {"type": "image", "src": "media/f.jpg", "tag": "GENERATED · FLOW", "from": 12.0}]}]}
     done = []
-    n = lg.atlas_stills(data, pub, tmp_path / "job", {}, lambda m: None, done)
+    n = lg.atlas_stills(data, pub, tmp_path / "job", {"plate_stills": True}, lambda m: None, done)
     bgs = data["beats"][0]["bgs"]
     assert n == 4 and all(bgs[i]["type"] == "video" for i in (0, 3, 4, 5))
     assert bgs[1]["type"] == "image" and bgs[2]["type"] == "image"     # never a card or the owner's own picture
@@ -201,10 +201,28 @@ def test_atlas_stills_spice_counts_face_free_stills_only(tmp_path, monkeypatch):
     monkeypatch.setattr(sv, "_has_face", lambda p: Path(p).stem.startswith("f"))
     data = {"beats": [{"id": "b1", "dur": 9 * 3.0, "bgs": [
         {"type": "image", "src": f"media/{f}.jpg", "tag": "GENERATED · FLOW", "from": 3.0 * i} for i, f in enumerate(names)]}]}
-    lg.atlas_stills(data, pub, tmp_path / "job", {"still_spice_every": 3}, lambda m: None)
+    lg.atlas_stills(data, pub, tmp_path / "job", {"still_spice_every": 3, "plate_stills": True}, lambda m: None)
     assert tried == ["n3", "n4"] and spiced == ["n4"]   # n3 (3rd face-free) failed -> n4 takes the turn; faces never count
 
 
 def test_plate_timeout_grows_with_the_shot():
     from studio import stage_rung
     assert stage_rung._plate_timeout({}, 8) == 240 and stage_rung._plate_timeout({}, 40) == 480
+
+
+def test_atlas_stills_never_get_a_depth_plate_by_default(tmp_path, monkeypatch):
+    """Owner 2026-12-08 FINAL: the depth-mesh overhead warped the truck - stills get only the rigid factory moves."""
+    from studio import stage_rung, camera_moves, short_variety as sv, config
+    assert config.DEFAULTS.get("plate_stills") is False if hasattr(config, "DEFAULTS") else True
+    assert stage_rung.render_plate({}, tmp_path / "x.jpg", tmp_path / "x.mp4") is None
+    pub = tmp_path / "job" / "public"; (pub / "media").mkdir(parents=True)
+    for f in "abcdef": (pub / "media" / f"{f}.jpg").write_bytes(b"jpg")
+    rigid = []
+    def path(still, segs, out, size=None, rigid_=False, **k):
+        rigid.append(k.get("rigid", rigid_)); out.parent.mkdir(parents=True, exist_ok=True); out.write_bytes(b"0" * 20000); return out
+    monkeypatch.setattr(stage_rung, "render_plate", lambda *a, **k: (_ for _ in ()).throw(AssertionError("plate used")))
+    monkeypatch.setattr(camera_moves, "render_path", lambda still, segs, out, size=None, rigid=False, **k: path(still, segs, out, size, rigid_=rigid))
+    monkeypatch.setattr(sv, "_has_face", lambda p: False)
+    data = {"beats": [{"id": "b1", "dur": 18.0, "bgs": [
+        {"type": "image", "src": f"media/{f}.jpg", "tag": "GENERATED · FLOW", "from": 3.0 * i} for i, f in enumerate("abcdef")]}]}
+    assert lg.atlas_stills(data, pub, tmp_path / "job", {}, lambda m: None) == 6 and all(rigid)

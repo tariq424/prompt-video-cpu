@@ -420,6 +420,8 @@ def render_plate(cfg, image, out_mp4, width=1920, height=1080, duration=6.0, mov
     """Owner 2026-12-01: an Asset Bible picture as a flat plane in 3D under an Atlas camera move (dolly, pan, crane, orbit),
     rendered by headless Chrome - not the CPU depth parallax. -> out_mp4 or None. Never raises."""
     t0 = time.time(); gen = plate = dep = None
+    if not cfg.get("plate_stills", False):   # owner 2026-12-08 (final rule): no Atlas plate / depth mesh on a still - it warped the truck ('flexed paper'). Stills get only the rigid factory moves; true 3D comes from Unreal or Blender
+        log(f"  {slot}: rigid camera move instead of an Atlas plate (plate_stills off)"); return None
     try:
         node = shutil.which("node")
         if not node or not (KIT / "tools" / "render.mjs").exists():

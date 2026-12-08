@@ -680,12 +680,17 @@ def framed_copy(data, root, cfg, log=print, stop=lambda: False, roots=None):
         if cfg.get("atlas_subshots", True): n = min(n, 3)   # each Atlas shot is a headless Chrome on the GPU
         log(f"Camera moves: rendering {len(todo)} framed still shot(s) at {W}x{H}, {n} at a time ({len(set(j[2] for j in jobs)) - len(todo)} cached)")
         errs, lock = [], threading.Lock()
-        atlas = cfg.get("atlas_subshots", True)
+        atlas = cfg.get("atlas_subshots", True) and cfg.get("plate_stills", False)   # owner 2026-12-08: rigid only
         def one(j):
             if stop(): return
             # owner 2026-12-02: "no flat parallax" - each sub-shot is the picture on a plane in 3D under an Atlas camera move;
             # the CPU depth-warp path is the fallback when Atlas can't render
             if atlas and j[1][0][0] != "whole" and _atlas_shot(cfg, j, W, H): return
+            if not cfg.get("plate_stills", False):   # owner 2026-12-08: the factory's rigid move (whole picture, no depth warp)
+                try: render_path(j[0], j[1], j[2], focus=j[3], size=(W, H), box=j[4], rigid=True)
+                except Exception as e:
+                    with lock: errs.append(str(e)[:160])
+                return
             if not cfg.get("cpu_parallax", False):   # owner 2026-12-03: no CPU warp; the shot stays a static still
                 with lock: errs.append("Atlas could not render it; shown static")
                 _mark_failed(j[2], "Atlas could not render it")
