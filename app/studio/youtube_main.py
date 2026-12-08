@@ -291,6 +291,9 @@ def process(cfg, job_dir, log=None):
     led.setdefault("drops", []).append(dict(n=n, sig=sig, at=time.time(), channel=channel, **rows))
     led.pop("pending_drop", None)
     lp.write_text(json.dumps(led, indent=1), encoding="utf-8")
+    if long_d is None and rows.get("short", {}).get("video_id"):   # a Short-only job: its Related video is a sibling job's explainer
+        say(f"Short-only drop: its Related video is set to the same source's explainer in {LINK_DELAY // 60} min")
+        queue(job_dir, None, delay=LINK_DELAY)
     over = _over_shorts_limit(job_dir, vids.get("short")) if rows.get("short", {}).get("link_error") else 0
     if over:
         say(f"the Short runs {over // 60:.0f}:{over % 60:02.0f}: YouTube files a video over 3:00 as a regular video, which has no "
@@ -383,10 +386,34 @@ def _publish(cfg, body):
         return _http(cfg, "/publish", data=dict(body, mode="resume"))["task_id"]
 
 
+# owner 2026-12-08 ("do implement for the future but leave it for now"): a Short dropped from its own job links to the
+# explainer of a sibling job made from the same source. Only drops from this point on (the India Short stays as it is).
+SIBLING_LINK_FROM = 1796770591
+
+
+def _sibling_explainer(cfg, job_dir, channel):
+    """The newest explainer drop still on the channel among the jobs made from the same source -> {video_id, url} or None."""
+    best = None
+    for name in same_source(job_dir):
+        d = Path(job_dir).parent / name
+        try: led = json.loads((d / "output" / "youtube_main.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError): continue
+        try: live = {r.get("video_id") for r in _http(cfg, "/api/drops?" + urllib.parse.urlencode({"channel": channel, "job": name}))
+                     if not r.get("deleted")}
+        except Exception: continue
+        for dr in led.get("drops") or []:
+            lo = dr.get("long") or {}
+            if lo.get("video_id") in live and (best is None or float(dr.get("at") or 0) > best[0]):
+                best = (float(dr.get("at") or 0), {"video_id": lo["video_id"], "url": lo.get("url")})
+    return best[1] if best else None
+
+
 def _relink(cfg, job_dir, job, channel, last, say):
     """The newest drop is on the channel: when its Short's Related video doesn't point at its long video yet, reopen the Short
     and set it (never a re-upload). -> True when nothing is left to do, False to be retried (the worker re-queues)."""
     lo, sh = last.get("long") or {}, last.get("short") or {}
+    if not lo.get("video_id") and sh.get("video_id") and float(last.get("at") or 0) >= SIBLING_LINK_FROM:
+        lo = _sibling_explainer(cfg, job_dir, channel) or {}
     target = lo.get("video_id")
     if not (target and sh.get("video_id")) or sh.get("related") == target: return True
     tries = int(last.get("link_tries") or 0)
