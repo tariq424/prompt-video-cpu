@@ -1,3 +1,9 @@
+# CPU Prompt Studio — isolated fork
+
+The active app in this repository is the **CPU-only prompt GUI** at **http://127.0.0.1:42096**. Start with **start-prompt-cpu.ps1** and read [CPU_GUI_README.md](CPU_GUI_README.md). Existing Studio code below is preserved as upstream history; its launchers are not used by this app.
+
+---
+
 # GVideo Studio
 
 ## Verified Windows smoke test

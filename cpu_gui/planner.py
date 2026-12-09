@@ -62,11 +62,15 @@ def plan(p):
     elif p['engine']=='motion':
         pairs = re.findall(r'([A-Za-z][A-Za-z ]{0,24}):\s*(-?\d+(?:\.\d+)?)',text)
         if pairs:
+            if len(pairs)>8:raise ValueError('Use at most eight label: number pairs in one chart.')
             result['slides']=[{'kind':'bar','title':text.split(':')[0][:60],
                               'labels':[a.strip() for a,b in pairs[:8]],'values':[float(b) for a,b in pairs[:8]]}]
         else:
-            chunks=[s.strip() for s in re.split(r'[.!?\n]+',text) if s.strip()][:4]
+            chunks=[s.strip() for s in re.split(r'[.!?\n]+',text) if s.strip()]
+            if len(chunks)>4 or any(len(s)>180 for s in chunks):
+                raise ValueError('Use one to four short sentences (at most 180 characters each) for slides.')
             result['slides']=[{'kind':'title','title':s,'subtitle':'','credit':''} for s in chunks]
     else:
+        if len(text)>180:raise ValueError('Keep a headline card to 180 characters or fewer.')
         result['slides']=[{'kind':'title','title':text,'subtitle':'','credit':''}]
     return result

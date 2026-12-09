@@ -17,7 +17,10 @@ Create a separate prompt-to-video GUI; do not fix/deploy the existing Studio. Al
 4. Ten unit/API tests passed. Actual STAGE room and globe/phone renders passed at 640×360, 12 fps, 3 seconds/36 frames. Graph/card verification caught an intentional opening black fade; removed the initial fade so the opening frame is visible. Tests are being rerun.
 5. GUI opened at 42096 and a job submitted through its actual form. Only this new app has been restarted to load changes; no pre-existing service was restarted/stopped.
 6. Source checkout advanced externally to `bff44a6` during implementation; this fork remains based on the original `a0a8f62` snapshot. Source uncommitted paths are unchanged by this work.
-7. Next: finish real renderer smoke/UI validation, verify restart/port isolation, save results, final commit and push the separate private repository.
+7. COMPLETE: 11 unit/API tests and all five actual renderer paths passed. See CPU_GUI_TEST_RESULTS.md for evidence and job IDs. Saved failed development jobs were resumed successfully; 13 jobs are now done.
+8. Fork-only fixes from testing: initial/boundary black fades removed, fresh private Chrome profiles per render, transient GUI fetch error clears on reconnect, overly long title/slide prompts rejected rather than cropped.
+9. Private repo created and checkpoint commits pushed: https://github.com/tariq424/prompt-video-cpu, branch cpu-prompt-gui. Original upstream push remains disabled. Inherited MCP config is disabled only in this new fork.
+10. Final GUI running detached/hidden on 42096. Read cpu_workspace/server.json for current PID and server.stdout.log/server.stderr.log for logs. No existing Studio or other service was restarted.
 
 ## Resume
 Read this file first, then CPU_GUI_README.md and `cpu_workspace/workflow.log` when present. Run only `start-prompt-cpu.ps1`; inherited launchers belong to the old application and are not used by this fork's GUI.

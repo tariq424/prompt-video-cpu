@@ -21,6 +21,10 @@ class PlannerTests(unittest.TestCase):
     def test_chart_preserves_supplied_numbers(self):
         p=plan(parameters({'prompt':'Apples: 10, Oranges: -20, Pears: 15','engine':'motion'}))
         self.assertEqual(p['slides'][0]['values'],[10,-20,15])
+    def test_long_text_is_not_silently_cropped(self):
+        for engine in ('card','motion'):
+            with self.subTest(engine=engine),self.assertRaises(ValueError):
+                plan(parameters({'prompt':'long text '*60,'engine':engine}))
     def test_parameters_are_bounded(self):
         for change in ({'engine':'wangp'},{'engine':'unreal'},{'duration':100},{'fps':120},{'resolution':'9999x9999'},{'prompt':'x'},{'duration':float('nan')}):
             with self.subTest(change=change),self.assertRaises(ValueError):parameters({'prompt':'A stone room',**change})
