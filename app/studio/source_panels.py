@@ -164,14 +164,36 @@ def check(b, bg, slot, pub, job, cfg, log, done, tail=1.15):
     total = source_visuals._quick_dur(local) or 0
     s0 = cs + float(bg.get("start") or 0); need = slot + tail
     words = b.get("words") or []; offset = float(bg.get("from") or 0)
-    t0 = time.time(); reader = Reader(job, cfg, local)
-    try:
-        pieces, dropped = best_plan(reader, s0, need, words, offset, others, total)
-    except Exception as e:
-        log(f"  source panels {b.get('id')}: not read ({type(e).__name__}: {str(e)[:100]}); clip kept as it is"); return False
-    finally:
-        reader.save()
-        if reader.reads: log(f"  source panels {b.get('id')}: {reader.reads} read(s) in {time.time() - t0:.0f}s")
+    # 2026-12-09 (planning stage): the clip's verdict is kept per clip, so the timeline walk at assembly decides exactly what
+    # the planning stage decided (the read cap counts only NEW reads, so a second pass used to read further and re-cut)
+    vf = Path(job) / "qc" / "source_panel_verdicts.json"
+    try: verdicts = json.loads(vf.read_text(encoding="utf-8"))
+    except Exception: verdicts = {}
+    vkey = f"{Path(bg['src']).name}@{s0:.1f}+{need:.1f}"
+    def remember(v):
+        verdicts[vkey] = v; vf.parent.mkdir(parents=True, exist_ok=True)
+        vf.write_text(json.dumps(verdicts, indent=0), encoding="utf-8")
+    if vkey in verdicts:
+        v = verdicts[vkey]
+        if not v: return False
+        pieces, dropped = [tuple(x) for x in v["pieces"]], [tuple(x) for x in v["dropped"]]
+    else:
+        t0 = time.time(); reader = Reader(job, cfg, local)
+        try:
+            pieces, dropped = best_plan(reader, s0, need, words, offset, others, total)
+        except Exception as e:
+            log(f"  source panels {b.get('id')}: not read ({type(e).__name__}: {str(e)[:100]}); clip kept as it is")
+            remember(None); return False
+        finally:
+            reader.save()
+            if reader.reads: log(f"  source panels {b.get('id')}: {reader.reads} read(s) in {time.time() - t0:.0f}s")
+        if not dropped or sum(e_ - a for a, e_ in pieces) < need - 0.5:
+            if dropped:
+                for a, e_, t in dropped:
+                    log(f"  source panels {b.get('id')}: {a:.0f}-{e_:.0f}s shows \"{t[:60]}\" (not in our narration); no clean "
+                        "stretch left before the next beat's moment, clip kept")
+            remember(None); return False
+        remember({"pieces": [list(x) for x in pieces], "dropped": [list(x) for x in dropped]})
     if not dropped: return False
     if sum(e_ - a for a, e_ in pieces) < need - 0.5:
         for a, e_, t in dropped:

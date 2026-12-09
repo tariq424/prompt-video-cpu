@@ -80,6 +80,7 @@ def _pool(job, pub):
         for i, bg in enumerate(bgs):
             if bg.get("type") not in ("image", "video") or _source(bg) or bg.get("user") or bg.get("quote") or not bg.get("src"): continue
             if not (ep / bg["src"]).is_file(): continue
+            if "/xa/" in str(bg["src"]): continue   # a copy this module / the legal gate placed: its original is in the pool
             if CARD.search(Path(bg["src"]).name) or "CARD" in str(bg.get("tag") or "").upper(): continue   # the explainer's own title / end card
             if lookalike._bid(bg["src"]) in drawn: continue   # a Flow picture of a real person (lookalike.py)
             if bg["src"] not in faced: faced[bg["src"]] = _has_face(ep / bg["src"])
@@ -111,6 +112,9 @@ def _segments(a, L):
 def _place(item, pub):
     """Copy the picture into the Short's public folder (media/xa/) -> its src there."""
     src = Path(item["root"]) / item["src"]
+    try:   # 2026-12-09: already in this public folder (the explainer's own pictures): used where it is, never copied again
+        return str(src.resolve().relative_to(Path(pub).resolve())).replace("\\", "/")
+    except ValueError: pass
     dest = pub / "media" / "xa" / (item["kind"] + "_" + src.name)
     if not dest.is_file():
         dest.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(src, dest)
@@ -198,4 +202,5 @@ def cutaways(data, pub, job, log=print, done=None, probe=None):
 
 
 def _dest(item, pub):
-    return "media/xa/" + item["kind"] + "_" + Path(item["src"]).name
+    try: return str((Path(item["root"]) / item["src"]).resolve().relative_to(Path(pub).resolve())).replace("\\", "/")
+    except ValueError: return "media/xa/" + item["kind"] + "_" + Path(item["src"]).name

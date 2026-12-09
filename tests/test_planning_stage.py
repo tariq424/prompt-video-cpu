@@ -110,3 +110,39 @@ def test_cc_by_media_is_credited_as_modified_and_public_domain_is_not():
     x = {"title": "Pad", "author": "Someone", "license": "by", "license_name": "CC BY 4.0", "src": "Wikimedia Commons", "page": "p"}
     assert "(modified: cropped, reframed)" in open_fill._credit(x)
     assert "modified" not in open_fill._credit(dict(x, license="pd", license_name="Public domain"))
+
+
+def test_round_two_is_matched_by_slot_and_each_file_is_spliced_once(tmp_path):
+    from studio import open_fill
+    pub = tmp_path / "build" / "public"; (pub / "media" / "of").mkdir(parents=True)
+    (pub / "media" / "of" / "of_a.jpg").write_bytes(b"x"); (pub / "media" / "of" / "of_b.jpg").write_bytes(b"x")
+    moved = r"F:\elsewhere\job\build\public\media\of"   # the job folder moved since the plan: found under this job anyway
+    rows = [{"id": "s1_2", "text": "nothing in common here at all", "item": {"local": moved + r"\of_a.jpg"}},
+            {"id": "s2_0", "text": "the same picture again for another line", "item": {"local": moved + r"\of_a.jpg"}},
+            {"id": "s3_1", "text": "words that match the temple door story", "item": {"local": moved + r"\of_b.jpg"}}]
+    sc = [{"beat": "s1", "i": 0, "a": 0.0, "e": 9.0, "text": "a line about the island and its owner", "slot": "s1_2"},
+          {"beat": "s2", "i": 0, "a": 0.0, "e": 8.0, "text": "the same picture again for another line", "slot": "s2_0"},
+          {"beat": "s9", "i": 1, "a": 3.0, "e": 9.0, "text": "the temple door story words that match", "slot": None}]
+    m = open_fill._match_plan(sc, rows, pub=pub)
+    assert m["s1@0.00"]["item"]["local"].endswith("of_a.jpg")          # its own slot, though no word is shared
+    assert "s2@0.00" not in m                                            # of_a.jpg already used: never twice
+    assert m["s9@3.00"]["item"]["local"].endswith("of_b.jpg")           # no slot: shared words
+    assert open_fill._SLOT.search("framed_s5_1_pic_24f8f4ee63.mp4").group(1) == "s5_1"
+
+
+def test_a_source_clip_gets_the_same_panel_verdict_in_every_pass(tmp_path, monkeypatch):
+    """the read cap counts only new reads: a second pass (the walk at assembly) used to read further and re-cut the clip"""
+    from studio import source_panels as sp
+    calls = []
+    def plan_(reader, *a):
+        calls.append(1)
+        if len(calls) == 1: raise TimeoutError("14 reads")
+        return [(0.0, 2.0), (5.0, 9.0)], [(2.0, 5.0, "A fact box")]
+    monkeypatch.setattr(sp, "best_plan", plan_)
+    monkeypatch.setattr(sp, "clip_origin", lambda job, src: (tmp_path / "src.mp4", 100.0, []))
+    import studio.source_visuals as sv
+    monkeypatch.setattr(sv, "_quick_dur", lambda p: 900)
+    b, cfg = {"id": "s3", "words": []}, {}
+    for _ in range(2):
+        assert sp.check(b, {"src": "vid/0123456789abcdef.mp4", "from": 0}, 6.0, tmp_path, tmp_path, cfg, lambda *_: None, []) is False
+    assert len(calls) == 1

@@ -47,7 +47,10 @@ def _eligible(bg):
             and not bg.get("open_fill") and "CARD" not in tag and not bg.get("cut"))
 
 
-def scenes(data, n_max=16):
+_SLOT = re.compile(r"(?<![a-z0-9])(s\d+_\d+)(?![0-9])")   # the plan slot a timeline shot was made for
+
+
+def scenes(data, n_max=16, per_beat=2):
     """-> [{beat, i, a, e, text}] the longest eligible shots (a shot = a bg plus the "cut" pieces that follow it)."""
     out = []
     for b in data.get("beats") or []:
@@ -60,13 +63,14 @@ def scenes(data, n_max=16):
             a = float(bg.get("from") or 0); e = float(bgs[j].get("from") or 0) if j < len(bgs) else float(b.get("dur") or 0)
             text = _scene_words(b, a, e)
             if e - a >= MIN_SPAN and len(text.split()) >= 6:
-                out.append({"beat": b["id"], "i": i, "a": a, "e": e, "text": text[:300]})
+                m = _SLOT.search(Path(str(bg.get("src"))).name)
+                out.append({"beat": b["id"], "i": i, "a": a, "e": e, "text": text[:300], "slot": m.group(1) if m else None})
     out.sort(key=lambda s: s["e"] - s["a"], reverse=True)
     keep, per = [], {}
     for s in out:
-        if per.get(s["beat"], 0) >= 2: continue
+        if per.get(s["beat"], 0) >= per_beat: continue
         per[s["beat"]] = per.get(s["beat"], 0) + 1; keep.append(s)
-        if len(keep) >= n_max: break
+        if n_max and len(keep) >= n_max: break
     return keep
 
 
@@ -259,14 +263,36 @@ def _overlap(a, b):
     return len(x & y) / max(1, min(len(x), len(y)))
 
 
-def _match_plan(sc, rows, need=0.3):
-    """Each timeline scene -> the unused gathered row whose line shares the most words with it. -> {scene key: row}"""
-    free = [r for r in rows if r.get("item") and Path(r["item"].get("local", "")).is_file()]
-    out = {}
+def _local(x, pub):
+    """The gathered file of a plan row, found under this job's public folder even when the job folder moved. -> Path or None"""
+    f = Path(str(x.get("local") or ""))
+    if not f.name: return None
+    for c in (f, pub / "media" / "of" / f.name):
+        if c.is_file():
+            try: c.relative_to(pub); return c
+            except ValueError: continue
+    return None
+
+
+def _match_plan(sc, rows, need=0.3, pub=None):
+    """Each timeline scene -> a gathered row. First the shot made for the row's own slot (the plan gathered by slot), then
+    the unused row whose line shares the most words. One gathered file is spliced in once. -> {scene key: row}"""
+    free = []
+    for r in rows:
+        f = _local(r.get("item") or {}, pub) if pub is not None and r.get("item") else (
+            Path(r["item"].get("local", "")) if r.get("item") and Path(r["item"].get("local", "")).is_file() else None)
+        if f: free.append(dict(r, item=dict(r["item"], local=str(f))))
+    out, used = {}, set()
+    def take(s, r):
+        out[f"{s['beat']}@{s['a']:.2f}"] = {"item": r["item"]}; used.add(r["item"]["local"])
+        free[:] = [x for x in free if x["item"]["local"] not in used]
     for s in sorted(sc, key=lambda s: s["e"] - s["a"], reverse=True):
-        best = max(free, key=lambda r: _overlap(s["text"], r["text"]), default=None)
-        if best is not None and _overlap(s["text"], best["text"]) >= need:
-            out[f"{s['beat']}@{s['a']:.2f}"] = {"item": best["item"]}; free.remove(best)
+        r = next((r for r in free if s.get("slot") and str(r.get("id")) == s["slot"]), None)
+        if r: take(s, r)
+    for s in sorted(sc, key=lambda s: s["e"] - s["a"], reverse=True):
+        if f"{s['beat']}@{s['a']:.2f}" in out or not free: continue
+        best = max(free, key=lambda r: _overlap(s["text"], r["text"]))
+        if _overlap(s["text"], best["text"]) >= need: take(s, best)
     return out
 
 
@@ -276,11 +302,13 @@ def _fill(cfg, job, data, pub, kind, log, gemini, resolve):
     cache_f = pub.parent / "open_fill.json"
     try: cache = json.loads(cache_f.read_text(encoding="utf-8"))
     except (OSError, ValueError): cache = None
-    sc = scenes(data, int(cfg.get("open_fill_max", 16) or 16))
+    planned = isinstance(cache, dict) and "plan" in cache
+    sc = scenes(data, 0, 99) if planned else scenes(data, int(cfg.get("open_fill_max", 16) or 16))   # planned: every shot can meet its slot's row
     if not sc and cache is None: return 0
     t0 = time.time()
-    if isinstance(cache, dict) and "plan" in cache:   # gathered in the plan: only what is on disk is spliced in (no fetching)
-        cache = _match_plan(sc, cache["plan"])
+    if planned:   # gathered in the plan: only what is on disk is spliced in (no fetching)
+        cache = _match_plan(sc, cache["plan"], pub=pub)
+        sc = [s for s in sc if f"{s['beat']}@{s['a']:.2f}" in cache]
     elif cache is None:
         if not cfg.get("open_fill_jit", False):   # owner 2026-12-08: no fetching at render time
             log("  round 2 (open media): nothing was gathered in the plan - no fetching at render time"); return 0
@@ -304,7 +332,11 @@ def _fill(cfg, job, data, pub, kind, log, gemini, resolve):
         if is_vid: bg["rate"] = 1.0
         splice_in(beats[s["beat"]], s["i"], s["a"], s["e"], bg)
         _record_credit(job, x); n += 1
-    if n or sc:
+    if planned:
+        have = len({str(Path(str((r.get("item") or {}).get("local") or "")).name) for r in json.loads(cache_f.read_text(encoding="utf-8"))["plan"] if r.get("item")})
+        log(f"  round 2 (open media): {n} of {have} planned public-domain / CC asset(s) spliced in between the shots"
+            f" (by slot, else by shared words; each file once) in {time.time() - t0:.0f}s")
+    elif n or sc:
         log(f"  round 2 (open media): {n} public-domain / CC asset(s) spliced in between the shots"
             f" ({len(sc) - n} scene(s) kept their round-1 shot) in {time.time() - t0:.0f}s")
     return n
