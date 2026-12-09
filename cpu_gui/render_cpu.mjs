@@ -18,7 +18,9 @@ const server=http.createServer((req,res)=>{
  res.setHeader('Content-Type',p.endsWith('.html')?'text/html':p.endsWith('.json')?'application/json':'text/javascript');fs.createReadStream(p).pipe(res);
 });
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
-const profile=path.join(JOB,'chrome-profile');fs.mkdirSync(profile,{recursive:true});
+// Never reuse DevToolsActivePort from a previous render or interrupted run.
+// Each process owns a new profile; frame checkpoints live outside the profile.
+const profile=fs.mkdtempSync(path.join(JOB,'chrome-'));
 const flags=['--headless=new','--remote-debugging-port=0',`--user-data-dir=${profile}`,'--no-first-run','--no-default-browser-check',
  '--disable-gpu','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--disable-webgpu','--disable-features=Vulkan',
  '--disable-accelerated-video-decode','--disable-accelerated-2d-canvas','--disable-background-networking','--mute-audio','--hide-scrollbars',

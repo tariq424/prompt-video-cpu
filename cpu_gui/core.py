@@ -117,7 +117,8 @@ def render_flat(job,p):
         frames=round((i+1)*total/count)-round(i*total/count)
         seconds=frames/p['fps'];mp4=job/f'slide_{i}.mp4'
         vf=f'scale={p["width"]}:{p["height"]}:force_original_aspect_ratio=decrease,pad={p["width"]}:{p["height"]}:(ow-iw)/2:(oh-ih)/2'
-        if i: vf+=',fade=t=in:st=0:d=0.2'
+        # Start every slide visibly: an all-black boundary frame also makes
+        # thumbnails/previews misleading and is caught by our frame QA.
         vf+=f',fade=t=out:st={max(0,seconds-.2)}:d=0.2'
         run(['ffmpeg','-y','-v','error','-loop','1','-i',png,'-vf',vf,'-r',p['fps'],'-frames:v',frames,'-c:v','libx264','-threads','3','-preset','veryfast','-pix_fmt','yuv420p',mp4],job)
         paths.append(mp4.name)
