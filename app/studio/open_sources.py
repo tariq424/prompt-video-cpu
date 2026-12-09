@@ -589,9 +589,15 @@ def stock_candidates(job, beat_id, orient="landscape"):
                     "orient": "landscape", "query": x.get("ask", ""), "dur": x.get("dur") or 0.0, "w": x.get("w") or 1920,
                     "h": x.get("h") or 1080, "file": x["local"] if yt else x["file"], "preview": x["local"] if yt else x["file"], "page": x["page"], "author": x["author"],
                     "license": x["license"], "desc": (x["title"] + ". " + x.get("desc", ""))[:300],
-                    "credit": f"Video: \"{x['title'][:80]}\" by {x['author']}, {x['license_name']}, via {x['src']} - {x['page']}",
-                    "clip_credit": f"Clip: {x['author'][:40]} · {x['src']} · {x['license_name']}"})
+                    "credit": f"Video: \"{x['title'][:80]}\" by {x['author']}, {x['license_name']}{' (modified: cropped, reframed)' if modified(x['license']) else ''}, via {x['src']} - {x['page']}",
+                    "clip_credit": f"Clip: {x['author'][:40]} · {x['src']} · {x['license_name']}{modified(x['license'])}"})
     return out
+
+
+def modified(lic):
+    """owner 2026-12-08 licence rule: CC BY / BY-SA media may be changed (we crop, scale and move it) with credit plus a
+    notice that it was modified; public domain / CC0 need neither. ND is never used. -> " · modified" or ""."""
+    return " · modified" if str(lic or "").lower().startswith("by") else ""
 
 
 PHOTO_LIC = {"pd": "pdm", "cc0": "cc0", "by": "by", "by-sa": "by-sa"}

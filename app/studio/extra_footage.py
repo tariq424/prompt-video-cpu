@@ -15,6 +15,11 @@ import time
 
 import requests
 
+
+def _mod(lic):
+    from .open_sources import modified
+    return modified(lic)
+
 UA = {"User-Agent": "VideoStudio/1.0 (personal YouTube explainer tool; contact via GitHub tariq424)"}
 BUDGET = 45
 COMMONS = "https://commons.wikimedia.org/w/api.php"
@@ -103,8 +108,8 @@ def commons(q, orient, log, want_long_side=1920, limit=5):
                     "author": artist, "license": lic[0],
                     "desc": (title + ". " + _plain((meta.get("ImageDescription") or {}).get("value", ""), 160)).strip(),
                     "preview": _clean_url(small["src"]) if small else file,
-                    "credit": f"Video: \"{title[:80]}\" by {artist}, {lic[1]}, via Wikimedia Commons - {page}",
-                    "clip_credit": f"Clip: {artist[:40]} · Wikimedia Commons · {lic[1]}"})
+                    "credit": f"Video: \"{title[:80]}\" by {artist}, {lic[1]}{' (modified: cropped, reframed)' if _mod(lic[0]) else ''}, via Wikimedia Commons - {page}",
+                    "clip_credit": f"Clip: {artist[:40]} · Wikimedia Commons · {lic[1]}{_mod(lic[0])}"})
     if out: log(f"  Wikimedia Commons '{q[:40]}': {len(out)} free-licence video(s)")
     return out
 

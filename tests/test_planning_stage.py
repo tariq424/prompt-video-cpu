@@ -86,3 +86,27 @@ def test_the_manifest_lists_missing_timeline_files(tmp_path):
     man = premake._write(job, root, {"sections": []}, tl, set(), 1.0, "short")
     assert man["timeline_media"] == ["img/a.jpg", "img/b.jpg"] and man["missing"] == ["img/b.jpg"]
     assert json.loads((root / "plan_assets.json").read_text(encoding="utf-8"))["missing"] == ["img/b.jpg"]
+
+
+def test_short_cards_are_drawn_over_the_nearest_picture(tmp_path):
+    from PIL import Image
+    from studio import cards
+    pub = tmp_path / "pub"; (pub / "img").mkdir(parents=True)
+    Image.new("RGB", (400, 700), (30, 90, 160)).save(pub / "img" / "a.jpg")
+    data = {"w": 1080, "h": 1920, "beats": [
+        {"id": "b0", "bgs": [{"type": "image", "src": "img/a.jpg", "from": 0}]},
+        {"id": "b1", "bgs": [{"type": "graphic", "from": 0, "g": {"kind": "headline", "text": "The door faces north"}}]},
+        {"id": "end", "bgs": [{"type": "graphic", "g": {"kind": "headline", "text": "Subscribe"}}]}]}
+    assert cards.cards_over_pictures(data, pub, print, size=(1080, 1920)) == 1
+    bg = data["beats"][1]["bgs"][0]
+    assert bg["type"] == "image" and bg["tag"] == "CARD" and Image.open(pub / bg["src"]).size == (1080, 1920)
+    assert data["beats"][2]["bgs"][0]["type"] == "graphic"   # the end card is not touched
+
+
+def test_cc_by_media_is_credited_as_modified_and_public_domain_is_not():
+    from studio import open_sources, open_fill
+    assert open_sources.modified("by") == " · modified" and open_sources.modified("by-sa") == " · modified"
+    assert open_sources.modified("pd") == "" and open_sources.modified("cc0") == ""
+    x = {"title": "Pad", "author": "Someone", "license": "by", "license_name": "CC BY 4.0", "src": "Wikimedia Commons", "page": "p"}
+    assert "(modified: cropped, reframed)" in open_fill._credit(x)
+    assert "modified" not in open_fill._credit(dict(x, license="pd", license_name="Public domain"))

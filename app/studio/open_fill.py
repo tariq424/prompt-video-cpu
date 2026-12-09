@@ -133,8 +133,15 @@ def download(cfg, x, d, log, job=None, tall=False):
         return None
 
 
+def osrc_modified(lic):
+    from .open_sources import modified
+    return modified(lic)
+
+
 def _credit(x):
-    return x.get("credit") or (f"\"{x.get('title', '')[:80]}\" by {x.get('author', 'unknown')}, {x.get('license_name', '')}, "
+    from .open_sources import modified
+    mod = " (modified: cropped, reframed)" if modified(x.get("license")) else ""
+    return x.get("credit") or (f"\"{x.get('title', '')[:80]}\" by {x.get('author', 'unknown')}, {x.get('license_name', '')}{mod}, "
                                f"via {x.get('src', '')} - {x.get('page', '')}")
 
 
@@ -292,7 +299,8 @@ def _fill(cfg, job, data, pub, kind, log, gemini, resolve):
         is_vid = f.suffix.lower() == ".mp4"
         bg = {"type": "video" if is_vid else "image", "src": rel, "open_fill": True,
               "tag": f"ARCHIVE · {x.get('src', 'open media')} · {x.get('license_name') or 'public domain'}"[:80],
-              "side_credit": f"{x.get('author', '')[:40]} · {x.get('src', '')} · {x.get('license_name', '')}".strip(" ·")}
+              "side_credit": (f"{x.get('author', '')[:40]} · {x.get('src', '')} · {x.get('license_name', '')}".strip(" ·")
+                              + osrc_modified(x.get("license")))}
         if is_vid: bg["rate"] = 1.0
         splice_in(beats[s["beat"]], s["i"], s["a"], s["e"], bg)
         _record_credit(job, x); n += 1

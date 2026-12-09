@@ -50,7 +50,8 @@ def frame_of(path, at=1.0):
     return out if out.is_file() else None
 
 
-def _bg(still):
+def _bg(still, size=None):
+    W, H = size or (globals()['W'], globals()['H'])
     if still and Path(still).is_file():
         try:
             im = Image.open(still).convert("RGB")
@@ -64,11 +65,12 @@ def _bg(still):
     return Image.new("RGB", (W, H), (14, 17, 22))
 
 
-def title_card(title, still, out, subtitle=""):
-    im = _bg(still)
+def title_card(title, still, out, subtitle="", size=None):
+    W, H = size or (globals()["W"], globals()["H"])
+    im = _bg(still, (W, H))
     d = ImageDraw.Draw(im)
     f = _font(96); fs = _font(44)
-    lines = _wrap(d, title, f, W - 360)[:3]
+    lines = _wrap(d, title, f, W - (360 if W > H else 160))[:3 if W > H else 6]
     sub = _wrap(d, subtitle, fs, W - 500)[:2] if subtitle else []
     y = H // 2 - len(lines) * 60 - len(sub) * 30
     for ln in lines:
@@ -101,3 +103,35 @@ def end_card(title, still, out):
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     im.save(out, quality=94)
     return Path(out)
+
+
+def cards_over_pictures(data, pub, log=print, size=None):
+    """Owner 2026-12-08: the worst case is the card's words over a picture, never a black card with an emoji. Every drawn
+    headline card in a timeline becomes the same words over the nearest picture of the video (blurred, darkened; the
+    camera move still runs over it). A card with no picture anywhere stays drawn. -> number replaced."""
+    pub = Path(pub); beats = data.get("beats") or []
+    flat = [(bi, i, bg) for bi, b in enumerate(beats) for i, bg in enumerate(b.get("bgs") or [])]
+    pics = [(bi, i, bg) for bi, i, bg in flat if bg.get("type") in ("image", "video") and bg.get("src")
+            and not str(bg["src"]).startswith("http") and (pub / str(bg["src"]).split("?")[0]).is_file()
+            and not str(bg.get("tag") or "").upper().startswith("SOURCE") and not bg.get("quote")]
+    n = 0
+    for bi, i, bg in flat:
+        g = bg.get("g") or {}
+        if bg.get("type") != "graphic" or g.get("kind") != "headline" or not g.get("text"): continue
+        if beats[bi].get("id") in ("end", "cold_open"): continue
+        near = min(pics, key=lambda p: (abs(p[0] - bi), abs(p[1] - i)), default=None)
+        if not near: continue
+        frame = frame_of(pub / str(near[2]["src"]).split("?")[0], 1.0)
+        if not frame: continue
+        import hashlib
+        key = hashlib.sha1(f"{g.get('text')}|{g.get('sub')}|{near[2]['src']}|{size}".encode()).hexdigest()[:10]
+        out = pub / "media" / "cards" / f"card_{key}.jpg"
+        try:
+            if not out.is_file(): title_card(g.get("text") or "", frame, out, g.get("sub") or "", size=size)
+        except Exception as e:
+            log(f"  card over a picture failed ({str(e)[:80]}); the drawn card stays"); continue
+        keep = {k: v for k, v in bg.items() if k in ("from", "cut", "legal_fill", "slot")}
+        beats[bi]["bgs"][i] = dict(keep, type="image", src=out.relative_to(pub).as_posix(), fit="still", tag=bg.get("tag") or "CARD")
+        n += 1
+    if n: log(f"  {n} card(s) drawn over a picture of the video (never a black card)")
+    return n
