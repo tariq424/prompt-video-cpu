@@ -44,8 +44,8 @@ def test_commons_candidates_carry_credits_and_skip_unusable(monkeypatch):
     v, b = c
     assert v["file"].endswith(".1080p.vp9.webm") and v["preview"].endswith(".240p.vp9.webm")   # 4K original -> its 1080p transcode
     assert b["file"].endswith(".480p.vp9.webm") and "utm_" not in b["file"]
-    assert v["license"] == "by-sa" and v["credit"].startswith('Video: "Volcano" by Giles L, CC BY-SA 4.0, via Wikimedia Commons - https://')
-    assert v["clip_credit"] == "Clip: Giles L · Wikimedia Commons · CC BY-SA 4.0"
+    assert v["license"] == "by-sa" and v["credit"].startswith('Video: "Volcano" by Giles L, CC BY-SA 4.0 (modified: cropped, reframed), via Wikimedia Commons - https://')
+    assert v["clip_credit"] == "Clip: Giles L · Wikimedia Commons · CC BY-SA 4.0 · modified"
 
 
 def test_commons_never_for_a_short():

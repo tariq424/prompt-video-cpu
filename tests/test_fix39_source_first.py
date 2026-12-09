@@ -60,7 +60,8 @@ def test_a_real_person_in_the_source_is_a_still_of_them(tmp_path, monkeypatch):
             {"id": "character_the_pilot", "kind": "character", "name": "the pilot", "file": "assets/p.jpg"}]
     ab.real_people({}, tmp_path, ents, lambda *_: None)
     assert ents[0]["real"] == "source" and ents[0]["tag"] == "SOURCE" and len(ents[0]["angles"]) == 3
-    assert ents[0]["file"] == "assets/character_scott_ritter.jpg" and ents[1]["file"] == "assets/p.jpg"   # unnamed: untouched
+    assert ents[0]["file"] == "assets/character_scott_ritter.jpg"
+    assert "file" not in ents[1]   # known only by role: no AI picture of a real person (owner 2026-12-04)
 
 
 def test_a_real_person_nowhere_to_be_found_gets_no_ai_lookalike(tmp_path, monkeypatch):
@@ -89,9 +90,14 @@ def test_the_roadmap_puts_the_source_moment_before_stock(tmp_path, monkeypatch):
     from studio import render
     monkeypatch.setattr(render, "_source_video", lambda job: tmp_path / "s.mp4")
     vis = [{"id": "s0_0", "director": {"vo": "Iran can now strike Germany.", "role": "context", "source_allowed": False}}]
+    monkeypatch.setattr(roadmap, "_legal", lambda: False)
     rm = roadmap.plan(dict(config.DEFAULTS), tmp_path, {"sections": [{"visuals": vis}]}, {}, log=lambda *_: None)
     ch = rm["beats"][0]["chain"]
-    assert ch.index("source") < ch.index("stock") and "blender" not in ch
+    assert ch.index("source") < ch.index("stock")   # (STAGE may lead a narrative beat: owner 2026-12-07, Atlas first)
+    # legal sources (owner 2026-12-07): another creator's clip is evidence only - not a backup on every beat
+    monkeypatch.setattr(roadmap, "_legal", lambda: True)
+    ch = roadmap.plan(dict(config.DEFAULTS), tmp_path, {"sections": [{"visuals": vis}]}, {}, log=lambda *_: None)["beats"][0]["chain"]
+    assert "source" not in ch and "snapshot" not in ch and ch[-1] == "card"
 
 
 def test_stale_render_leftovers_are_swept_and_fresh_ones_kept(tmp_path, monkeypatch):

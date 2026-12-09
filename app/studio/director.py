@@ -876,7 +876,7 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
             # a picture go to Flow in ONE batch, then walk the rest of the ladder with their Flow picture first
             # owner 2026-12-07 eve: Flow is the primary B-roll; public archives fill gaps after it, like Grok
             cut = min(names.index(n) for n in ("archive", "grok", "stock", "meta_chain", "ai_image") if n in names)   # Grok: prebaked after Flow
-            rung = rung_walk.climb(bid, vo, vo, attempt, log, stop, names=names[:cut], guard=rung_guard.for_job(job))
+            rung = rung_walk.climb(bid, vo, vo, attempt, log, stop, names=names[:cut], guard=rung_guard.for_job(job)) if cut else None
             if not rung:
                 pending.append((visual, vo, attempt, names[cut:], ctx)); return
         else:

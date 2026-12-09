@@ -20,6 +20,8 @@ def test_a_signed_out_rung_is_skipped_not_waited_on(tmp_path, monkeypatch):
                         (("signed_in", "ok") if site != "grok" else ("login_wall", "accounts.x.ai")))
     monkeypatch.setattr(precheck, "open_login", lambda cfg, site, log: opened.append(site))
     monkeypatch.setattr(precheck.time, "sleep", lambda s: None)
+    from studio import footage
+    monkeypatch.setattr(footage, "_keys", lambda: {"PEXELS_API_KEY": "x"})   # never the machine's own .env
     bad = precheck.run(_cfg(tmp_path), tmp_path / "job", lines.append)
     assert [r["rung"] for r in bad] == ["grok"] and opened == []
     assert not [r for r in bad if precheck.fatal(r)]

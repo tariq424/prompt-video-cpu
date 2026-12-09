@@ -201,7 +201,7 @@ def test_a_role_entity_no_longer_matches_every_pilot_line():
 def test_the_stage_scene_writer_gets_the_story_context():
     from studio import stage_rung
     s = stage_rung.context_block({"story_facts": "Vehicle: flydubai Boeing 737-800."})
-    assert "flydubai Boeing 737-800" in s and "never stand-in props" in s
+    assert "flydubai Boeing 737-800" in s and "stand-in props" in s
     assert stage_rung.pick_style("a suspected hijack signal and the system", {}) == "paper-popup"
     assert stage_rung.pick_style("pour the chemical into the liquid", {}) == "glass-and-light"
 

@@ -71,10 +71,12 @@ def test_the_cheap_pass_runs_first_and_only_the_rest_go_to_flow(tmp_path, monkey
     monkeypatch.setattr(render, "_source_video", lambda job: None)
     plan = {"sections": [{"visuals": [{"id": i, "prompt": f"p {i}", "director": {"vo": f"vo {i}", "role": "context", "source_allowed": False}}
                                       for i in "abc"]}]}
+    from studio import roadmap
+    monkeypatch.setattr(roadmap, "_legal", lambda: False)   # the source-first cheap pass (legal sources: archive leads, see roadmap)
     director.long_assets(tmp_path, plan, {"roadmap_on": False}, None, lambda m: None, lambda: False)   # the old walk
     first = [n for b, n in calls if b == "a"]
     # owner 2026-11-30: stock is no longer in the cheap pass; it follows the AI picture rungs
-    assert first == [("source",)] and batched == ["b", "c"]
+    assert first[0][0] == "source" and "flow_batch" not in first[0] and batched == ["b", "c"]   # STAGE / Rapier may share the cheap pass
     second = {b: n for b, n in calls if n[0] == "flow_batch"}
     assert set(second) == {"b", "c"} and second["b"].index("ai_image") < second["b"].index("stock")
     rungs = {v["id"]: v["director_rung"] for v in plan["sections"][0]["visuals"]}

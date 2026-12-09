@@ -39,7 +39,7 @@ def test_no_source_video_means_no_backup_and_no_error(tmp_path):
 def test_the_director_wires_the_backup_and_the_budget():
     src = (Path(__file__).resolve().parents[1] / "app" / "studio" / "director.py").read_text(encoding="utf-8")
     assert "roadmap.prefetch_backups(cfg, job, rm, plan, log)" in src
-    assert "budgeted(bid, attempt)" in src and "budgeted(bid, second)" in src and "roadmap.budgeted(rm, bid" in src
+    assert "budgeted(bid, attempt)" in src and "budgeted(bid, limited(second))" in src and "roadmap.budgeted(rm, bid" in src
     assert 'bk = roadmap.backup(rm, bid) if rm else None' in src
 
 
