@@ -483,6 +483,58 @@ def segments(nframes, k, seg_frames=None):
     return [(edges[i], edges[i + 1] - 1) for i in range(n) if edges[i + 1] > edges[i]]
 
 
+PIECE_MIN_SECS = 8            # owner 2026-12-08 ("beat clips"): a piece is whole shots, at least this long (a Remotion start ~3-5 s)
+SIG_MARGIN = 1.5              # a shot's dissolve reaches ~1 s into its neighbours: they are part of the piece's look
+
+
+def shot_segments(data, nframes, k, seg_frames=None):
+    """owner 2026-12-08: "make each beat a finished clip ... the stitch just joins the clips". [(first, last)] frame ranges cut
+    ONLY where a shot starts (a beat's start or one of its backgrounds' starts), whole shots per piece, at least
+    PIECE_MIN_SECS (or SEG_SECS when shorter) and at most SEG_SECS; a single shot longer than that is split evenly. Every frame
+    is still rendered from the whole timeline, so a dissolve across a cut looks exactly as in one render. Falls back to
+    segments() when the timeline has no shot starts or gives fewer than k pieces."""
+    seg_frames = seg_frames or SEG_SECS * FPS
+    lo = min(PIECE_MIN_SECS * FPS, seg_frames)
+    cuts = {0, nframes}
+    for bt in data.get("beats") or []:
+        st = float(bt.get("start", 0))
+        cuts.add(int(round(st * FPS)))
+        for bg in bt.get("bgs") or []:
+            cuts.add(int(round((st + float(bg.get("from", 0) or 0)) * FPS)))
+    cuts = sorted(c for c in cuts if 0 <= c <= nframes)
+    out, a = [], 0
+    for c in cuts[1:]:
+        if c - a < lo and c != nframes: continue
+        if c - a > seg_frames:   # one long shot (or the tail): even parts no longer than seg_frames
+            n = -(-(c - a) // seg_frames)
+            edges = [a + round(i * (c - a) / n) for i in range(n + 1)]
+            out += [(edges[i], edges[i + 1] - 1) for i in range(n)]
+        else:
+            out.append((a, c - 1))
+        a = c
+    if len(out) > 1 and out[-1][1] - out[-1][0] + 1 < lo // 2:   # a scrap at the end joins the piece before it
+        out[-2:] = [(out[-2][0], out[-1][1])]
+    return out if len(out) >= k else segments(nframes, k, seg_frames)
+
+
+def _slice(bt, t0, t1):
+    """What a beat shows between t0 and t1 (seconds in the timeline, with SIG_MARGIN): its own fields plus the backgrounds,
+    words, emoji and graphics that can be on screen then - so a change to another shot of the same beat leaves this piece."""
+    st = float(bt.get("start", 0)); a, b = t0 - st - SIG_MARGIN, t1 - st + SIG_MARGIN
+    bgs = bt.get("bgs") or []
+    keep = []
+    for i, bg in enumerate(bgs):
+        f = float(bg.get("from", 0) or 0)
+        e = float(bgs[i + 1].get("from", 0) or 0) if i + 1 < len(bgs) else float(bt.get("dur", 0))
+        if f < b and e > a: keep.append(bg)
+    out = {k: v for k, v in bt.items() if k not in ("bgs", "words", "icons", "graphics")}
+    out["bgs"] = keep
+    out["words"] = [w for w in bt.get("words") or [] if isinstance(w, (list, tuple)) and len(w) >= 3 and w[1] < b and w[2] > a]
+    out["icons"] = [x for x in bt.get("icons") or [] if float(x.get("at", 0)) < b and float(x.get("at", 0)) + float(x.get("dur", 0)) > a]
+    out["graphics"] = [g for g in bt.get("graphics") or [] if float(g.get("at", 0)) < b]   # a graphic may stay on: all up to here
+    return out
+
+
 def _strip(x):
     """The timeline without keys that change how a frame is decoded but not what it shows."""
     if isinstance(x, dict): return {k: _strip(v) for k, v in x.items() if k != "decoder"}
@@ -499,8 +551,8 @@ def segment_sigs(props_data, audio_sig, parts):
     out = {}
     for a, b in parts:
         t0, t1 = a / FPS, (b + 1) / FPS
-        sl = [bt for bt in beats
-              if float(bt.get("start", 0)) < t1 and float(bt.get("start", 0)) + float(bt.get("dur", 0)) > t0]
+        sl = [_slice(bt, t0, t1) for bt in beats
+              if float(bt.get("start", 0)) < t1 + SIG_MARGIN and float(bt.get("start", 0)) + float(bt.get("dur", 0)) > t0 - SIG_MARGIN]
         h = hashlib.sha1(f"{a}-{b}|{audio_sig}|{glob}|".encode("utf-8")
                          + json.dumps(sl, sort_keys=True, ensure_ascii=False).encode("utf-8"))
         out[(a, b)] = h.hexdigest()[:12]
@@ -571,7 +623,8 @@ def _render_chunked(job, cfg, log, stop, rdir, tmp, total, k, cmd, pub=None, cdi
     pub = Path(pub) if pub else job / "build" / "public"
     cdir = Path(cdir) if cdir else job / "build" / "_chunks"; cdir.mkdir(parents=True, exist_ok=True)
     props = Path(next(a.split("=", 1)[1] for a in cmd if a.startswith("--props=")))
-    parts = segments(nframes, k)
+    parts = (shot_segments(json.loads(props.read_text(encoding="utf-8")), nframes, k) if cfg.get("beat_clips", True)
+             else segments(nframes, k))
     audio_sig = _file_sig(pub / "voice.wav") if (pub / "voice.wav").exists() else ""
 
     def sigs():
@@ -676,9 +729,12 @@ def _render_chunked(job, cfg, log, stop, rdir, tmp, total, k, cmd, pub=None, cdi
              "-c:a", "aac", "-b:a", "320k", "-movflags", "+faststart", tmp, timeout=3600)
     if abs(media.dur(tmp) - total) > 1.0: raise RuntimeError(f"joined video is {media.dur(tmp):.1f}s, expected {total:.1f}s")
     el = max(1, time.time() - t_start)
-    log(f"  joined {len(parts)} piece(s): {media.dur(tmp) / 60:.1f} min"
+    log(f"  joined {len(parts)} beat clip(s) with FFmpeg: {media.dur(tmp) / 60:.1f} min"
         + (f" (rendered at {rendered / el * 60:.0f} frames/min)" if rendered else ""))
-    shutil.rmtree(cdir, ignore_errors=True)
+    # owner 2026-12-08: the beat clips stay (a repair re-renders only the clips whose shots changed, then joins again); the
+    # bundle (a copy of every media file) goes
+    shutil.rmtree(cdir / "bundle", ignore_errors=True); stamp.unlink(missing_ok=True)
+    for f in (vl, al): f.unlink(missing_ok=True)
     cleanup_remotion_temp(t_start - 120, log)
 
 

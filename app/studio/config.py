@@ -118,6 +118,7 @@ DEFAULTS = {
     "youtube_main_visibility": "Unlisted",   # main-channel saves (youtube_main.py): Unlisted so end screens work; "Private" to hide
     "owner_name": "Tariq Hasnain",    # never said in narration; a source from this channel counts as the owner's own video
     "auto_target_min": 15,            # Auto length: about this many minutes, longer only when essential (writer.length_target)
+    "beat_clips": True,               # owner 2026-12-08: pieces = whole shots (beat clips), kept after the FFmpeg join for repairs
     "render_parallel": 3,             # long videos render as this many chunks at once (1 = one piece); falls back to one piece on failure (one Chrome per render is serial; explainer.py)
     "job_warn_hours": 3,              # a job running longer gets a warning on its page and in its log (pipeline._slow_job_watcher)
     "render_workers_auto": 4,         # best measured on this PC (2026-11-19: 4 workers 178 frames/min; 2 -> 90, 6 -> 120, 8 -> 133)

@@ -68,7 +68,8 @@ def test_a_changed_beat_only_invalidates_the_pieces_that_show_it():
     before = explainer.segment_sigs(data, "a", parts)
     changed = json.loads(json.dumps(data)); changed["beats"][4]["bgs"][0] = {"type": "graphic", "g": {"kind": "headline"}}
     after = explainer.segment_sigs(changed, "a", parts)
-    assert [p for p in parts if before[p] != after[p]] == [(240, 299)]
+    hit = [p for p in parts if before[p] != after[p]]
+    assert (240, 299) in hit and set(hit) <= {(180, 239), (240, 299), (300, 359)}   # its piece + the dissolves into its neighbours
     decoded = json.loads(json.dumps(data))
     for bt in decoded["beats"]: bt["bgs"][0]["decoder"] = "browser"  # how a frame is decoded, not what it shows
     assert explainer.segment_sigs(decoded, "a", parts) == before
@@ -109,7 +110,8 @@ def test_a_crashed_piece_is_retried_alone_and_nothing_finished_is_redone(tmp_pat
     assert calls.count("120-179") == 2                                   # the crashed piece, once more
     assert all(calls.count(k) == 1 for k in set(calls) if k != "120-179")   # every other piece rendered exactly once
     assert any("piece 120-179 failed (Error: Target closed" in m and "now 2 at a time" in m for m in logs)
-    assert not (job / "build" / "_chunks").exists()
+    ch = job / "build" / "_chunks"                                       # owner 2026-12-08: the beat clips stay for repairs,
+    assert not (ch / "bundle").exists() and len(list(ch.glob("p*.mp4"))) == 6   # the bundle (a media copy) goes
 
 
 def test_a_stuck_piece_is_killed_and_retried(tmp_path, monkeypatch):
@@ -171,3 +173,29 @@ def test_low_ram_runs_one_piece_at_a_time_instead_of_crashing(tmp_path, monkeypa
     explainer._render_chunked(job, {}, logs.append, lambda: False, rdir, out, 12.0, 3, cmd)
     assert peak["n"] == 1 and abs(media.dur(out) - 12.0) < 0.15
     assert any("GB RAM free: waiting" in m for m in logs)
+
+
+def test_beat_clips_are_cut_only_where_a_shot_starts():
+    """Owner 2026-12-08: each piece is whole shots (a finished beat clip), never cut mid-shot; long shots split evenly."""
+    beats = [{"id": "s0", "start": 0.0, "dur": 30.0, "bgs": [{"from": 0}, {"from": 3.0}, {"from": 12.0}, {"from": 20.5}]},
+             {"id": "s1", "start": 30.0, "dur": 300.0, "bgs": [{"from": 0}]}]
+    parts = explainer.shot_segments({"beats": beats}, 330 * 30, 3)
+    starts = {0, 90, 360, 615, 900}
+    assert parts[0][0] == 0 and parts[-1][1] == 330 * 30 - 1
+    assert all(b2 == a1 - 1 for (_, b2), (a1, _) in zip(parts, parts[1:]))
+    assert (0, 359) in parts and (360, 614) in parts and (615, 899) in parts      # 3 s shot joins the next; >= 8 s pieces
+    assert all(b - a + 1 <= explainer.SEG_SECS * 30 for a, b in parts)             # the 300 s shot is split evenly
+    assert all(a in starts or a > 900 for a, _ in parts)
+
+
+def test_a_changed_shot_only_invalidates_its_own_beat_clip():
+    beats = [{"id": "s0", "start": 0.0, "dur": 40.0, "words": [["hi", 1.0, 1.4], ["there", 30.0, 30.4]],
+              "bgs": [{"type": "image", "src": "a.jpg", "from": 0}, {"type": "image", "src": "b.jpg", "from": 10.0},
+                      {"type": "image", "src": "c.jpg", "from": 20.0}, {"type": "image", "src": "d.jpg", "from": 30.0}], "graphics": []}]
+    data = {"total": 40.0, "beats": beats}
+    parts = explainer.shot_segments(data, 1200, 3)
+    assert parts == [(0, 299), (300, 599), (600, 899), (900, 1199)]
+    before = explainer.segment_sigs(data, "a", parts)
+    changed = json.loads(json.dumps(data)); changed["beats"][0]["bgs"][3]["src"] = "e.jpg"
+    after = explainer.segment_sigs(changed, "a", parts)
+    assert [p for p in parts if before[p] != after[p]] == [(600, 899), (900, 1199)]   # its clip + the one its dissolve touches
