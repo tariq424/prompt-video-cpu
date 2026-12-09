@@ -551,6 +551,79 @@ def _cast_names(job, bible=None, in_source=lambda e: False):
     return sorted(names, key=len, reverse=True)
 
 
+# ---------------------------------------------------------------- parallel beats (owner 2026-12-08: "build the parallel beats too")
+# The planning stage makes several beats' assets at once. Each engine has its own limit, so one Unreal editor, one signed-in
+# Grok browser and one stock search never run twice, while Atlas (a Chrome page each), Rapier and source cuts overlap.
+ENGINE = {"blender": "atlas", "pattern": "atlas", "threejs": "atlas", "motion": "atlas", "hyperframes": "atlas",
+          "physics_react": "rapier", "physics": "rapier", "source": "source", "snapshot": "source", "unreal": "unreal",
+          "grok": "grok", "stock": "stock", "archive": "stock", "asset_bible": "bible", "flow_batch": "flow"}
+LIMITS = {"atlas": 2, "rapier": 2, "source": 2, "unreal": 1, "grok": 1, "stock": 1, "bible": 1, "flow": 4}
+
+
+def engine_limits(cfg):
+    """-> limited(attempt): the attempt wrapped so each engine runs at most LIMITS[engine] at once (others: 1 each, by name)."""
+    import threading
+    lim = dict(LIMITS, **(cfg.get("engine_limits") or {}))
+    sems, guard = {}, threading.Lock()
+    def sem(name):
+        eng = ENGINE.get(name, name)
+        with guard:
+            if eng not in sems: sems[eng] = threading.BoundedSemaphore(max(1, int(lim.get(eng, 1))))
+            return sems[eng]
+    mine = threading.local()   # engines this thread already holds (pass 2's attempt wraps pass 1's: no second wait)
+    def limited(attempt):
+        def run(name):
+            held = getattr(mine, "held", None)
+            if held is None: held = mine.held = set()
+            eng = ENGINE.get(name, name)
+            if eng in held: return attempt(name)
+            with sem(name):
+                held.add(eng)
+                try: return attempt(name)
+                finally: held.discard(eng)
+        return run
+    return limited
+
+
+def _serial_save(save):
+    import threading
+    lock = threading.Lock()
+    def run(plan):
+        with lock:
+            for k in range(3):
+                try: return save(plan)
+                except RuntimeError as e:   # "dictionary changed size during iteration": another beat was mid-change
+                    if "changed size" not in str(e) or k == 2: raise
+                    time.sleep(0.2)
+    return run
+
+
+def _run_beats(cfg, log, items, fn, abort, kind="plan"):
+    """Run fn(section, visual) for every beat, beat_parallel at a time (1 = one after another, as before). The first stop,
+    pause or crash ends the rest (beats already started finish their current rung) and is raised here."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from . import gpu_lock
+    par = max(1, int(cfg.get("beat_parallel", 3) or 1))
+    if par == 1 or len(items) < 2:
+        for sec, v in items: fn(sec, v)
+        return
+    owner = threading.get_ident() if gpu_lock.held_by_me() else None
+    log(f"Planning stage: {len(items)} beat(s), up to {par} at a time" + (" (pass 2)" if kind != "plan" else ""))
+    def one(it):
+        if owner is not None: gpu_lock.lend_to_me(owner)
+        try:
+            if abort: return
+            fn(*it)
+        except BaseException as e:
+            abort.append(e)
+        finally:
+            gpu_lock.unlend()
+    with ThreadPoolExecutor(max_workers=par) as pool:
+        list(pool.map(one, items))
+    if abort: raise abort[0]
+
+
 def long_assets(job, plan, cfg, wg, log, stop, save=None):
     """Use each slot's narration, then independently walk source plus the shared registry. `save(plan)` after every beat, so a
     Resume keeps every beat that already fired."""
@@ -629,181 +702,190 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
     def _stop_asked():   # 2026-12-08: "Stop video" / "Pause now" take effect between beats (the walk only saw a hard stop)
         try: return bool(json.loads((job / "state.json").read_text(encoding="utf-8")).get("pause_req"))
         except (OSError, ValueError): return False
-    for section in plan["sections"]:
-        for visual in section.get("visuals", []):
-            if visual.get("edit_bgs") or visual.get("edit_clip"):
-                continue
-            if stop(): raise RuntimeError("cancelled")
-            if _stop_asked():
-                from .debug import Paused
-                raise Paused({"kind": "manual", "label": "Paused: manual", "where": f"broll {visual['id']}", "beat": None, "n": None,
-                              "t": time.strftime("%H:%M:%S")})
-            if kept_from_last_run(job, visual):
-                kept += 1; continue
-            bid = visual["id"]
-            work = job / "build" / "director" / bid
-            work.mkdir(parents=True, exist_ok=True)
-            vo = visual["director"]["vo"]
-            ctx = {"cfg": cfg, "job": job, "visual": visual, "prompt": vo, "section_vo": vo,
-                   "stage_prompt": visual.get("template_prompt"),
-                   "slot_id": bid, "log": log, "wg": wg, "stop": stop, "work": work, "director": True,
-                   "src_mp4": render._source_video(job)}
-            ctx["render_unreal"] = lambda c: template_clip(c, "unreal")
-            ent = asset_bible.match(bible, vo)
-            if ent: ctx["seed"], ctx["seed_kind"], ctx["seed_name"] = str(job / ent["file"]), ent["kind"], ent.get("name") or ent.get("id")   # video seed + Atlas photo board
-            # the place stands behind the STAGE scene: the one this line names, else the one its section names, else the
-            # video's main place (test 2026-12-02: "a single one costs ten billion" and the Moody's line never said "data
-            # center", so their STAGE scenes had no backdrop)
-            loc = asset_bible.backdrop(bible, vo) or asset_bible.backdrop(bible, section.get("vo")) or asset_bible.main_location(bible)
-            if loc: ctx["backdrop"] = str(job / loc["file"])
-            def attempt(name, visual=visual, bid=bid, vo=vo, work=work, ctx=ctx):   # bound now: pass 2 calls it later
-                if name == "source":
-                    sec_ = {**visual, "vo": vo}
-                    if not visual["director"]["source_allowed"]:
-                        # owner 2026-12-04: a line about a person the source shows plays a real clip of them, never a
-                        # cut-out of their picture on a STAGE scene
-                        req = None
-                        if ctx.get("seed_kind") == "character" and cfg.get("source_people_first", True):
-                            feat = _face(ctx["seed"])
-                            if feat is not None:
-                                sec_["person_feat"] = feat
-                                req = source_visuals.person_request(job, vo, _frac.get(bid), taken=_taken(), feat=feat)
-                            else:
-                                log(f"  {bid}: {ctx.get('seed_name') or 'the person'} could not be matched to a face in the source; no person clip")
-                        if not req:
-                            # owner 2026-12-04: "source clip would have sufficed" - planned as a BACKUP (after the
-                            # pictures), the source's own moment for this line is used rather than an AI still or a sketch
-                            ch = roadmap.names(rm, bid) if rm else None
-                            if ch and "source" in ch and ch.index("source") > 0:
-                                sec_bk = {**sec_, "director": {**visual["director"], "source_allowed": True}}
-                                sec_bk.pop("source_visual", None)
-                                item = source_visuals.make(cfg, job, job / "build", sec_bk, log)
-                                if not item:
-                                    return "failed", "no source moment matches this line", None
-                                rel = str(Path(item["path"]).relative_to(job)).replace("\\", "/")
-                                rung_guard.check_live()
-                                for field in ("g", "chart", "illustration"):
-                                    visual.pop(field, None)
-                                visual.update(type="motion" if item["type"] == "video" else "still", stock=rel,
-                                              stock_src="source", tag=item["tag"], timestamp=item.get("timestamp"))
-                                return "fired", f"source at {item.get('timestamp')}s (backup: the moment this point is made)", item
-                            return "skipped", "context/fact/joke needs independent illustration", None
-                        log(f"  {bid}: a line about {ctx.get('seed_name') or 'a person'}: their own clip from the source at {req['start']:.1f}s")
-                        tried = list(_taken())
-                        for _ in range(3):   # a moment with no well-framed face is refused; two other moments are tried
-                            item = source_visuals.make(cfg, job, job / "build", {**sec_, "source_visual": req,
-                                                       "director": {**visual["director"], "source_allowed": True}}, log)
-                            if item: break
-                            tried.append(req["start"])
-                            req = source_visuals.person_request(job, vo, _frac.get(bid), taken=tuple(tried), feat=feat)
-                            if not req: break
-                    else:
-                        item = source_visuals.make(cfg, job, job / "build", sec_, log)
-                    if not item:
-                        return "failed", "no suitable source asset; continue full ladder", None
-                    rel = str(Path(item["path"]).relative_to(job)).replace("\\", "/")
-                    rung_guard.check_live()
-                    for field in ("g", "chart", "illustration"):
-                        visual.pop(field, None)
-                    visual.update(type="motion" if item["type"] == "video" else "still", stock=rel,
-                                  stock_src="source", tag=item["tag"], timestamp=item.get("timestamp"))
-                    return "fired", f"source at {item.get('timestamp')}s", item
-                if name == "snapshot":
-                    pic = work / "snapshot.jpg"
-                    bk = roadmap.backup(rm, bid) if rm else None
-                    if bk and (job / bk["file"]).is_file():   # the backup made right after the plan (backups in tow)
-                        shutil.copy2(job / bk["file"], pic); got = (pic, bk["t"], bk["credit"])
-                    else:
-                        got = source_visuals.still_of_source(cfg, job, {**visual, "vo": vo}, pic, log, frac=_frac.get(bid))
-                    if not got:
-                        return "failed", "no source video to take a still from", None
-                    _, t, credit = got
-                    rung_guard.check_live()
-                    for field in ("g", "chart", "illustration"):
-                        visual.pop(field, None)
-                    visual.update(type="still", stock=str(pic.relative_to(job)).replace("\\", "/"), stock_src="source",
-                                  tag=f"SOURCE · {credit[:40]}", timestamp=t)
-                    return "fired", f"a still of the source at {t:.1f}s", {"path": str(pic), "rung": "snapshot"}
-                if name == "pattern":
-                    from . import stage_rung, scene_beats
-                    clip = stage_rung.render_pattern(cfg, work / "pattern.mp4", ctx.get("width", 1920), ctx.get("height", 1080),
-                                                     max(3.0, float(ctx.get("duration") or 6.0)), scene_beats.last_look(job / "build" / "director"), log, bid)
-                    if not clip:
-                        return "failed", "the pattern did not render", None
-                    rung_walk._apply_motion(ctx, clip, "GENERATED · PATTERN")
-                    return "fired", "an abstract STAGE pattern", {"clip": str(clip), "_ctx": ctx}
-                if name == "grok":
-                    # owner 2026-12-06: Grok (the media routes' signed-in grok profile) before stock - a clip, else a still,
-                    # upscaled onto the frame over a blurred fill (grok_rung.py)
-                    from . import grok_rung
-                    # premade before the walk (grok_rung.prebake): the beat's file just goes into its slot
-                    clip, still, why = grok_rung.make(cfg, job, bid, "", work / "grok", log, premade_only=True)
-                    if clip:
-                        r = rung_walk._fire_picture(ctx, "grok", clip, still, why)
-                        if r[0] == "fired":
-                            return r
-                        log(f"  {bid}: the Grok clip failed its check ({str(r[1])[:80]})")
-                    if still:
-                        return rung_walk.picture_attempt(ctx, still, why, name="grok")
-                    return ("skipped" if "off" in why or "not set up" in why else "failed"), why, None
-                if name == "archive":   # the planner's public-domain / CC picks: no stock budget, no library search
-                    return _stock(cfg, job, work, bid, vo, visual, log, stop, archive_only=True)
-                if name == "stock":
-                    # 2026-12-06 Weinstein job: stock took 25.5 min for 9 clips (40 beats tried; people banned, too dark,
-                    # blurry). A per-job budget and a hit-rate stop: once it is spent, beats go straight to the rungs below.
-                    sb = _STOCK.setdefault(str(job), {"secs": 0.0, "tries": 0, "hits": 0})
-                    cap = float(cfg.get("stock_budget_min", 8)) * 60
-                    if sb["secs"] >= cap:
-                        return "skipped", f"stock time budget used ({cap / 60:.0f} min this job)", None
-                    if sb["tries"] >= 6 and sb["hits"] < 0.2 * sb["tries"]:
-                        return "skipped", f"stock is finding little for this story ({sb['hits']} of {sb['tries']})", None
-                    sb["tries"] += 1; _t0 = time.time()
-                    try:
-                        got = _stock(cfg, job, work, bid, vo, visual, log, stop)
-                    finally:
-                        sb["secs"] += time.time() - _t0
-                    if got[0] == "fired": sb["hits"] += 1
-                    return got
-                if name == "blender" and cfg.get("blender_on", True):
-                    clip, why = template_clip(ctx, name)
-                    if clip and media.ok(clip):
-                        rung_walk._apply_motion(ctx, clip, "GENERATED · ATLAS" if why.startswith("STAGE") else "GENERATED · BLENDER")
-                        return "fired", why, {"clip": str(clip), "_ctx": ctx}
-                return rung_walk.production_attempt(name, ctx)
-            chain = roadmap.names(rm, bid) if rm else None
-            if chain:
-                # assets first: the source clip it plans, or the .js / Rapier scene it plans, is made now; whatever is left waits
-                # for the ONE Flow message and then walks the rest of its chain (Flow timed out -> plan B: Rapier / atlas)
-                k = min([chain.index(n) for n in ("asset_bible", "flow_batch") if n in chain] or [len(chain)])
-                rung = rung_walk.climb(bid, vo, vo, budgeted(bid, attempt), log, stop, names=chain[:k], guard=rung_guard.for_job(job)) if k else None
-                if rung:
-                    _finish_long(job, visual, bid, rung, log, save, plan); continue
-                planned.add(bid); pending.append((visual, vo, attempt, chain[k:], ctx)); continue
-            names = roadmap.legal_head(rung_walk.walk_names(vo))
-            # owner 2026-12-03: "if none of the rungs fire then don't force it": a still of the source, else an abstract STAGE
-            # pattern, before any drawn animation (the drawn floor runs only if both fail; the card stays last)
-            tail = names[names.index("static_image") + 1:] if "static_image" in names else names   # a triggered .js rung up front is not the floor
-            drawn = [n for n in tail if n in ("studio3d", "physics", "motion", "hyperframes", "threejs", "illustration")]
-            at = names.index(drawn[0]) if drawn else names.index("card") if "card" in names else len(names)
-            names[at:at] = ["snapshot", "pattern"]
-            names = rung_walk.atlas_first(names, vo)
-            if ent and ent["kind"] == "character" and loc and "blender" in names and cfg.get("stage_bible_scenes", True)                     and cfg.get("stage_people_cutouts", False):   # the photo-board scene needs the person cut out
-                # owner 2026-12-02: "map his bible picture onto a 3D panel, but build actual 3D server racks behind him": a line
-                # about a bible person in a bible place is a STAGE scene first (photo board, the place behind, 3D objects)
-                names.remove("blender"); names.insert(1, "blender")
-            from .rungs import physics_after_stage; names = physics_after_stage(names)   # physics_react just below STAGE, wherever STAGE went
-            if batch_on:
-                # owner 2026-11-30: the cheap pass first (source, the STAGE rung for figures, stock); the beats still without
-                # a picture go to Flow in ONE batch, then walk the rest of the ladder with their Flow picture first
-                # owner 2026-12-07 eve: Flow is the primary B-roll; public archives fill gaps after it, like Grok
-                cut = min(names.index(n) for n in ("archive", "grok", "stock", "meta_chain", "ai_image") if n in names)   # Grok: prebaked after Flow
-                rung = rung_walk.climb(bid, vo, vo, attempt, log, stop, names=names[:cut], guard=rung_guard.for_job(job))
-                if not rung:
-                    pending.append((visual, vo, attempt, names[cut:], ctx)); continue
-            else:
-                rung = rung_walk.climb(bid, vo, vo, attempt, log, stop, names=names, guard=rung_guard.for_job(job))
-            _finish_long(job, visual, bid, rung, log, save, plan)
+    abort = []   # the first stop / pause / crash in any beat ends the rest
+    limited = engine_limits(cfg)
+    if save:   # beats finish side by side: one plan write at a time (a write that meets a beat mid-change is retried)
+        save = _serial_save(save)
+    def beat1(section, visual):
+        nonlocal kept
+        if abort: return
+        if visual.get("edit_bgs") or visual.get("edit_clip"):
+            return
+        if stop(): raise RuntimeError("cancelled")
+        if _stop_asked():
+            from .debug import Paused
+            raise Paused({"kind": "manual", "label": "Paused: manual", "where": f"broll {visual['id']}", "beat": None, "n": None,
+                          "t": time.strftime("%H:%M:%S")})
+        if kept_from_last_run(job, visual):
+            kept += 1; return
+        bid = visual["id"]
+        work = job / "build" / "director" / bid
+        work.mkdir(parents=True, exist_ok=True)
+        vo = visual["director"]["vo"]
+        ctx = {"cfg": cfg, "job": job, "visual": visual, "prompt": vo, "section_vo": vo,
+               "stage_prompt": visual.get("template_prompt"),
+               "slot_id": bid, "log": log, "wg": wg, "stop": stop, "work": work, "director": True,
+               "src_mp4": render._source_video(job)}
+        ctx["render_unreal"] = lambda c: template_clip(c, "unreal")
+        ent = asset_bible.match(bible, vo)
+        if ent: ctx["seed"], ctx["seed_kind"], ctx["seed_name"] = str(job / ent["file"]), ent["kind"], ent.get("name") or ent.get("id")   # video seed + Atlas photo board
+        # the place stands behind the STAGE scene: the one this line names, else the one its section names, else the
+        # video's main place (test 2026-12-02: "a single one costs ten billion" and the Moody's line never said "data
+        # center", so their STAGE scenes had no backdrop)
+        loc = asset_bible.backdrop(bible, vo) or asset_bible.backdrop(bible, section.get("vo")) or asset_bible.main_location(bible)
+        if loc: ctx["backdrop"] = str(job / loc["file"])
+        def attempt(name, visual=visual, bid=bid, vo=vo, work=work, ctx=ctx):   # bound now: pass 2 calls it later
+            if name == "source":
+                sec_ = {**visual, "vo": vo}
+                if not visual["director"]["source_allowed"]:
+                    # owner 2026-12-04: a line about a person the source shows plays a real clip of them, never a
+                    # cut-out of their picture on a STAGE scene
+                    req = None
+                    if ctx.get("seed_kind") == "character" and cfg.get("source_people_first", True):
+                        feat = _face(ctx["seed"])
+                        if feat is not None:
+                            sec_["person_feat"] = feat
+                            req = source_visuals.person_request(job, vo, _frac.get(bid), taken=_taken(), feat=feat)
+                        else:
+                            log(f"  {bid}: {ctx.get('seed_name') or 'the person'} could not be matched to a face in the source; no person clip")
+                    if not req:
+                        # owner 2026-12-04: "source clip would have sufficed" - planned as a BACKUP (after the
+                        # pictures), the source's own moment for this line is used rather than an AI still or a sketch
+                        ch = roadmap.names(rm, bid) if rm else None
+                        if ch and "source" in ch and ch.index("source") > 0:
+                            sec_bk = {**sec_, "director": {**visual["director"], "source_allowed": True}}
+                            sec_bk.pop("source_visual", None)
+                            item = source_visuals.make(cfg, job, job / "build", sec_bk, log)
+                            if not item:
+                                return "failed", "no source moment matches this line", None
+                            rel = str(Path(item["path"]).relative_to(job)).replace("\\", "/")
+                            rung_guard.check_live()
+                            for field in ("g", "chart", "illustration"):
+                                visual.pop(field, None)
+                            visual.update(type="motion" if item["type"] == "video" else "still", stock=rel,
+                                          stock_src="source", tag=item["tag"], timestamp=item.get("timestamp"))
+                            return "fired", f"source at {item.get('timestamp')}s (backup: the moment this point is made)", item
+                        return "skipped", "context/fact/joke needs independent illustration", None
+                    log(f"  {bid}: a line about {ctx.get('seed_name') or 'a person'}: their own clip from the source at {req['start']:.1f}s")
+                    tried = list(_taken())
+                    for _ in range(3):   # a moment with no well-framed face is refused; two other moments are tried
+                        item = source_visuals.make(cfg, job, job / "build", {**sec_, "source_visual": req,
+                                                   "director": {**visual["director"], "source_allowed": True}}, log)
+                        if item: break
+                        tried.append(req["start"])
+                        req = source_visuals.person_request(job, vo, _frac.get(bid), taken=tuple(tried), feat=feat)
+                        if not req: break
+                else:
+                    item = source_visuals.make(cfg, job, job / "build", sec_, log)
+                if not item:
+                    return "failed", "no suitable source asset; continue full ladder", None
+                rel = str(Path(item["path"]).relative_to(job)).replace("\\", "/")
+                rung_guard.check_live()
+                for field in ("g", "chart", "illustration"):
+                    visual.pop(field, None)
+                visual.update(type="motion" if item["type"] == "video" else "still", stock=rel,
+                              stock_src="source", tag=item["tag"], timestamp=item.get("timestamp"))
+                return "fired", f"source at {item.get('timestamp')}s", item
+            if name == "snapshot":
+                pic = work / "snapshot.jpg"
+                bk = roadmap.backup(rm, bid) if rm else None
+                if bk and (job / bk["file"]).is_file():   # the backup made right after the plan (backups in tow)
+                    shutil.copy2(job / bk["file"], pic); got = (pic, bk["t"], bk["credit"])
+                else:
+                    got = source_visuals.still_of_source(cfg, job, {**visual, "vo": vo}, pic, log, frac=_frac.get(bid))
+                if not got:
+                    return "failed", "no source video to take a still from", None
+                _, t, credit = got
+                rung_guard.check_live()
+                for field in ("g", "chart", "illustration"):
+                    visual.pop(field, None)
+                visual.update(type="still", stock=str(pic.relative_to(job)).replace("\\", "/"), stock_src="source",
+                              tag=f"SOURCE · {credit[:40]}", timestamp=t)
+                return "fired", f"a still of the source at {t:.1f}s", {"path": str(pic), "rung": "snapshot"}
+            if name == "pattern":
+                from . import stage_rung, scene_beats
+                clip = stage_rung.render_pattern(cfg, work / "pattern.mp4", ctx.get("width", 1920), ctx.get("height", 1080),
+                                                 max(3.0, float(ctx.get("duration") or 6.0)), scene_beats.last_look(job / "build" / "director"), log, bid)
+                if not clip:
+                    return "failed", "the pattern did not render", None
+                rung_walk._apply_motion(ctx, clip, "GENERATED · PATTERN")
+                return "fired", "an abstract STAGE pattern", {"clip": str(clip), "_ctx": ctx}
+            if name == "grok":
+                # owner 2026-12-06: Grok (the media routes' signed-in grok profile) before stock - a clip, else a still,
+                # upscaled onto the frame over a blurred fill (grok_rung.py)
+                from . import grok_rung
+                # premade before the walk (grok_rung.prebake): the beat's file just goes into its slot
+                clip, still, why = grok_rung.make(cfg, job, bid, "", work / "grok", log, premade_only=True)
+                if clip:
+                    r = rung_walk._fire_picture(ctx, "grok", clip, still, why)
+                    if r[0] == "fired":
+                        return r
+                    log(f"  {bid}: the Grok clip failed its check ({str(r[1])[:80]})")
+                if still:
+                    return rung_walk.picture_attempt(ctx, still, why, name="grok")
+                return ("skipped" if "off" in why or "not set up" in why else "failed"), why, None
+            if name == "archive":   # the planner's public-domain / CC picks: no stock budget, no library search
+                return _stock(cfg, job, work, bid, vo, visual, log, stop, archive_only=True)
+            if name == "stock":
+                # 2026-12-06 Weinstein job: stock took 25.5 min for 9 clips (40 beats tried; people banned, too dark,
+                # blurry). A per-job budget and a hit-rate stop: once it is spent, beats go straight to the rungs below.
+                sb = _STOCK.setdefault(str(job), {"secs": 0.0, "tries": 0, "hits": 0})
+                cap = float(cfg.get("stock_budget_min", 8)) * 60
+                if sb["secs"] >= cap:
+                    return "skipped", f"stock time budget used ({cap / 60:.0f} min this job)", None
+                if sb["tries"] >= 6 and sb["hits"] < 0.2 * sb["tries"]:
+                    return "skipped", f"stock is finding little for this story ({sb['hits']} of {sb['tries']})", None
+                sb["tries"] += 1; _t0 = time.time()
+                try:
+                    got = _stock(cfg, job, work, bid, vo, visual, log, stop)
+                finally:
+                    sb["secs"] += time.time() - _t0
+                if got[0] == "fired": sb["hits"] += 1
+                return got
+            if name == "blender" and cfg.get("blender_on", True):
+                clip, why = template_clip(ctx, name)
+                if clip and media.ok(clip):
+                    rung_walk._apply_motion(ctx, clip, "GENERATED · ATLAS" if why.startswith("STAGE") else "GENERATED · BLENDER")
+                    return "fired", why, {"clip": str(clip), "_ctx": ctx}
+            return rung_walk.production_attempt(name, ctx)
+        attempt = limited(attempt)   # 2026-12-08 parallel beats: each engine runs at most its own number at once
+        chain = roadmap.names(rm, bid) if rm else None
+        if chain:
+            # assets first: the source clip it plans, or the .js / Rapier scene it plans, is made now; whatever is left waits
+            # for the ONE Flow message and then walks the rest of its chain (Flow timed out -> plan B: Rapier / atlas)
+            k = min([chain.index(n) for n in ("asset_bible", "flow_batch") if n in chain] or [len(chain)])
+            rung = rung_walk.climb(bid, vo, vo, budgeted(bid, attempt), log, stop, names=chain[:k], guard=rung_guard.for_job(job)) if k else None
+            if rung:
+                _finish_long(job, visual, bid, rung, log, save, plan); return
+            planned.add(bid); pending.append((visual, vo, attempt, chain[k:], ctx)); return
+        names = roadmap.legal_head(rung_walk.walk_names(vo))
+        # owner 2026-12-03: "if none of the rungs fire then don't force it": a still of the source, else an abstract STAGE
+        # pattern, before any drawn animation (the drawn floor runs only if both fail; the card stays last)
+        tail = names[names.index("static_image") + 1:] if "static_image" in names else names   # a triggered .js rung up front is not the floor
+        drawn = [n for n in tail if n in ("studio3d", "physics", "motion", "hyperframes", "threejs", "illustration")]
+        at = names.index(drawn[0]) if drawn else names.index("card") if "card" in names else len(names)
+        names[at:at] = ["snapshot", "pattern"]
+        names = rung_walk.atlas_first(names, vo)
+        if ent and ent["kind"] == "character" and loc and "blender" in names and cfg.get("stage_bible_scenes", True)                     and cfg.get("stage_people_cutouts", False):   # the photo-board scene needs the person cut out
+            # owner 2026-12-02: "map his bible picture onto a 3D panel, but build actual 3D server racks behind him": a line
+            # about a bible person in a bible place is a STAGE scene first (photo board, the place behind, 3D objects)
+            names.remove("blender"); names.insert(1, "blender")
+        from .rungs import physics_after_stage; names = physics_after_stage(names)   # physics_react just below STAGE, wherever STAGE went
+        if batch_on:
+            # owner 2026-11-30: the cheap pass first (source, the STAGE rung for figures, stock); the beats still without
+            # a picture go to Flow in ONE batch, then walk the rest of the ladder with their Flow picture first
+            # owner 2026-12-07 eve: Flow is the primary B-roll; public archives fill gaps after it, like Grok
+            cut = min(names.index(n) for n in ("archive", "grok", "stock", "meta_chain", "ai_image") if n in names)   # Grok: prebaked after Flow
+            rung = rung_walk.climb(bid, vo, vo, attempt, log, stop, names=names[:cut], guard=rung_guard.for_job(job))
+            if not rung:
+                pending.append((visual, vo, attempt, names[cut:], ctx)); return
+        else:
+            rung = rung_walk.climb(bid, vo, vo, attempt, log, stop, names=names, guard=rung_guard.for_job(job))
+        _finish_long(job, visual, bid, rung, log, save, plan)
+    _run_beats(cfg, log, [(sec, v) for sec in plan["sections"] for v in sec.get("visuals", [])], beat1, abort, kind="plan")
     if pending:
+        _pos = {v["id"]: n for n, v in enumerate(v for sec in plan["sections"] for v in sec.get("visuals", []))}
+        pending.sort(key=lambda x: _pos.get(x[0]["id"], 0))   # beats finished pass 1 side by side: back in story order
         # the facts go ONCE at the top of the Flow message (flow_batch.run), not on every scene: 20 x the facts made a 33,000-
         # character message and Flow made nothing (seaweed job, 2026-11-30); each scene gets its short written shot
         # owner 2026-12-02: each scene names the Asset Bible person/place it shows, in the bible's own words, so Flow's
@@ -865,7 +947,8 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
         grok_rung.prebake(cfg, job, g_items, log, stop)
         order = [v["id"] for sec in plan["sections"] for v in sec.get("visuals", [])]
         bible_shown = {}   # beat id -> the bible entity whose still it shows
-        for visual, vo, attempt, rest, ctx in pending:
+        def beat2(item):
+            visual, vo, attempt, rest, ctx = item
             bid = visual["id"]
             def second(name, attempt=attempt, bid=bid, ctx=ctx):
                 if name == "asset_bible":
@@ -916,8 +999,9 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
                     return rung_walk.picture_attempt(ctx, pic, "Flow batch picture")
                 return attempt(name)
             first = (["asset_bible"] if bible.get("entities") else []) + ["flow_batch"]
-            rung = rung_walk.climb(bid, vo, vo, budgeted(bid, second), log, stop, names=rest if bid in planned else first + rest, guard=rung_guard.for_job(job))
+            rung = rung_walk.climb(bid, vo, vo, budgeted(bid, limited(second)), log, stop, names=rest if bid in planned else first + rest, guard=rung_guard.for_job(job))
             _finish_long(job, visual, bid, rung, log, save, plan)
+        _run_beats(cfg, log, [(it, None) for it in pending], lambda it, _: beat2(it), abort, kind="pass2")
     if kept:
         log(f"Director: {kept} beat(s) kept from the last run (their ladder already fired); only the rest were walked")
     if rm: roadmap.check(job, plan, log)

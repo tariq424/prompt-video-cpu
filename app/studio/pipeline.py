@@ -4,15 +4,15 @@ from pathlib import Path
 from . import config, transcript, writer, render, assemble, media, sources, short, debug, gpu_lock
 from .wangp import WanGP
 
-STAGES = ["transcript", "script", "short_script", "review", "short_stock", "short_voice", "short_fallback", "short_review", "short_render",
-          "charts", "voice", "captions", "broll", "presenter", "motion", "stills", "assemble"]
-LONG = {"script", "charts", "voice", "captions", "broll", "presenter", "motion", "stills", "assemble"}
-SHORT = {"short_script", "short_stock", "short_voice", "short_fallback", "short_review", "short_render"}
+STAGES = ["transcript", "script", "short_script", "review", "short_stock", "short_voice", "short_fallback", "short_review", "short_premake", "short_render",
+          "charts", "voice", "captions", "broll", "presenter", "motion", "stills", "premake", "assemble"]
+LONG = {"script", "charts", "voice", "captions", "broll", "presenter", "motion", "stills", "premake", "assemble"}
+SHORT = {"short_script", "short_stock", "short_voice", "short_fallback", "short_review", "short_premake", "short_render"}
 def stages_for(mode): return [s for s in STAGES if not ((mode == "short" and s in LONG) or (mode == "long" and s in SHORT))]
 
 SMOKE_SECS = 30.0   # "smoke test" Shorts: about 75 words of narration including the closing line
 
-GPU_STAGES = {"charts", "voice", "captions", "presenter", "motion", "stills", "assemble", "broll",
+GPU_STAGES = {"charts", "voice", "captions", "presenter", "motion", "stills", "premake", "assemble", "broll", "short_premake",
               "short_stock", "short_voice", "short_fallback", "short_review", "short_render"}   # every render stage (Claude: the draft left out short_render/assemble/charts)
 
 
@@ -90,8 +90,8 @@ def _length_check(j, out, target, what, log):
     except Exception as e: log(f"  length check skipped ({str(e)[:120]})")
 
 
-SHORT_STAGES = {"short_script", "short_stock", "short_voice", "short_fallback", "short_review", "short_render"}
-LONG_STAGES = {"script", "charts", "voice", "captions", "broll", "presenter", "motion", "stills", "assemble"}
+SHORT_STAGES = {"short_script", "short_stock", "short_voice", "short_fallback", "short_review", "short_premake", "short_render"}
+LONG_STAGES = {"script", "charts", "voice", "captions", "broll", "presenter", "motion", "stills", "premake", "assemble"}
 
 def output_of(st):
     return "short" if st in SHORT_STAGES else "explainer" if st in LONG_STAGES else "both"
@@ -552,7 +552,7 @@ class Studio:
             except Exception as e:
                 j = self.job(jid); j.log("ERROR: " + str(e)); j.log(traceback.format_exc()[-1500:])
                 n = int(j.state.get("auto_retries", 0))
-                rendering = j.state.get("stage") in ("charts", "voice", "captions", "presenter", "motion", "stills", "assemble", "broll", "short_stock", "short_voice", "short_fallback", "short_review", "short_render")
+                rendering = j.state.get("stage") in ("charts", "voice", "captions", "presenter", "motion", "stills", "premake", "assemble", "broll", "short_stock", "short_voice", "short_fallback", "short_review", "short_premake", "short_render")
                 if jid in self.cancel and "cancelled" in str(e):   # hard stop (Abort) interrupted a step: stopped, not an error
                     self.cancel.discard(jid); j.save(status="stopped", cancelled=True); j.log("Stopped")
                 elif rendering and n < 3 and jid not in self.cancel:
@@ -805,6 +805,8 @@ class Studio:
                     log("Visual review: choose a treatment for each beat on the job page (or Approve all remaining)." if vm == "every" else
                         "Visual review: some beats are uncertain; check them on the job page (or Approve all remaining)."); return
                 if rv: review.close(j.dir)
+            elif st == "short_premake":   # owner 2026-12-08: every camera move and card of the Short made before its timeline walk
+                from . import premake; premake.run_short(j.dir, j.short_plan(), cfg, log, stop)
             elif st in ("short_stock", "short_voice", "short_fallback", "short_render"):
                 sp = j.short_plan()
                 if st == "short_stock":
@@ -906,6 +908,9 @@ class Studio:
                 elif st == "stills":
                     if any(v["type"] == "still" and not v.get("stock") for x in plan["sections"] for v in x["visuals"]): _want_wangp(wg, cfg, log)
                     render.do_stills(j.dir, plan, cfg, wg, log, stop); j.save_plan(plan)   # illustrations turn stills into motion clips
+                elif st == "premake":   # owner 2026-12-08: the planning stage's last step - every last-second render made now
+                    if not (s.get("presenter", False) or cfg.get("long_renderer", "remotion") == "ffmpeg"):
+                        from . import premake; premake.run_long(j.dir, plan, cfg, log, stop)
                 elif st == "assemble":
                     if j.state.get("refresh_fallbacks"):   # Full re-render with "rebuild text-card fallbacks"
                         render.refresh_fallbacks(j.dir, plan, cfg, log, stop); j.save_plan(plan); j.save(refresh_fallbacks=False)

@@ -1805,7 +1805,16 @@ def render_flags(cfg, log=None, job=None):
 
 
 def do_render(job, plan, cfg, meta, log, stop):
+    from . import premake
+    before = premake.files(job)
+    log("Timeline walk (Short): pulling the planned files")
     total = build(job, plan, cfg, log)
+    try:
+        from . import camera_moves
+        if camera_moves.mode(cfg) == "framed": camera_moves.render_props(job / "short" / "public", cfg, log, stop)
+    except Exception as e:
+        if str(e) == "cancelled" or type(e).__name__ == "Paused": raise
+    premake.check(job, before, log, "short")
     rdir = _ensure_remotion(log)
     out_dir = job / "output"; out_dir.mkdir(exist_ok=True)
     safe = re.sub(r"[^A-Za-z0-9]+", "_", plan["title"]).strip("_")[:60] or "short"

@@ -420,9 +420,18 @@ def _render_props(job, cfg, log, stop):
     return camera_moves.render_props(pub, cfg, log, stop) if camera_moves.mode(cfg) == "framed" else pub / "teaser.json"
 
 
+def camera_moves_mode(cfg):
+    from . import camera_moves
+    return camera_moves.mode(cfg)
+
+
 def render(job, plan, cfg, meta, log, stop=lambda: False, out_name=None):
-    from . import short
+    from . import short, premake
+    before = premake.files(job)
+    log("Timeline walk: pulling the planned files")
     total = build(job, plan, cfg, log, stop)
+    if camera_moves_mode(cfg) == "framed": _render_props(job, cfg, log, stop)   # the camera moves (pre-made in the plan)
+    premake.check(job, before, log)
     rdir = short._ensure_remotion(log)
     o = job / "output"; o.mkdir(exist_ok=True)
     slug = re.sub(r"[^A-Za-z0-9]+", "_", plan["title"])[:60].strip("_") or "explainer"

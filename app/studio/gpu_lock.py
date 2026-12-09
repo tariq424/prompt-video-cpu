@@ -23,7 +23,9 @@ _lent = {}   # worker thread id -> owner thread id
 
 
 def lend_to_me(owner_tid):
-    _lent[threading.get_ident()] = owner_tid
+    # 2026-12-08 (parallel beats): a beat worker borrows the walk's hold, and a rung worker inside it borrows from the beat
+    # worker - lending follows the chain back to the thread that really holds the GPU
+    _lent[threading.get_ident()] = _lent.get(owner_tid, owner_tid)
 
 
 def unlend():

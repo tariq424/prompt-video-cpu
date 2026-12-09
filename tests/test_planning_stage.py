@@ -1,0 +1,88 @@
+"""Planning stage (owner 2026-12-08): beats made side by side under per-engine limits, every last-second render made before the
+timeline walk, and the walk at assembly reports anything it had to make."""
+import json
+import threading
+import time
+
+import pytest
+
+from studio import director, premake, gpu_lock, pipeline
+
+
+def test_each_engine_runs_at_most_its_own_number_at_once():
+    limited = director.engine_limits({})
+    live, peak, lock = {}, {}, threading.Lock()
+    def attempt(name):
+        eng = director.ENGINE.get(name, name)
+        with lock:
+            live[eng] = live.get(eng, 0) + 1; peak[eng] = max(peak.get(eng, 0), live[eng])
+        time.sleep(0.05)
+        with lock: live[eng] -= 1
+        return "fired", name, None
+    run = limited(attempt)
+    names = ["unreal"] * 4 + ["blender"] * 6 + ["grok"] * 3
+    ts = [threading.Thread(target=run, args=(n,)) for n in names]
+    for t in ts: t.start()
+    for t in ts: t.join()
+    assert peak["unreal"] == 1 and peak["grok"] == 1 and peak["atlas"] == 2
+
+
+def test_a_wrapped_attempt_inside_a_wrapped_attempt_does_not_wait_on_itself():
+    limited = director.engine_limits({})
+    inner = limited(lambda name: ("fired", "inner", None))
+    outer = limited(lambda name: inner(name))   # pass 2's second() calls pass 1's attempt() for the same rung
+    done = []
+    t = threading.Thread(target=lambda: done.append(outer("stock"))); t.start(); t.join(2)
+    assert done and done[0][0] == "fired"
+
+
+def test_beats_run_side_by_side_and_the_first_stop_is_raised():
+    seen, lock = [], threading.Lock()
+    def fn(sec, v):
+        with lock: seen.append(v)
+        time.sleep(0.05)
+    t0 = time.time()
+    director._run_beats({"beat_parallel": 3}, lambda *_: None, [(None, i) for i in range(6)], fn, [])
+    assert sorted(seen) == list(range(6)) and time.time() - t0 < 0.25
+    def bad(sec, v):
+        if v == 1: raise RuntimeError("cancelled")
+        time.sleep(0.02)
+    with pytest.raises(RuntimeError, match="cancelled"):
+        director._run_beats({"beat_parallel": 2}, lambda *_: None, [(None, i) for i in range(8)], bad, [])
+
+
+def test_gpu_hold_is_lent_down_the_chain():
+    """the walk holds the GPU; a beat worker borrows it, and a rung worker inside the beat borrows from the beat worker"""
+    main = threading.get_ident(); res = {}
+    def rung_worker(beat_tid):
+        gpu_lock.lend_to_me(beat_tid); res["rung"] = gpu_lock._lent.get(threading.get_ident()); gpu_lock.unlend()
+    def beat_worker():
+        gpu_lock.lend_to_me(main)
+        t = threading.Thread(target=rung_worker, args=(threading.get_ident(),)); t.start(); t.join()
+        gpu_lock.unlend()
+    t = threading.Thread(target=beat_worker); t.start(); t.join()
+    assert res["rung"] == main
+
+
+def test_premake_comes_before_assembly_in_both_videos():
+    long_, short_ = pipeline.stages_for("long"), pipeline.stages_for("short")
+    assert long_.index("stills") < long_.index("premake") < long_.index("assemble")
+    assert short_.index("short_review") < short_.index("short_premake") < short_.index("short_render")
+
+
+def test_the_walk_at_assembly_names_anything_it_had_to_make(tmp_path):
+    job = tmp_path / "job"; pub = job / "build" / "public" / "media"; pub.mkdir(parents=True)
+    (pub / "a.jpg").write_bytes(b"x"); logs = []
+    before = premake.files(job)
+    assert premake.check(job, before, logs.append) == [] and "nothing made at assembly" in logs[-1]
+    (pub / "late.mp4").write_bytes(b"x"); (job / "build" / "_chunks").mkdir(); (job / "build" / "_chunks" / "p0.mp4").write_bytes(b"x")
+    assert premake.check(job, before, logs.append) == ["build/public/media/late.mp4"] and "not planned" in logs[-1]
+
+
+def test_the_manifest_lists_missing_timeline_files(tmp_path):
+    job = tmp_path / "job"; root = job / "build"; (root / "public" / "img").mkdir(parents=True)
+    (root / "public" / "img" / "a.jpg").write_bytes(b"x")
+    tl = {"beats": [{"bgs": [{"src": "img/a.jpg"}, {"src": "img/b.jpg?v=3"}, {"src": "http://x/y.jpg"}]}]}
+    man = premake._write(job, root, {"sections": []}, tl, set(), 1.0, "short")
+    assert man["timeline_media"] == ["img/a.jpg", "img/b.jpg"] and man["missing"] == ["img/b.jpg"]
+    assert json.loads((root / "plan_assets.json").read_text(encoding="utf-8"))["missing"] == ["img/b.jpg"]
