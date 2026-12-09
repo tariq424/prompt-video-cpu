@@ -51,3 +51,8 @@ app/server_*.log
 _to_delete/
 /profiles/
 /tools/
+
+# Isolated CPU GUI runtime
+cpu_workspace/
+cpu_gui/vendor/
+.venv-cpu/
