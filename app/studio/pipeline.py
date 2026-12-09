@@ -285,6 +285,16 @@ class Studio:
         return 2
 
     def _enqueue(self, jid):
+        # owner 2026-12-08 ("the queue is lying"): one video at a time on the GPU, so a queued job says what it waits behind
+        try:
+            cur = self.current
+            if cur and cur != jid:
+                ahead = self.q.qsize()
+                title = self.job(cur).state.get("title") or cur
+                msg = (f"Queued: starts when '{title[:70]}' finishes" + (f" and {ahead} job(s) before it" if ahead else "")
+                       + " (one video at a time on the GPU)")
+                self.job(jid).save(queued_behind=cur, queue_note=msg); self.job(jid).log(msg)
+        except Exception: pass
         self.q.put(jid)
 
     def _refuse_live_jobs_dir(self):
