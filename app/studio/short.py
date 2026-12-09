@@ -488,6 +488,8 @@ def do_stock(job, plan, cfg, log, stop):
         from . import open_sources
         open_sources.collect(cfg, job, [(x["id"], x["vo"]) for x in plan["sections"] if not x.get("cta")], log, kind="short")
     except Exception as e: log(f"  open sources skipped ({str(e)[:120]})")
+    from . import open_fill   # owner 2026-12-08 ("no JIT"): round 2 open media gathered in the plan too
+    open_fill.prefetch(cfg, job, [(x["id"], x["vo"]) for x in plan["sections"] if not x.get("cta")], "short", log)
     slots, need = [], {}
     own = {}
     from . import clips

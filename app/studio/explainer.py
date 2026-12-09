@@ -193,12 +193,35 @@ def _portal_on():
     except Exception: return True
 
 
+def _card_over_picture(job, pub, v, s, log):
+    """Owner 2026-12-08: the worst case is the card's words over a picture, never a black card with an emoji. The picture: another
+    of our pictures in the same section, else (outside legal mode) the beat's ready source still (roadmap.prefetch_backups). -> bg or None
+    (no picture anywhere: the drawn card stays)."""
+    if not config.load().get("card_over_picture", True): return None
+    from . import cards
+    # our own pictures of the section first; the source still only outside legal mode (another creator's frame)
+    still = next((m for m in (slot_media(job, x) for x in s.get("visuals", [])
+                              if x is not v and not x.get("g") and not x.get("source_visual")) if m), None)
+    snap = job / "build" / "director" / str(v.get("id")) / "backup_snapshot.jpg"
+    if not still and snap.is_file() and not config.load().get("legal_sources", True): still = snap
+    frame = cards.frame_of(still) if still else None
+    if not frame: return None
+    try:
+        g = v["g"]; out = job / "charts" / f"_card_{v.get('id')}.jpg"
+        cards.title_card(g.get("text") or "", frame, out, g.get("sub") or "")
+    except Exception as e:
+        log(f"  {v.get('id')}: card over a picture failed ({str(e)[:80]}); the drawn card stays"); return None
+    return {"type": "image", "src": _link(out, pub, "charts"), "fit": "still", "tag": v.get("tag") or "CARD"}
+
+
 def _visual_bg(job, pub, v, slot, s, log):
     """One visual -> a Teaser background, or the branded card."""
     title = s.get("title") or ""
     if v.get("card") and (job / v["card"]).is_file():   # the designed title card
         return {"type": "image", "src": _link(job / v["card"], pub, "charts"), "fit": "still"}
     if v.get("g") and not v.get("edit_clip"):   # illustration / silhouette / card / simulation: drawn live
+        over = _card_over_picture(job, pub, v, s, log) if (v["g"] or {}).get("kind") == "headline" else None
+        if over: return over
         return {"type": "graphic", "g": v["g"], **({"tag": v["tag"]} if v.get("tag") else {})}
     if v.get("layers") and not v.get("edit_clip") and all((job / x).is_file() for x in v["layers"]):   # rembg parallax of a generated image
         return {"type": "layers", "layers": [_link(job / x, pub, "img") for x in v["layers"]], **({"tag": v["tag"]} if v.get("tag") else {})}

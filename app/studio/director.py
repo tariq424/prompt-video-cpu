@@ -580,6 +580,10 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
         open_sources.collect(cfg, job, [(v["id"], (v.get("director") or {}).get("vo") or v.get("vo") or "")
                                         for s_ in plan.get("sections", []) for v in s_.get("visuals", [])], log)
     except Exception as e: log(f"  open sources skipped ({str(e)[:120]})")
+    # owner 2026-12-08 ("no JIT"): round 2 (Gemini / DVIDS open media) is gathered here, in the plan; the build only splices it in
+    from . import open_fill
+    open_fill.prefetch(cfg, job, [(v["id"], (v.get("director") or {}).get("vo") or v.get("vo") or "")
+                                  for s_ in plan.get("sections", []) for v in s_.get("visuals", [])], "explainer", log)
     # owner 2026-12-05: a beat that has spent its budget failing rungs goes straight to its ready backup (the 8 h jobs ground
     # down the ladder beat after beat). Only time spent IN rungs counts - never the wait for the one Flow message.
     budget_s, spent = float(cfg.get("beat_budget_min", 8)) * 60, {}
@@ -622,10 +626,18 @@ def long_assets(job, plan, cfg, wg, log, stop, save=None):
         visual.update(type="motion" if item["type"] == "video" else "still", stock=rel, stock_src="source", tag=item["tag"],
                       timestamp=item.get("timestamp"))
         return item
+    def _stop_asked():   # 2026-12-08: "Stop video" / "Pause now" take effect between beats (the walk only saw a hard stop)
+        try: return bool(json.loads((job / "state.json").read_text(encoding="utf-8")).get("pause_req"))
+        except (OSError, ValueError): return False
     for section in plan["sections"]:
         for visual in section.get("visuals", []):
             if visual.get("edit_bgs") or visual.get("edit_clip"):
                 continue
+            if stop(): raise RuntimeError("cancelled")
+            if _stop_asked():
+                from .debug import Paused
+                raise Paused({"kind": "manual", "label": "Paused: manual", "where": f"broll {visual['id']}", "beat": None, "n": None,
+                              "t": time.strftime("%H:%M:%S")})
             if kept_from_last_run(job, visual):
                 kept += 1; continue
             bid = visual["id"]

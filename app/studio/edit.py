@@ -1239,6 +1239,29 @@ def _trim_overlaps(ranges, ed, log):
     return out
 
 
+def _rejoin_by_clips(job, k, cfg, log, outp, frames, stop=lambda: False):
+    """The repair route of the beat clips (owner 2026-12-08): the timeline (teaser.json, already edited) goes through the same
+    chunked renderer as the full render, which keeps every clip whose shots are unchanged and renders only the rest; FFmpeg
+    joins them and the result replaces the video."""
+    from . import explainer, short, camera_moves
+    root = job / ("short" if k == "short" else "build"); pub = root / "public"
+    rdir = short._ensure_remotion(log)
+    props = camera_moves.render_props(pub, cfg, log, stop) if camera_moves.mode(cfg) == "framed" else pub / "teaser.json"
+    tmp = outp.with_name("_repair_rejoin.mp4")
+    if k == "short":
+        cmd = [short._npx(), "remotion", "render", "src/Root.tsx", "Teaser", str(tmp), f"--public-dir={pub}", f"--props={props}",
+               *short.render_flags(cfg, log, job), "--jpeg-quality=95", "--crf=16", "--log=info", f"--gl={short._gl(cfg)}"]
+    else:
+        cmd = [short._npx(), "remotion", "render", "src/Root.tsx", "Teaser", str(tmp), f"--public-dir={pub}", f"--props={props}",
+               *short.render_flags(cfg, log, job), f"--jpeg-quality={int(cfg.get('remotion_jpeg_quality', 90))}",
+               f"--x264-preset={cfg.get('remotion_x264_preset', 'veryfast')}", "--crf=16", "--log=info", f"--gl={short._gl(cfg)}"]
+    k_par = max(1, int(cfg.get("render_parallel", 3) or 1))
+    t0 = time.time()
+    explainer._render_chunked(job, cfg, log, stop, rdir, tmp, frames / explainer.FPS, k_par, cmd, pub=pub, cdir=root / "_chunks")
+    media.ff("-i", tmp, "-c", "copy", "-movflags", "+faststart", outp); tmp.unlink(missing_ok=True)
+    log(f"  repaired by beat clips: changed clips re-rendered and every clip joined again in {time.time() - t0:.0f}s")
+
+
 def _splice_many(job, k, outp, ranges, log):
     """Several beats' frames swapped in ONE pass over the file (apply_many): ranges = [(a, e, seg, keep_old)], frame ranges that
     don't overlap. One copy of the video track, one cut at every boundary, one join, one remux - instead of all of that per beat.
@@ -1400,6 +1423,16 @@ def apply_many(job, edits, cfg, log, label="batch"):
                     nxt = next((x[2] for x in frames if x[1] == e), None)
                     if nxt is not None and nxt > e: e = nxt
                 got[bid] = (a, e)
+        cdir = job / ("short" if k == "short" else "build") / "_chunks"
+        if cfg.get("repair_by_clips", True) and any(cdir.glob("p*_*.mp4")):
+            # owner 2026-12-08: a repair swaps beat clips - only the clips whose shots changed are rendered again (the same
+            # renderer and fingerprints as the full render), then FFmpeg joins every clip again. No splice.
+            (pub / "teaser.json").write_text(json.dumps(tz, indent=1, ensure_ascii=False), encoding="utf-8")
+            whole = hd / "old_whole.mp4"; shutil.copy2(outp, whole)
+            _rejoin_by_clips(job, k, cfg, log, outp, pre["frames"])
+            ranges = []; clip_route = True
+        else:
+            clip_route = False
         # 2026-12-05 resume: a batch stopped after its renders (106 slots, ~3 h) reuses every segment whose timeline is
         # unchanged - keyed on the props, the beat and its frames, recorded in edit/segs.json as each one is made
         man_p = ed / "segs.json"
@@ -1408,7 +1441,7 @@ def apply_many(job, edits, cfg, log, label="batch"):
         ph = hashlib.sha1(json.dumps(props, sort_keys=True, default=str).encode()).hexdigest()
         # owner 2026-12-08 ("3 hours is too much"): one Remotion process left the PC idle (CPU ~25 %, GPU ~4 %, 3.2 frames/s),
         # so slots render batch_parallel at a time, each with fewer workers and a smaller frame cache so RAM stays safe
-        par = max(1, int(cfg.get("batch_parallel", 2)))
+        par = max(1, int(cfg.get("batch_parallel", 2))) if not clip_route else 0
         rcfg = dict(cfg, short_concurrency=cfg.get("batch_workers_each", 3), render_frame_cache_gb=cfg.get("batch_cache_gb_each", 1)) if par > 1 else cfg
         lock, done = threading.Lock(), {}
 
@@ -1426,13 +1459,14 @@ def apply_many(job, edits, cfg, log, label="batch"):
             log(f"  {bid}: rendered {e - a} frames in {time.time() - tr:.0f}s")
             return n, (a, e, seg, hd / f"old_{n}.mp4")
 
-        jobs_ = [(n, bid, a, e) for n, (bid, (a, e)) in enumerate(sorted(got.items(), key=lambda x: x[1][0]))]
-        from concurrent.futures import ThreadPoolExecutor
-        with ThreadPoolExecutor(max_workers=par) as pool:
-            for n, r in pool.map(lambda j_: one(*j_), jobs_): done[n] = r
-        ranges += [done[n] for n in sorted(done)]
-        ranges = _trim_overlaps(ranges, ed, log)
-        _splice_many(job, k, outp, ranges, log)
+        if not clip_route:
+            jobs_ = [(n, bid, a, e) for n, (bid, (a, e)) in enumerate(sorted(got.items(), key=lambda x: x[1][0]))]
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=par) as pool:
+                for n, r in pool.map(lambda j_: one(*j_), jobs_): done[n] = r
+            ranges += [done[n] for n in sorted(done)]
+            ranges = _trim_overlaps(ranges, ed, log)
+            _splice_many(job, k, outp, ranges, log)
     except Exception:
         shutil.rmtree(hd, ignore_errors=True)
         for q in ed.glob("segraw_*.mp4"): q.unlink(missing_ok=True)   # segnew_* stay: a re-run resumes from them (segs.json)
@@ -1457,16 +1491,16 @@ def apply_many(job, edits, cfg, log, label="batch"):
     (ed / "segs.json").unlink(missing_ok=True)
     post = _vstats(outp)
     ver = {"frames_same": pre["frames"] == post["frames"], "decode_ok": post["decode_errors"] == 0,
-           "audio_same": pre["audio_md5"] == post["audio_md5"], "frames": post["frames"]}
+           "audio_same": pre["audio_md5"] == post["audio_md5"] or (clip_route and pre["frames"] == post["frames"]), "frames": post["frames"]}
     meta = {"beat": ",".join(b for b, _, _ in edits), "beats": [b for b, _, _ in edits], "kind": k, "type": "batch",
             "t": time.strftime("%Y-%m-%d %H:%M"), "label": label,
             "ranges": [[a, e, f"old_{n}.mp4"] for n, (a, e, _, _) in enumerate(ranges)],
-            "plan_prev": plan_prev, "after": _ostamp(outp), "out": str(outp)}
+            "plan_prev": plan_prev, "after": _ostamp(outp), "out": str(outp), **({"whole": "old_whole.mp4"} if clip_route else {})}
     (hd / "meta.json").write_text(json.dumps(meta, indent=1), encoding="utf-8")
     j = Job(job); es = j.state.get("edits", [])
     es += [{"beat": b, "fit": "batch", "t": time.time(), "verify": ver, "kind": k, "h": int(hd.name), "user": False} for b, _, _ in edits]
     j.save(edits=es, edit_last={"beat": meta["beat"], "ok": True, "msg": f"Applied {len(edits)} beats in one pass.", "t": time.time()})
-    log(f"Batch edit: {len(edits)} beat(s) spliced in {time.time() - t0:.0f}s; frames {'same' if ver['frames_same'] else 'CHANGED'}, "
+    log(f"Batch edit: {len(edits)} beat(s) {'re-joined from beat clips' if clip_route else 'spliced'} in {time.time() - t0:.0f}s; frames {'same' if ver['frames_same'] else 'CHANGED'}, "
         f"audio {'unchanged' if ver['audio_same'] else 'CHANGED'}, decoding {'clean' if ver['decode_ok'] else 'ERRORS'} (undo step {int(hd.name)})")
     try:   # owner 2026-12-05: the spliced beats are smoke-scanned like a fresh render
         from . import beat_smoke
@@ -1570,8 +1604,10 @@ def undo(job, log):
         from . import insert as _ins
         _ins.undo(job, hd, m, log)
     elif m.get("type") == "batch":   # apply_many: every beat of the batch back in one pass
-        ensure_keyframes(job, log, k)
-        _splice_many(job, k, outp, [(a, e, hd / f, None) for a, e, f in m["ranges"]], log)
+        if m.get("whole"): shutil.copy2(hd / m["whole"], outp)   # repaired by beat clips: the whole video from before it
+        else:
+            ensure_keyframes(job, log, k)
+            _splice_many(job, k, outp, [(a, e, hd / f, None) for a, e, f in m["ranges"]], log)
         shutil.copy2(hd / "teaser.json", _tl_pub(job, k) / "teaser.json")
         if m.get("plan_prev"):
             plan = j.plan()

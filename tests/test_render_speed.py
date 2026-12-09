@@ -199,3 +199,19 @@ def test_a_changed_shot_only_invalidates_its_own_beat_clip():
     changed = json.loads(json.dumps(data)); changed["beats"][0]["bgs"][3]["src"] = "e.jpg"
     after = explainer.segment_sigs(changed, "a", parts)
     assert [p for p in parts if before[p] != after[p]] == [(600, 899), (900, 1199)]   # its clip + the one its dissolve touches
+
+
+def test_worst_case_card_is_drawn_over_a_picture(tmp_path, monkeypatch):
+    """owner 2026-12-08: the card's words over a picture of the section, never a black card with an emoji."""
+    from PIL import Image
+    from studio import explainer, config
+    job = tmp_path / "job"; pub = job / "build" / "public"; pub.mkdir(parents=True)
+    pic = job / "img" / "s1_1.jpg"; pic.parent.mkdir(parents=True); Image.new("RGB", (640, 360), (200, 40, 40)).save(pic)
+    monkeypatch.setattr(config, "load", lambda: {"card_over_picture": True, "legal_sources": True})
+    monkeypatch.setattr(explainer, "slot_media", lambda j, v: pic if v["id"] == "s1_1" else None)
+    card = {"id": "s1_0", "g": {"kind": "headline", "kicker": "", "text": "The temple door faces north", "sub": ""}}
+    s = {"vo": "x", "visuals": [card, {"id": "s1_1"}]}
+    bg = explainer._visual_bg(job, pub, card, 5.0, s, print)
+    assert bg["type"] == "image" and bg["tag"] == "CARD" and (job / "charts" / "_card_s1_0.jpg").is_file()
+    monkeypatch.setattr(explainer, "slot_media", lambda j, v: None)   # no picture anywhere: the drawn card stays
+    assert explainer._visual_bg(job, pub, card, 5.0, s, print)["type"] == "graphic"

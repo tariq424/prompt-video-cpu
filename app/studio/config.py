@@ -119,6 +119,9 @@ DEFAULTS = {
     "owner_name": "Tariq Hasnain",    # never said in narration; a source from this channel counts as the owner's own video
     "auto_target_min": 15,            # Auto length: about this many minutes, longer only when essential (writer.length_target)
     "beat_clips": True,               # owner 2026-12-08: pieces = whole shots (beat clips), kept after the FFmpeg join for repairs
+    "repair_by_clips": True,          # owner 2026-12-08: a repair re-renders only the changed beat clips and joins again (no splice)
+    "card_over_picture": True,        # owner 2026-12-08: the worst case is the card over a picture, never a black card
+    "open_fill_jit": False,           # owner 2026-12-08: round 2 open media is gathered in the plan; nothing fetched at render time
     "render_parallel": 3,             # long videos render as this many chunks at once (1 = one piece); falls back to one piece on failure (one Chrome per render is serial; explainer.py)
     "job_warn_hours": 3,              # a job running longer gets a warning on its page and in its log (pipeline._slow_job_watcher)
     "render_workers_auto": 4,         # best measured on this PC (2026-11-19: 4 workers 178 frames/min; 2 -> 90, 6 -> 120, 8 -> 133)

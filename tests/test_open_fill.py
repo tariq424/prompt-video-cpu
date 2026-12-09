@@ -28,7 +28,7 @@ def test_round_two_splices_in_between_and_logs_failures(tmp_path, monkeypatch):
     monkeypatch.setattr(of, "download", lambda cfg, x, d, log, job=None, tall=False: got)
     data = _tl()
     before = edit._frames_of(dict(data, total=34.0))[0]
-    n = of.fill({}, tmp_path / "job", data, pub, "explainer", logs.append, gemini=gemini, resolve=resolve)
+    n = of.fill({"open_fill_jit": True}, tmp_path / "job", data, pub, "explainer", logs.append, gemini=gemini, resolve=resolve)
     assert n == 1 and len(asked) == 1 and len(asked[0]) == 2
     assert all(it["ask"].startswith(of.ASK) and "Scene:" in it["ask"] for it in asked[0])   # the owner's own sentence, no site list
     bgs = data["beats"][0]["bgs"]
@@ -43,6 +43,29 @@ def test_round_two_splices_in_between_and_logs_failures(tmp_path, monkeypatch):
     assert "Public-domain" in of.description_block(tmp_path / "job")
     data2 = _tl()   # cached: a re-render asks nothing
     assert of.fill({}, tmp_path / "job", data2, pub, "explainer", logs.append, gemini=lambda *a: 1 / 0, resolve=resolve) == 1
+
+
+def test_round_two_is_gathered_in_the_plan_and_the_build_fetches_nothing(tmp_path, monkeypatch):
+    """owner 2026-12-08 ("nothing should be fetched JIT"): the ask + downloads happen in the plan, on the slots' narration;
+    the build only splices in what is on disk - and with nothing gathered it asks nothing."""
+    job = tmp_path / "job"; pub = job / "build" / "public"; (pub / "media" / "of").mkdir(parents=True)
+    got = pub / "media" / "of" / "of_x.jpg"; got.write_bytes(b"jpg")
+    asked, logs = [], []
+    def gemini(cfg, items, log):
+        asked.append(items); return {0: ["https://commons.wikimedia.org/wiki/File:Dawn.jpg"]}
+    resolve = lambda u: [{"kind": "photo", "file": "https://x/dawn.jpg", "page": u, "title": "Rocket launch pad at dawn",
+                          "desc": "", "author": "NASA", "license": "pd", "license_name": "Public domain", "src": "Wikimedia Commons"}]
+    monkeypatch.setattr(of, "download", lambda cfg, x, d, log, job=None, tall=False: got)
+    line = " ".join(w[0] for w in _tl()["beats"][0]["words"][:24])
+    assert of.prefetch({}, job, [("s1_0", line), ("s1_1", "too short")], "explainer", logs.append, gemini=gemini, resolve=resolve) == 1
+    assert len(asked) == 1 and len(asked[0]) == 1                       # one message, only lines long enough
+    assert of.prefetch({}, job, [("s1_0", line)], "explainer", logs.append, gemini=lambda *a: 1 / 0) == 1   # kept, not asked again
+    data = _tl()
+    assert of.fill({}, job, data, pub, "explainer", logs.append, gemini=lambda *a: 1 / 0, resolve=lambda u: 1 / 0) == 1
+    assert any(bg.get("open_fill") for bg in data["beats"][0]["bgs"])
+    empty = tmp_path / "other"; (empty / "build" / "public").mkdir(parents=True)
+    assert of.fill({}, empty, _tl(), empty / "build" / "public", "explainer", logs.append, gemini=lambda *a: 1 / 0) == 0
+    assert any("no fetching at render time" in l for l in logs)
 
 
 def test_round_two_off_and_never_raises(tmp_path):

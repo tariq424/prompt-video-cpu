@@ -181,8 +181,89 @@ def fill(cfg, job, data, pub, kind="explainer", log=print, gemini=None, resolve=
         log(f"  round 2 (open media): skipped - {type(e).__name__}: {str(e)[:160]}"); return 0
 
 
-def _fill(cfg, job, data, pub, kind, log, gemini, resolve):
+def _gather(cfg, job, sc, pub, tall, log, gemini, resolve, key):
+    """ONE message for every scene, then licence check + download. -> {key(s): {"item": ...} | {"error": why}}"""
     from . import open_sources as osrc
+    items = [{"ask": f"{ASK} Scene: {s['text']}", "generic": "", "beat": s.get("beat") or s.get("id")} for s in sc]
+    log(f"Round 2 (open media): asking for {len(items)} scene(s) in one message")
+    links = (gemini or osrc.gemini)(cfg, items, log)
+    if not links:
+        links = osrc.deepseek(cfg, items, log) if gemini is None else {}
+    res = resolve or osrc.resolve
+    cache = {}
+    for n, s in enumerate(sc):
+        got = None; why = "no links for this scene"
+        for u in (links.get(n) or [])[:5]:
+            try: cands = res(u)
+            except Exception as e_: cands = []; why = f"{u[:80]}: {type(e_).__name__}"
+            cands = [x for x in cands if x.get("license") in LICENCES and osrc.matches(x, {"ask": s["text"]})]
+            if not cands: why = f"no licence-checked, matching media at {u[:90]}"; continue
+            for x in cands[:3]:
+                f = download(cfg, x, pub / "media" / "of", log, job=job, tall=tall)
+                if f: got = dict(x, local=str(f)); break
+                why = f"download failed for {x.get('file', '')[:90]}"
+            if got: break
+        cache[key(s)] = {"item": got} if got else {"error": why}
+        if not got: log(f"  round 2 {key(s)}: {why} - keeps its round-1 shot")
+    return cache
+
+
+def plan_scenes(items, n_max=16):
+    """[(slot id, narration)] -> the longest lines (>= 6 words), at most n_max: [{id, text}]"""
+    out = [{"id": str(i), "text": " ".join(str(t).split())[:300]} for i, t in items if len(str(t).split()) >= 6]
+    out.sort(key=lambda x: len(x["text"]), reverse=True)
+    return out[:n_max]
+
+
+def prefetch(cfg, job, items, kind="explainer", log=print, gemini=None, resolve=None):
+    """Owner 2026-12-08 ("nothing should be fetched JIT ... all media ready in the planning stage"): round 2 runs in the PLAN,
+    on the narration of every slot, before a single beat is walked. The build then only splices in what is already on disk
+    (fill() matches each long shot to the gathered asset whose line it shares the most words with). -> assets on disk.
+    Never raises."""
+    try:
+        if not cfg.get("open_fill_on", True): return 0
+        job = Path(job); pub = job / ("short" if kind == "short" else "build") / "public"
+        cache_f = pub.parent / "open_fill.json"
+        try:
+            old = json.loads(cache_f.read_text(encoding="utf-8"))
+            if isinstance(old, dict) and "plan" in old:
+                log("Round 2 (open media): already gathered in the plan (kept)"); return sum(1 for r in old["plan"] if r.get("item"))
+        except (OSError, ValueError): pass
+        sc = plan_scenes(items, int(cfg.get("open_fill_max", 16) or 16))
+        if not sc: return 0
+        t0 = time.time()
+        got = _gather(cfg, job, sc, pub, kind == "short", log, gemini, resolve, key=lambda s: s["id"])
+        rows = [dict(s, **got.get(s["id"], {})) for s in sc]
+        cache_f.parent.mkdir(parents=True, exist_ok=True)
+        cache_f.write_text(json.dumps({"plan": rows}, indent=1, ensure_ascii=False), encoding="utf-8")
+        n = sum(1 for r in rows if r.get("item"))
+        log(f"Round 2 (open media) in the plan: {n} of {len(rows)} line(s) have a public-domain / CC asset on disk "
+            f"({time.time() - t0:.0f}s)")
+        return n
+    except Exception as e:
+        log(f"  round 2 (open media) in the plan: skipped - {type(e).__name__}: {str(e)[:160]}"); return 0
+
+
+_W = re.compile(r"[a-z0-9']{4,}")
+
+
+def _overlap(a, b):
+    x, y = set(_W.findall(a.lower())), set(_W.findall(b.lower()))
+    return len(x & y) / max(1, min(len(x), len(y)))
+
+
+def _match_plan(sc, rows, need=0.3):
+    """Each timeline scene -> the unused gathered row whose line shares the most words with it. -> {scene key: row}"""
+    free = [r for r in rows if r.get("item") and Path(r["item"].get("local", "")).is_file()]
+    out = {}
+    for s in sorted(sc, key=lambda s: s["e"] - s["a"], reverse=True):
+        best = max(free, key=lambda r: _overlap(s["text"], r["text"]), default=None)
+        if best is not None and _overlap(s["text"], best["text"]) >= need:
+            out[f"{s['beat']}@{s['a']:.2f}"] = {"item": best["item"]}; free.remove(best)
+    return out
+
+
+def _fill(cfg, job, data, pub, kind, log, gemini, resolve):
     if not cfg.get("open_fill_on", True): return 0
     tall = kind == "short" or float(data.get("h") or 0) > float(data.get("w") or 1)
     cache_f = pub.parent / "open_fill.json"
@@ -191,28 +272,12 @@ def _fill(cfg, job, data, pub, kind, log, gemini, resolve):
     sc = scenes(data, int(cfg.get("open_fill_max", 16) or 16))
     if not sc and cache is None: return 0
     t0 = time.time()
-    if cache is None:   # ask once per video, then keep the answer
-        items = [{"ask": f"{ASK} Scene: {s['text']}", "generic": "", "beat": s["beat"]} for s in sc]
-        log(f"Round 2 (open media): asking for {len(items)} scene(s) in one message")
-        links = (gemini or osrc.gemini)(cfg, items, log)
-        if not links:
-            links = osrc.deepseek(cfg, items, log) if gemini is None else {}
-        res = resolve or osrc.resolve
-        cache = {}
-        for n, s in enumerate(sc):
-            key = f"{s['beat']}@{s['a']:.2f}"; got = None; why = "no links for this scene"
-            for u in (links.get(n) or [])[:5]:
-                try: cands = res(u)
-                except Exception as e_: cands = []; why = f"{u[:80]}: {type(e_).__name__}"
-                cands = [x for x in cands if x.get("license") in LICENCES and osrc.matches(x, {"ask": s["text"]})]
-                if not cands: why = f"no licence-checked, matching media at {u[:90]}"; continue
-                for x in cands[:3]:
-                    f = download(cfg, x, pub / "media" / "of", log, job=job, tall=tall)
-                    if f: got = dict(x, local=str(f)); break
-                    why = f"download failed for {x.get('file', '')[:90]}"
-                if got: break
-            cache[key] = {"item": got} if got else {"error": why}
-            if not got: log(f"  round 2 {s['beat']} ({s['a']:.0f}-{s['e']:.0f} s): {why} - keeps its round-1 shot")
+    if isinstance(cache, dict) and "plan" in cache:   # gathered in the plan: only what is on disk is spliced in (no fetching)
+        cache = _match_plan(sc, cache["plan"])
+    elif cache is None:
+        if not cfg.get("open_fill_jit", False):   # owner 2026-12-08: no fetching at render time
+            log("  round 2 (open media): nothing was gathered in the plan - no fetching at render time"); return 0
+        cache = _gather(cfg, job, sc, pub, tall, log, gemini, resolve, key=lambda s: f"{s['beat']}@{s['a']:.2f}")
         cache_f.parent.mkdir(parents=True, exist_ok=True)
         cache_f.write_text(json.dumps(cache, indent=1, ensure_ascii=False), encoding="utf-8")
     n = 0
