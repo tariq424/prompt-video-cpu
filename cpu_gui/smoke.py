@@ -17,7 +17,7 @@ cases=[('stage_room',{'engine':'stage','prompt':'A stone temple room with a tile
        ('headline',{'engine':'card','prompt':'A separate CPU video studio'})]
 results=[]
 for name,body in cases:
-    key=call('/api/jobs',{**body,'duration':3,'fps':12,'resolution':'640x360'})['id']
+    key=call('/api/jobs',{**body,'planner':'offline','duration':3,'fps':12,'resolution':'640x360'})['id']
     print('START',name,key,flush=True)
     deadline=time.monotonic()+900
     while time.monotonic()<deadline:

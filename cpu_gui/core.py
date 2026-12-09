@@ -53,7 +53,8 @@ def run(args,job,timeout=None):
 
 def stage_files(job,p,probe=False):
     content='window.CPU_PLAN = '+json.dumps(p,ensure_ascii=True)+';\n'
-    if p['template']=='room':content+=(HOME/'room.js').read_text()
+    if p['template']=='scenegraph':content+=(HOME/'scenegraph.js').read_text()
+    elif p['template']=='room':content+=(HOME/'room.js').read_text()
     else:content+='window.STAGE_CONTENT = '+json.dumps(p['content'],ensure_ascii=True)+';\n'+(STAGE/'templates/scene-atlas.js').read_text(encoding='utf-8')
     (job/'scene.js').write_text(content,encoding='utf-8')
     write_json(job/'render.json',{**p,'probe':probe})
@@ -101,7 +102,7 @@ def validate(job,p):
         image=Image.open(frame).convert('L');stats=ImageStat.Stat(image)
         if stats.stddev[0]<3:raise RuntimeError('Rendered frame is blank or almost uniform.')
         samples.append({'second':t,'stddev':stats.stddev[0],'sha256':hashlib.sha256(frame.read_bytes()).hexdigest()})
-    if p['engine']=='stage' and len({s['sha256'] for s in samples})<2:raise RuntimeError('STAGE produced no visible motion.')
+    if p['engine']=='stage' and p.get('motion_expected',True) and len({s['sha256'] for s in samples})<2:raise RuntimeError('STAGE produced no visible motion.')
     write_json(job/'verification.json',{'frames':expected,'seconds':float(info['format']['duration']),
                 'width':stream['width'],'height':stream['height'],'codec':stream['codec_name'],'cpu_only':True,
                 'sha256':hashlib.sha256(video.read_bytes()).hexdigest(),'samples':samples})
@@ -129,6 +130,12 @@ def render_flat(job,p):
 def execute(job,notify=lambda **kw:None):
     p=json.loads((job/'plan.json').read_text())
     try:
+        if p.get('needs_planning'):
+            from .deepseek import interpret
+            notify(status='running',phase='interpreting prompt',error=None)
+            p=interpret(p,job,lambda message:log(job,message))
+            write_json(job/'plan.json',p)
+            log(job,'DeepSeek plan validated and checkpointed: '+p['summary'])
         notify(status='running',phase='rendering',error=None)
         log(job,f'Render {p["engine"]}: {p["width"]}x{p["height"]}, {p["duration"]}s at {p["fps"]}fps. CPU only.')
         if p['engine']=='stage':

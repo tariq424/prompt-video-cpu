@@ -24,3 +24,15 @@ Create a separate prompt-to-video GUI; do not fix/deploy the existing Studio. Al
 
 ## Resume
 Read this file first, then CPU_GUI_README.md and `cpu_workspace/workflow.log` when present. Run only `start-prompt-cpu.ps1`; inherited launchers belong to the old application and are not used by this fork's GUI.
+
+## DeepSeek upgrade / standalone boundary — 2026-12-09
+
+- User explicitly authorized DeepSeek prompt interpretation; renderer must remain CPU-only.
+- This is not a frozen Studio project. No Koda/Muse coordination messages are authorized or sent.
+- Chat renamed "CPU Prompt Studio — Standalone DeepSeek / CPU Renderer" and moved to its own sidebar section "Standalone — CPU Prompt Studio". This is sidebar organization; the standalone repository remains at F:\code\prompt-video-cpu.
+- DeepSeek credential is read-only from the OS vault (or DEEPSEEK_API_KEY), never from the existing Studio's settings.
+- `deepseek.py` produces bounded validated JSON scene graphs. `scenegraph.js` composes novel subjects from primitives; no generated code or external assets execute. Subject vocabulary is no longer fixed. Geometry/animation vocabulary stays bounded for safe, predictable CPU rendering.
+- Planning is queued and checkpointed; one repair maximum, usage receipts retained. Render resumes reuse completed plans. No silent offline or GPU fallback.
+- 21 offline tests passed. Actual DeepSeek + CPU tests passed: robot 5186a22f7b14, capybara 829502abed55, graphics cbeb6532fc86. Each video is 3 seconds / 36 frames / 640×360, full decode and frame checks passed; both STAGE jobs verify SwiftShader.
+- Initial live validation exposed cycles=0 on static groups: now accepted for static groups, still rejected for oscillating animations. Earlier failed jobs and raw API receipts are retained as evidence.
+- New GUI restarted on 42096 with DeepSeek ready. Existing Studio code/services untouched. Final default-planner HTTP job cf3e0fce1760 also passed; robot/capybara video tabs opened and both players verified (duration=3, readyState=4, no error). Results recorded in CPU_GUI_TEST_RESULTS.md. Final commit/push follows.

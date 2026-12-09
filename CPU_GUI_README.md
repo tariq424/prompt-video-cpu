@@ -4,7 +4,7 @@ An independent fork of Video Studio with a new, local prompt-to-video app. **Ope
 
 ## What it does
 
-Enter a prompt, select a CPU renderer, and make a 3–12 second visual clip. The GUI includes size/frame-rate controls, a single-worker queue, persistent job history, logs, video playback/download, saved plans and resume for interrupted/failed jobs. No source video, narration generation or external generation service is called.
+Enter a prompt, select a CPU renderer, and make a 3–12 second visual clip. DeepSeek interprets the prompt; local CPU renderers make the video. The GUI includes size/frame-rate controls, a single-worker queue, persistent job history, logs, video playback/download, saved plans and resume for interrupted/failed jobs. No source video or narration generation is used.
 
 Dropdown:
 
@@ -16,13 +16,22 @@ GPU-only engines such as WanGP/diffusion, Unreal and local learned 3D/depth mode
 
 ## Prompt planning and limits
 
-The default planner is deliberately **offline and vocabulary based**, not an LLM. It recognizes rooms/temples and the subjects listed in the GUI. Unknown STAGE subjects fail clearly instead of becoming unrelated props. It does not understand arbitrary natural-language geometry or all animation instructions. Motion graphics splits sentences into slides or uses supplied `Label: number` pairs for a chart. There are no API keys, external model credits, hidden paid calls or generated narration. Video is silent.
+The default planner is **DeepSeek Flash**, using the official JSON-output API. It can interpret subjects outside the old keyword list and compose them from groups of boxes, spheres, cylinders, cones and toruses. Groups support parenting and deterministic rotate, swing, bob, translate and pulse animations. The model chooses layout, colors, subject/set roles and camera direction/movement; trusted renderer code fits the camera to the subjects. This is stylized primitive 3D, not unrestricted photorealistic video or a guarantee of perfect anatomy/physics.
+
+DeepSeek uses API credits. Each plan takes one call, with at most one additional repair call if validation fails (7,000 maximum output tokens per call, 120-second request timeout). Auth/rate-limit/balance failures do not trigger repeated calls or an offline fallback. The original prompt is checkpointed before the call; validated scene data and usage receipts are saved before rendering. Completed plans are reused on resume, without calling DeepSeek again.
+
+The API key is read from `DEEPSEEK_API_KEY` or the existing Windows Credential Manager entry `ExplainerStudio / deepseek_api_key`, **read-only**. The existing Studio's code, config and service are never loaded or modified. Keys never reach browser responses, logs, saved scene JSON or Git. Model override: `CPU_DEEPSEEK_MODEL`; default is `deepseek-flash`. Only the official `https://api.deepseek.com/chat/completions` endpoint is used.
+
+Model output is data only. Validation rejects unknown/executable fields, external assets, nonfinite/excessive geometry, unsupported shapes, missing/cyclic parents, empty subject scenes, and chart numbers not present in the prompt. Scene complexity is bounded to 16 groups and 80 meshes. The GUI shows the model's summary and stated limitations. All renderer flags, paths, duration, fps and dimensions remain server-controlled; software rendering is still verified on every STAGE job.
+
+The old vocabulary planner remains available only by explicitly setting `"planner":"offline"` in API requests. Missing credentials or failed DeepSeek requests do not silently substitute it. Videos remain silent.
 
 Examples:
 
 ```text
 A stone temple room with a tiled floor, columns and a doorway. Warm light. Dolly camera.
-A globe rotates beside a phone. Model look. Orbit camera.
+A friendly orange robot waves its right arm beside a blue teapot on a wooden table.
+A stylized capybara walks beside two mushrooms on green ground. Track the camera.
 Apples: 10, Oranges: 20, Pears: 15
 ```
 
@@ -46,7 +55,7 @@ The launcher changes to its own absolute directory, so it also works when invoke
 
 ## Architecture and isolation
 
-`cpu_gui/server.py` is a new Flask app, independent of the inherited Studio application. `planner.py` validates requests and creates a deterministic scene plan. `core.py` calls only the inherited standalone chart module or the isolated STAGE adapter, verifies outputs, and saves job state. `render_cpu.mjs` adapts the existing STAGE capture approach with mandatory SwiftShader flags and CPU `libx264` encoding. The old pipeline/config, GPU lock, models, queues, profiles, credentials and services are never loaded. All generated data stay in ignored `cpu_workspace/`.
+`cpu_gui/server.py` is a new Flask app, independent of the inherited Studio application. `planner.py` validates request parameters and retains the opt-in offline planner. `deepseek.py` interprets prompts and validates data-only scene graphs; `scenegraph.js` builds them using the inherited STAGE runtime. Planning runs inside the existing single-worker queue. `core.py` checkpoints accepted plans, calls the isolated STAGE adapter or inherited standalone chart module, and verifies output. `render_cpu.mjs` enforces SwiftShader and CPU `libx264`. No old pipeline/config, GPU lock, models, queues, profiles or services are loaded. Only the explicitly requested DeepSeek credential is read from the OS vault. All generated data stay under ignored `cpu_workspace/`.
 
 STAGE checks software driver identity, dimensions, duration, frame count, nonblank sampled frames, visible motion and a full FFmpeg decode. This is technical QA, not an AI vision or semantic correctness guarantee. Generated JS comes only from bundled templates and JSON, never executable prompt text.
 
@@ -63,9 +72,11 @@ STAGE checks software driver identity, dimensions, duration, frame count, nonbla
 Each job saves `plan.json` before queueing, then `status.json`, logs, rendered frames and `verification.json`. On restart, queued/running jobs become interrupted; resume is explicit. STAGE resumes its exact saved frame plan; the flat renderers rerender their slides. Project handoff is in `CPU_GUI_CHECKPOINT.md`, with git commits as implementation checkpoints.
 
 ```powershell
-.\.venv-cpu\Scripts\python.exe -B -m unittest cpu_gui.test_app -v
+.\.venv-cpu\Scripts\python.exe -B -m unittest cpu_gui.test_app cpu_gui.test_deepseek -v
 # With this GUI running on 42096; generates new local example jobs:
 .\.venv-cpu\Scripts\python.exe -B -m cpu_gui.smoke
+# Explicit LIVE DeepSeek API + CPU render tests (uses API credits):
+.\.venv-cpu\Scripts\python.exe -B -m cpu_gui.deepseek_smoke
 ```
 
 The repository preserves the upstream history. `upstream` is read-only in practice (push URL disabled); only the new repository is pushed. Source provenance and final test evidence are recorded in the checkpoint and `CPU_GUI_TEST_RESULTS.md`.

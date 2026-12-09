@@ -61,3 +61,26 @@ Evidence: `cpu_workspace/smoke_results.json`, `smoke_verified.log`, and each job
 This verifies a usable CPU GUI and defined renderer adapters. It does not verify arbitrary AI interpretation of natural-language scenes. Planner is offline and vocabulary based, clips are silent and 3–12 seconds. No external API/model calls are made. Other inherited rungs without an independently tested CPU adapter are excluded rather than advertised as working.
 
 Source checkout and pre-existing services were not modified or stopped by this work. The source branch advanced independently while this fork was being built; the fork retains its original committed base `a0a8f625d9a3a44bdc99edc1b97f9cdfc280c86f` and the source's uncommitted files were left in place. Old MCP registrations are disabled only in the new fork.
+
+## DeepSeek upgrade — 2026-12-09
+
+This is a standalone project, outside frozen Studio work. No Koda/Muse messages were sent. Chat was renamed and placed in its own **Standalone — CPU Prompt Studio** sidebar section; repository stays at `F:\code\prompt-video-cpu`.
+
+- **21 offline tests passed** (old 11 plus 10 DeepSeek tests): open subject scene graphs; rejection of executable/runtime-override fields, invalid shapes, excessive/nonfinite geometry, cycles and missing parents; invented chart values; bounded one-repair behavior; missing credentials; planning failures checkpointed with no render or silent offline fallback.
+- Regression from actual API output: `cycles=0` is valid for static groups and is now accepted; active oscillating groups still require positive cycles.
+- **Three live DeepSeek Flash + CPU renders passed:**
+
+| Case | Job | Video |
+|---|---|---|
+| Waving orange robot beside blue teapot | `5186a22f7b14` | 3s, 640×360, 36 frames |
+| Walking stylized capybara beside mushrooms | `829502abed55` | 3s, 640×360, 36 frames |
+| Reusable-bottle explanatory graphics | `cbeb6532fc86` | 3s, 640×360, 36 frames |
+
+Both 3D jobs report the verified SwiftShader software driver and `hardware_gpu: false`. Each passed full FFmpeg decode, frame count/dimensions/duration and nonblank samples; 3D jobs also passed visible-motion checks. Keyframes were inspected visually. These are simple primitive illustrations, not photorealistic characters or physically accurate gait.
+
+- Default-planner HTTP queue test `cf3e0fce1760` completed through the restarted GUI/API, with its saved plan identifying DeepSeek and its token-usage receipt. POST did not require a keyword subject or explicit planner override.
+- New GUI restarted on pinned 42096, reports DeepSeek ready, and remains CPU-only. Only the fork's verified own PID was stopped; no existing Studio service was inspected, stopped or modified for this upgrade.
+- Robot and capybara were opened in separate video tabs. Each browser player reports duration 3, readyState 4 and no playback error. No Windows mouse/keyboard takeover was used.
+- Logs/receipts: `cpu_workspace/deepseek_unit_tests_final.log`, `deepseek_smoke_final.log`, `deepseek_smoke_results.json`; each job retains raw API responses (no keys), accepted scene graph, renderer proof, previews, verification and MP4.
+
+DeepSeek interpretation uses API credits; rendering remains local CPU. Prompts now map to data-only composite scenes instead of a fixed subject list. The old offline planner is opt-in via API; no paid/model call is hidden behind it.

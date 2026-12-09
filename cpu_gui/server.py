@@ -69,11 +69,12 @@ def create_app(work=None,capabilities=None,start_workers=True):
 
     @app.get('/api/engines')
     def engines():
+        from .deepseek import ready,MODEL
         values=[]
         for e in ENGINES:
             available=e['id']!='stage' or bool(caps.get('stage_cpu'))
             values.append({**e,'available':available,'reason':caps.get('reason','') if e['id']=='stage' else 'CPU libx264 + Matplotlib; no GPU package.'})
-        return jsonify(engines=values,excluded=EXCLUDED,software_renderer=caps.get('renderer',''),planner='offline',port=CONFIG['port'])
+        return jsonify(engines=values,excluded=EXCLUDED,software_renderer=caps.get('renderer',''),planner='deepseek',deepseek_ready=ready(),deepseek_model=MODEL,port=CONFIG['port'])
 
     @app.get('/api/jobs')
     def listing():
@@ -81,21 +82,26 @@ def create_app(work=None,capabilities=None,start_workers=True):
         for path in jobs.glob('*/status.json'):
             try:values.append(json.loads(path.read_text()))
             except (ValueError,OSError):continue
-        return jsonify(jobs=sorted(values,key=lambda x:x['created'],reverse=True)[:100])
+        def created_time(job):
+            try:return datetime.fromisoformat(job['created'].replace('Z','+00:00')).timestamp()
+            except (ValueError,KeyError):return 0
+        return jsonify(jobs=sorted(values,key=created_time,reverse=True)[:100])
 
     @app.post('/api/jobs')
     def create():
         data=request.get_json(silent=True)
-        p=plan(parameters(data))
+        p=parameters(data)
         if p['engine']=='stage' and not caps.get('stage_cpu'):
             return jsonify(error='STAGE CPU is unavailable: '+caps.get('reason','software check failed')),409
+        if p['planner']=='offline':p=plan(p)
+        else:p['needs_planning']=True
         key=uuid.uuid4().hex[:12];job=jobs/key;job.mkdir()
         created=datetime.now(timezone.utc).isoformat()
         write_json(job/'plan.json',p)
         write_json(job/'status.json',{'id':key,'prompt':p['prompt'],'engine':p['engine'],'status':'queued','phase':'queued',
                     'created':created,'updated':created,'duration':p['duration'],'fps':p['fps'],
                     'width':p['width'],'height':p['height'],'error':None})
-        log(job,'Checkpoint saved: prompt, parameters and deterministic scene plan. No model or paid service is used.')
+        log(job,'Checkpoint saved: prompt and parameters. '+('DeepSeek interpretation queued; CPU rendering follows validation.' if p.get('needs_planning') else 'Offline plan ready.'))
         submit(job)
         return jsonify(id=key),202
 

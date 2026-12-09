@@ -28,7 +28,9 @@ def parameters(data):
     resolution = data.get('resolution', '640x360')
     if resolution not in ('640x360', '960x540', '360x640'): raise ValueError('Unsupported resolution.')
     width, height = map(int, resolution.split('x'))
-    return {'prompt': prompt.strip(), 'engine': engine, 'duration': round(float(duration), 2),
+    planner=data.get('planner','deepseek')
+    if planner not in ('deepseek','offline'):raise ValueError('Unknown prompt planner.')
+    return {'prompt': prompt.strip(), 'engine': engine, 'planner':planner, 'duration': round(float(duration), 2),
             'fps': fps, 'width': width, 'height': height}
 
 def plan(p):
