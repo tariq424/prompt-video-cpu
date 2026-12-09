@@ -1,0 +1,18 @@
+<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#111}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"/vendor/three.module.js"}}</script></head><body><canvas id="c"></canvas>
+<script type="module">
+import * as THREE from 'three'; window.THREE=THREE;
+const load=src=>new Promise((resolve,reject)=>{const s=document.createElement('script');s.src=src;s.onload=resolve;s.onerror=()=>reject(Error(src));document.head.appendChild(s)});
+await load('/kit/atlas/lib/stage.js'); await load('/job/scene.js');
+const cfg=await (await fetch('/job/render.json')).json();
+const style=window.STYLES.at(-1);
+style.duration=cfg.duration; style.fonts=[];
+style.render={...style.render,samples:1,preview:1,shadows:false,bloom:0,shutter:0,grain:0,fps:cfg.fps};
+const canvas=document.getElementById('c');
+const S=await K.run(canvas,style,{width:cfg.width,height:cfg.height,samples:1});
+const gl=S.renderer.getContext(),ext=gl.getExtension('WEBGL_debug_renderer_info');
+window.CPU_RENDERER=ext?gl.getParameter(ext.UNMASKED_RENDERER_WEBGL):'';
+window.renderCPU=t=>{S.seek(t,1);return canvas.toDataURL('image/jpeg',.94)};
+window.SCENE_MESHES=[]; S.scene.traverse(o=>{if(o.isMesh)window.SCENE_MESHES.push(o.name||o.type)});
+window.READY=true;
+</script></body></html>

@@ -12,8 +12,12 @@ Create a separate prompt-to-video GUI; do not fix/deploy the existing Studio. Al
 
 ## Progress
 1. Independent clone created, upstream push disabled.
-2. STAGE original launcher uses GPU flags. Software-only Chrome adapter and a renderer identity check are required before exposing it.
-3. Next: implement CPU adapters + GUI, run actual renders for each dropdown option, verify software renderer, API/UI and restart recovery, commit checkpoints and publish the separate private repository.
+2. New GUI/backend, offline planner, STAGE software adapter, room template, inherited chart/card adapters, queue/history/resume, tests and launcher implemented.
+3. STAGE probe VERIFIED: `ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)`. No hardware fallback.
+4. Ten unit/API tests passed. Actual STAGE room and globe/phone renders passed at 640×360, 12 fps, 3 seconds/36 frames. Graph/card verification caught an intentional opening black fade; removed the initial fade so the opening frame is visible. Tests are being rerun.
+5. GUI opened at 42096 and a job submitted through its actual form. Only this new app has been restarted to load changes; no pre-existing service was restarted/stopped.
+6. Source checkout advanced externally to `bff44a6` during implementation; this fork remains based on the original `a0a8f62` snapshot. Source uncommitted paths are unchanged by this work.
+7. Next: finish real renderer smoke/UI validation, verify restart/port isolation, save results, final commit and push the separate private repository.
 
 ## Resume
 Read this file first, then CPU_GUI_README.md and `cpu_workspace/workflow.log` when present. Run only `start-prompt-cpu.ps1`; inherited launchers belong to the old application and are not used by this fork's GUI.
