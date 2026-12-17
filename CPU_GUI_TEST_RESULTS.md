@@ -84,3 +84,12 @@ Both 3D jobs report the verified SwiftShader software driver and `hardware_gpu: 
 - Logs/receipts: `cpu_workspace/deepseek_unit_tests_final.log`, `deepseek_smoke_final.log`, `deepseek_smoke_results.json`; each job retains raw API responses (no keys), accepted scene graph, renderer proof, previews, verification and MP4.
 
 DeepSeek interpretation uses API credits; rendering remains local CPU. Prompts now map to data-only composite scenes instead of a fixed subject list. The old offline planner is opt-in via API; no paid/model call is hidden behind it.
+
+## Additional still-image rungs — 2026-12-16
+- Read-only review of upstream cloudgen.py, ladder.py, graphics.py and WORKFLOW_HANDOFF.md: no wired Grok/ImageBot/Koda adapter. Findings in CPU_RUNG_REVIEW.md. Existing Studio service/code left untouched.
+- Added local image import, Grok/ImageBot inbox, Koda inbox and optional official Grok API still + CPU camera-motion rungs. Data-only DeepSeek planning selects pan/zoom. All local video encoding uses CPU libx264. No bot messages, signed-in browser automation or local learned image generation.
+- 27 offline tests PASS. Four real FFmpeg smoke clips PASS: image cfdd05f50a01 (zoom in), imagebot c51fc49b45f5 (zoom out), koda b7838351aeb5 (pan left), simulated Grok efa8eb637849 (pan right). Each 3s / 640x360 / 36 frames, nonblank and changing samples, full decode. These are geometric test images, not real bot outputs.
+- Actual HTTP default DeepSeek image job baad97a29bb6 PASS, camera pan right, saved plan and usage receipt. Verified result visible in GUI. No live Grok call: XAI_API_KEY missing, disabled choice reports why. Fixture transport tests cover one request, image decoding/receipt and no retry after an uncertain failure.
+- Source image copied at submission, provenance saved; subsequent producer changes do not alter saved job. Traversal/invalid images rejected. Direct bot retrieval remains unconfigured; current handoff is file inbox/import only.
+- Restarted only this standalone app on 42096 (it was offline at start of service verification). GUI shows added options, Koda inbox list and completed DeepSeek image result. No Koda/Muse messages exchanged.
+- Evidence: cpu_workspace/image_rung_tests.log, image_smoke.log, image_smoke_results.json, and per-job source_receipt.json/verification.json/log.txt.

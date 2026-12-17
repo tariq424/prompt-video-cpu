@@ -52,6 +52,11 @@ For motion graphics or headline cards return instead:
  OR {"kind":"bar","title":"chart title","labels":["one","two"],"values":[10,20]}]}
 Use 1-4 slides (headline card: exactly one title). Titles <=140 characters, subtitles <=180. Charts need 2-8 explicit
 user-supplied values, never invented data. Do not use a title slide as a substitute for a requested STAGE scene.
+For image, grok, imagebot or koda engines return instead:
+{"summary":"still composition and camera movement", "limitations":["Camera pan/zoom only; no object animation."],
+ "image_prompt":"a detailed single still image prompt preserving the user's subject and style",
+ "image_motion":"zoom_in|zoom_out|pan_left|pan_right"}.
+For inbox images you cannot see the image: do not claim what it actually depicts. Only describe the intended camera movement.
 The server, not you, sets duration, resolution, fps, CPU flags and output paths.'''
 
 def fields(obj,allowed,required=()):
@@ -79,7 +84,12 @@ def color(c):
 def validate(raw,p):
     base={**p,'planner':'deepseek','needs_planning':False,'model':MODEL,
           'note':'DeepSeek interprets the prompt remotely; all local rendering is CPU-only.'}
-    if p['engine']!='stage':
+    if p['engine'] in ('image', 'grok', 'imagebot', 'koda'):
+        fields(raw, ('summary','limitations','image_prompt','image_motion'), ('summary','image_prompt','image_motion'))
+        if raw['image_motion'] not in ('zoom_in','zoom_out','pan_left','pan_right'):
+            raise ValueError('Unsupported still camera motion.')
+        base.update(image_prompt=text(raw['image_prompt'],4000),image_motion=raw['image_motion'])
+    elif p['engine']!='stage':
         fields(raw,('summary','limitations','slides'),('summary','slides'))
         slides=raw['slides']
         if not isinstance(slides,list) or not 1<=len(slides)<=4:raise ValueError('DeepSeek must provide 1-4 slides.')

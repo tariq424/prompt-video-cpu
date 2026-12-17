@@ -80,3 +80,21 @@ Each job saves `plan.json` before queueing, then `status.json`, logs, rendered f
 ```
 
 The repository preserves the upstream history. `upstream` is read-only in practice (push URL disabled); only the new repository is pushed. Source provenance and final test evidence are recorded in the checkpoint and `CPU_GUI_TEST_RESULTS.md`.
+
+## Additional still-image rungs — 2026-12-16
+
+The standalone GUI now has four additional choices:
+- **Your image**: import PNG/JPEG/WebP in the GUI and animate it with CPU pan/zoom.
+- **Grok / ImageBot inbox**: read an explicitly selected existing still from `cpu_workspace/inbox/imagebot/`. This is a file bridge, not browser-extension automation.
+- **Koda inbox**: read an explicitly selected existing still from `cpu_workspace/inbox/koda/`. No messages, generation requests or coordination are sent to Koda. The producer may place files here independently; this app never deletes or moves them.
+- **Grok official API**: optional remote still generation followed by local CPU pan/zoom. Requires `XAI_API_KEY` in the standalone server environment. Disabled in the dropdown when missing. This uses paid xAI API credits, not a Grok browser subscription/free allowance. Each job requires the paid-image checkbox, requests exactly one image, and records an attempt before calling. Failure/resume never automatically purchases another image. A new job explicitly authorizes a new attempt. No Grok credentials were found/configured or live calls made during this implementation.
+
+DeepSeek interprets camera movement for these rungs (zoom in/out or pan left/right), and writes a still prompt for Grok. It does not see imported images or guarantee semantic fit. These are moving-camera stills, not animated limbs or generated video. Grok remote generation is explicitly identified; **all local rendering remains CPU-only**, using FFmpeg/libx264, without a local diffusion model.
+
+Inputs are normalized raster images, bounded by 16 MiB / 24 megapixels, snapshotted into the selected job. Provider filename and SHA256 are saved in `source_receipt.json`, exposed in the API. No arbitrary URL or path is accepted; no image-bot SDK or signed-in browser is driven. Resume uses the snapshotted/generated image. Inbox files stay in place.
+
+API additions: `GET /api/assets` lists the three inboxes; `POST /api/assets` accepts JSON `{provider: "local|imagebot|koda", data: "<base64 raster bytes>"}` and returns a generated safe filename. Image jobs pass `engine: "image|imagebot|koda"` and `asset: "<filename>"`; Grok jobs pass `engine: "grok"` and `confirm_paid_image: true`.
+
+The official API contract was checked against https://docs.grok.com/developers/model-capabilities/images/generation (POST https://api.x.ai/v1/images/generations, grok-imagine-image-2.0, n=1, response_format=b64_json). Remote generation remains unverified without credentials. The original Studio's provider-neutral cloud rung was inspected read-only; it has no wired ImageBot/Koda adapters. See `CPU_RUNG_REVIEW.md`.
+
+Tests: `python -B -m unittest cpu_gui.test_app cpu_gui.test_deepseek cpu_gui.test_image_rungs -v`; offline actual-encoding smoke: `python -B -m cpu_gui.image_smoke`. The Grok smoke response and inbox assets are explicitly labeled test fixtures, not provider-generated media.

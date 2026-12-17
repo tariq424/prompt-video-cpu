@@ -8,6 +8,7 @@ import re
 import socket
 import threading
 import uuid
+import base64
 from flask import Flask,jsonify,request,send_file
 from werkzeug.serving import make_server
 from .core import ROOT,HOME,WORK,JOBS,CONFIG,ENGINES,EXCLUDED,cpu_probe,execute,write_json,log
@@ -16,6 +17,8 @@ from .planner import parameters,plan
 def create_app(work=None,capabilities=None,start_workers=True):
     jobs=Path(work or JOBS);jobs.mkdir(parents=True,exist_ok=True)
     app=Flask(__name__)
+    app.config['MAX_CONTENT_LENGTH']=24*1024*1024
+    media_work=jobs.parent
     caps=capabilities if capabilities is not None else cpu_probe()
     executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix='cpu-render') if start_workers else None
     lock=threading.RLock()
@@ -73,8 +76,31 @@ def create_app(work=None,capabilities=None,start_workers=True):
         values=[]
         for e in ENGINES:
             available=e['id']!='stage' or bool(caps.get('stage_cpu'))
-            values.append({**e,'available':available,'reason':caps.get('reason','') if e['id']=='stage' else 'CPU libx264 + Matplotlib; no GPU package.'})
+            from .image_rungs import grok_ready
+            reason=caps.get('reason','') if e['id']=='stage' else e['detail']
+            if e['id']=='grok':
+                available=grok_ready()
+                reason='Ready; paid remote image generation.' if available else 'Missing XAI_API_KEY; no cloud request will be sent.'
+            values.append({**e,'available':available,'reason':reason})
         return jsonify(engines=values,excluded=EXCLUDED,software_renderer=caps.get('renderer',''),planner='deepseek',deepseek_ready=ready(),deepseek_model=MODEL,port=CONFIG['port'])
+
+    @app.get('/api/assets')
+    def assets():
+        from .image_rungs import catalog
+        return jsonify(inboxes=catalog(media_work))
+
+    @app.post('/api/assets')
+    def import_asset():
+        from .image_rungs import normalize,inbox
+        data=request.get_json(silent=True)
+        if not isinstance(data,dict):raise ValueError('Send a JSON image object.')
+        try:raw=base64.b64decode(data.get('data',''),validate=True)
+        except (ValueError,TypeError):raise ValueError('Invalid base64 image.')
+        png=normalize(raw)
+        provider=data.get('provider','local')
+        name=uuid.uuid4().hex+'.png'
+        (inbox(media_work,provider)/name).write_bytes(png)
+        return jsonify(name=name,provider=provider),201
 
     @app.get('/api/jobs')
     def listing():
@@ -91,11 +117,17 @@ def create_app(work=None,capabilities=None,start_workers=True):
     def create():
         data=request.get_json(silent=True)
         p=parameters(data)
+        if p['engine']=='grok':
+            from .image_rungs import grok_ready
+            if not grok_ready():return jsonify(error='Grok requires XAI_API_KEY in this standalone server environment.'),409
         if p['engine']=='stage' and not caps.get('stage_cpu'):
             return jsonify(error='STAGE CPU is unavailable: '+caps.get('reason','software check failed')),409
         if p['planner']=='offline':p=plan(p)
         else:p['needs_planning']=True
         key=uuid.uuid4().hex[:12];job=jobs/key;job.mkdir()
+        if p['engine'] in ('image','imagebot','koda'):
+            from .image_rungs import snapshot
+            snapshot(media_work,job,p)
         created=datetime.now(timezone.utc).isoformat()
         write_json(job/'plan.json',p)
         write_json(job/'status.json',{'id':key,'prompt':p['prompt'],'engine':p['engine'],'status':'queued','phase':'queued',
@@ -111,6 +143,8 @@ def create_app(work=None,capabilities=None,start_workers=True):
         with lock:s=json.loads((job/'status.json').read_text())
         s['log']=(job/'log.txt').read_text(encoding='utf-8',errors='replace')[-16000:] if (job/'log.txt').exists() else ''
         s['plan']=json.loads((job/'plan.json').read_text())
+        receipt=job/'source_receipt.json'
+        if receipt.is_file():s['source']=json.loads(receipt.read_text())
         progress=job/'render-progress.json'
         if progress.exists():
             try:s['progress']=json.loads(progress.read_text())

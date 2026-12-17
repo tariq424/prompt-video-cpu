@@ -43,7 +43,7 @@ class ApiTests(unittest.TestCase):
         with self.client.get('/') as response:self.assertEqual(response.status_code,200)
     def test_cpu_allowlist_and_unavailable_stage_gate(self):
         catalog=self.client.get('/api/engines').json
-        self.assertEqual([e['id'] for e in catalog['engines']],['stage','motion','card'])
+        self.assertEqual([e['id'] for e in catalog['engines']],['stage','motion','card','image','grok','imagebot','koda'])
         self.assertEqual(self.make('stage').status_code,409)
         self.assertEqual(self.make('unreal').status_code,400)
     def test_prompt_and_plan_are_persisted(self):

@@ -9,3 +9,6 @@ Read `CPU_GUI_README.md`, `CPU_GUI_CHECKPOINT.md` and `CPU_GUI_TEST_RESULTS.md` 
 This is a STANDALONE project, not work on any frozen Studio project. Do not exchange messages with Koda/Muse or other coordination channels unless the user explicitly requests it for this standalone project. The chat is organized in its own "Standalone — CPU Prompt Studio" sidebar section; code and Git repository remain separate at `F:\code\prompt-video-cpu`.
 
 Commit checkpoints on branch `cpu-prompt-gui` and push only `origin` (`tariq424/prompt-video-cpu`); upstream push is disabled. Source uncommitted changes were intentionally not copied.
+
+## 2026-12-16 standalone scope
+The user authorized a read-only review of F:\code\video-studio and additional source rungs here. Source Studio remains read-only. Optional official Grok cloud still generation is permitted only with the explicit per-job paid-image checkbox; all local rendering remains CPU-only. Koda/ImageBot integration is a passive local image inbox, not permission to send agent messages or drive signed-in accounts.

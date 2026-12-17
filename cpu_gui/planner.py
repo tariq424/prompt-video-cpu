@@ -20,7 +20,7 @@ def parameters(data):
     if not isinstance(prompt, str) or not 3 <= len(prompt.strip()) <= 4000:
         raise ValueError('Enter a prompt between 3 and 4000 characters.')
     engine = data.get('engine', 'stage')
-    if engine not in ('stage', 'motion', 'card'): raise ValueError('Unknown or GPU-only renderer.')
+    if engine not in ('stage', 'motion', 'card', 'image', 'grok', 'imagebot', 'koda'): raise ValueError('Unknown or GPU-only renderer.')
     duration, fps = data.get('duration', 4), data.get('fps', 12)
     if isinstance(duration, bool) or not isinstance(duration, (int, float)) or not 3 <= duration <= 12:
         raise ValueError('Duration must be 3–12 seconds.')
@@ -30,11 +30,20 @@ def parameters(data):
     width, height = map(int, resolution.split('x'))
     planner=data.get('planner','deepseek')
     if planner not in ('deepseek','offline'):raise ValueError('Unknown prompt planner.')
-    return {'prompt': prompt.strip(), 'engine': engine, 'planner':planner, 'duration': round(float(duration), 2),
+    result = {'prompt': prompt.strip(), 'engine': engine, 'planner':planner, 'duration': round(float(duration), 2),
             'fps': fps, 'width': width, 'height': height}
+    if engine in ('image', 'grok', 'imagebot', 'koda'):
+        result['asset'] = data.get('asset', '')
+        if engine == 'grok' and data.get('confirm_paid_image') is not True:
+            raise ValueError('Grok uses paid API credits. Explicitly confirm one image before submitting.')
+        if engine == 'grok':result['confirm_paid_image'] = True
+    return result
 
 def plan(p):
     text = p['prompt']
+    if p['engine'] in ('image', 'grok', 'imagebot', 'koda'):
+        return {**p, 'planner':'offline image motion', 'image_prompt':text, 'image_motion':'zoom_in',
+                'summary':'Still image with a gentle zoom.', 'limitations':['Camera pan/zoom only; no object animation.']}
     look = next((x for x in LOOKS if re.search(r'\b'+x+r'\b', text, re.I)), 'model')
     camera = next((x for x in ('orbit','crane','track','dolly') if re.search(r'\b'+x+r'\b', text, re.I)), 'dolly')
     result = {**p, 'planner': 'offline vocabulary planner', 'look': look, 'camera': camera,

@@ -18,9 +18,13 @@ CONFIG=json.loads((HOME/'config.json').read_text())
 STAGE=ROOT/'app/studio/stage_kit'
 ENGINES=[{'id':'stage','name':'STAGE · 3D scene','detail':'Software WebGL on the CPU; slower than hardware rendering.'},
          {'id':'motion','name':'Motion graphics · charts & slides','detail':'CPU chart/card renderer with fades and timed slides.'},
-         {'id':'card','name':'Headline card','detail':'CPU text card with a gentle fade.'}]
+         {'id':'card','name':'Headline card','detail':'CPU text card with a gentle fade.'},
+         {'id':'image','name':'Your image · CPU camera motion','detail':'Import a still, then animate pan/zoom on the CPU.'},
+         {'id':'grok','name':'Grok · cloud still + CPU motion','detail':'One paid official Grok API image, then local CPU pan/zoom. Requires XAI_API_KEY.'},
+         {'id':'imagebot','name':'Grok / ImageBot inbox · CPU motion','detail':'Read a chosen image from the standalone imagebot inbox. Does not drive an extension or bot.'},
+         {'id':'koda','name':'Koda inbox · CPU motion','detail':'Read a chosen existing image from the standalone koda inbox. No Koda messages or requests.'}]
 EXCLUDED=['Unreal','WanGP / diffusion / local image-to-video','Hunyuan3D / learned depth','GPU-only browser render paths',
-          'Cloud and signed-in browser generation services (not part of this local CPU app)']
+          'Signed-in browser generation and agent-message automation']
 
 def write_json(path,value):
     path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
@@ -141,6 +145,9 @@ def execute(job,notify=lambda **kw:None):
         if p['engine']=='stage':
             stage_files(job,p)
             run(['node',HOME/'render_cpu.mjs',job/'render.json'],job)
+        elif p['engine'] in ('image','grok','imagebot','koda'):
+            from .image_rungs import render_image
+            render_image(job,p,run)
         else:render_flat(job,p)
         notify(phase='verifying')
         validate(job,p)
